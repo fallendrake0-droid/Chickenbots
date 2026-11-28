@@ -17,7 +17,8 @@ const { normalizeMineTarget, isMineableTarget, isOreName, BLOCK_TIERS, miningTar
 const { workZone } = require('../world/workZone');
 const { planRouteAsync } = require('../navigation/planner');
 const { routeMode } = require('../navigation/policy');
-const { goalPosition } = require('../navigation/standability');
+const { goalPosition, standableAt, standableCandidates } = require('../navigation/standability');
+const { classifyAt } = require('../navigation/blocks');
 const { catalogue } = require('../woodcutting/catalog');
 const { TEAM_COMBAT_MODES } = require('../combat/team');
 const { SURVIVAL_FEATURES } = require('../actions/survival');
@@ -344,6 +345,46 @@ const QUERY_ACTIONS = new Set(['status', 'where', 'combat', 'inventory', 'inv'])
  * conservative 0.9 s per horizontal block plus 15 s covers terrain, and the
  * 110 s cap keeps the dashboard request inside its own 120 s timeout.
  */
+// `goto all` used to send every bot to the identical stance, so a five-bot
+// fleet piled onto one block. Operator claims are deliberately never relocated
+// by congestion policy, so the command itself has to give each bot its own
+// nearby, genuinely standable stance.
+const GOTO_SPREAD = [
+  [0, 0], [1, 0], [-1, 0], [0, 1], [0, -1],
+  [1, 1], [1, -1], [-1, 1], [-1, -1],
+  [2, 0], [-2, 0], [0, 2], [0, -2]
+];
+
+function fleetGotoStances(services, pos) {
+  const nav = config.navigation || {};
+  const used = new Set();
+  const out = new Map();
+  const bots = [...services.bots.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  for (const bot of bots) {
+    let goal = null;
+    for (const [dx, dz] of GOTO_SPREAD) {
+      const candidate = { x: Number(pos.x) + dx, y: Number(pos.y), z: Number(pos.z) + dz };
+      const verdict = goalPosition(bot, candidate, {
+        range: 0,
+        adjustY: true,
+        maxDrop: nav.maxDrop === undefined ? 3 : nav.maxDrop,
+        allowWater: nav.allowWater !== false,
+        maxNearbyRadius: 2
+      });
+      if (!verdict.ok) continue;
+      const goalPos = verdict.goal || verdict.position;
+      if (!goalPos) continue;
+      const key = `${goalPos.x},${goalPos.y},${goalPos.z}`;
+      if (used.has(key)) continue;
+      used.add(key);
+      goal = { ...goalPos };
+      break;
+    }
+    out.set(bot.name, goal || { ...pos });
+  }
+  return out;
+}
+
 function travelTimeoutMs(bot, pos) {
   const from = bot && bot.position;
   if (!from || !pos) return 30000;
@@ -407,21 +448,63 @@ async function runBotActionExclusive(services, bot, args, context = {}) {
     const pos = parseOrigin(args, 2);
     const from = { ...bot.position };
     const straight = Math.hypot(Number(pos.x) - Number(from.x), Number(pos.z) - Number(from.z));
-    const result = await bot.goTo(pos, {
-      range: 2,
+    // Resolve the operator's coordinate to a real stance here, instead of
+    // letting `adjustY` scan the whole column. That scan prefers the first
+    // standable cell upward, so a click inside a hillside or a tree resolved to
+    // the crest/tree-top and the move then failed as "no path" even though the
+    // bot was standing next to a perfectly good stance.
+    const nav = config.navigation || {};
+    const stanceOptions = {
+      maxDrop: nav.maxDrop === undefined ? 3 : nav.maxDrop,
+      allowWater: nav.allowWater !== false
+    };
+    const targetBlock = classifyAt(bot, pos);
+    // A solid coordinate names a *thing* (a trunk, a roof, a wall), not a place
+    // to stand; keep the historical "walk next to it" semantics for it.
+    const solidTarget = Boolean(targetBlock && targetBlock.known && targetBlock.solid);
+    const direct = standableAt(bot, pos, stanceOptions);
+    let resolved = direct.ok ? direct.position : null;
+    if (!resolved && !solidTarget) {
+      // Prefer a stance on the same level: a cell two blocks up a cliff is
+      // standable but needs a two-block climb the step model never generates,
+      // so planning to it failed with a misleading "no path".
+      const maxDrop = Number(stanceOptions.maxDrop) || 3;
+      const nearby = standableCandidates(bot, pos, {
+        ...stanceOptions, maxNearbyRadius: 2, maxDistance: 2.75, limit: 16
+      }).filter((candidate) => {
+        const dy = candidate.position.y - Number(pos.y);
+        return dy <= 1 && dy >= -maxDrop;
+      }).sort((a, b) => (Math.hypot(a.position.x - pos.x, a.position.z - pos.z)
+        - Math.hypot(b.position.x - pos.x, b.position.z - pos.z))
+        || (Math.abs(a.position.y - pos.y) - Math.abs(b.position.y - pos.y)));
+      if (nearby.length) resolved = nearby[0].position;
+    }
+    const exactStance = Boolean(resolved);
+    const destination = resolved ? { ...resolved } : pos;
+    const result = await bot.goTo(destination, {
+      // The old range 2 accepted a stance 2.75 blocks away, so a bot could
+      // report a verified arrival without visibly walking to the coordinate
+      // the operator clicked.
+      range: exactStance ? 0 : 2,
+      verifyArrival: exactStance,
+      // The destination is already a resolved stance; re-resolving Y here is
+      // what sent a bot to a hill crest or a tree top.
+      adjustY: false,
+      // Bound how far 'stand beside this block' may roam from the clicked block.
+      maxNearbyRadius: 2,
       // A 100-block walk can legitimately take longer than the old 30 s cap.
       // Keep the command bounded but let realistic operator distances finish.
       timeoutMs: travelTimeoutMs(bot, pos),
       priority: 'operator',
-      owner: 'operator-goto',
-      adjustY: true
+      owner: 'operator-goto'
     });
     return {
-      ok: result.ok !== false,
+      ok: result.ok === true,
       action: 'goto',
       bot: bot.name,
       from,
       requested: { ...pos },
+      exact: exactStance,
       distance: Number.isFinite(straight) ? Math.round(straight * 10) / 10 : null,
       ...result,
       position: { ...bot.position }
@@ -430,11 +513,11 @@ async function runBotActionExclusive(services, bot, args, context = {}) {
   if (action === 'come' || action === 'follow') {
     const destination = leader && leader !== bot ? leader.position : bot.position;
     const result = await bot.goTo(destination, { range: 2, timeoutMs: 30000, priority: 'operator', owner: 'operator-come', adjustY: true });
-    return { ok: result.ok !== false, ...result, position: { ...bot.position }, followed: leader ? leader.name : null };
+    return { ok: result.ok === true, ...result, position: { ...bot.position }, followed: leader ? leader.name : null };
   }
   if (action === 'return') {
     const result = await bot.goTo(services.runtime ? services.runtime.home : actions.home, { range: 3, timeoutMs: 30000, priority: 'operator', owner: 'operator-return' });
-    return { ok: result.ok !== false, ...result, position: { ...bot.position } };
+    return { ok: result.ok === true, ...result, position: { ...bot.position } };
   }
   if (action === 'eat') return actions.survival.eat();
   if (action === 'inventory' || action === 'inv') {
@@ -799,9 +882,14 @@ function registerAll(services, registry) {
       }
       const pos = parseOrigin(coordinateArgs, 0);
       if (target === 'all') {
-        return runFleetActions(services, 'all', (actions) => runBotAction(
-          services, actions.bot, [actions.bot.name, 'goto', String(pos.x), String(pos.y), String(pos.z)], context
-        ));
+        // One stance per bot, so a fleet move does not stack the roster.
+        const stances = fleetGotoStances(services, pos);
+        return runFleetActions(services, 'all', (actions) => {
+          const goal = stances.get(actions.bot.name) || pos;
+          return runBotAction(
+            services, actions.bot, [actions.bot.name, 'goto', String(goal.x), String(goal.y), String(goal.z)], context
+          );
+        });
       }
       const bot = pickBot(services, target);
       return runBotAction(services, bot, [bot.name, 'goto', String(pos.x), String(pos.y), String(pos.z)], context);

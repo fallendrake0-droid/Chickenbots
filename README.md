@@ -527,12 +527,19 @@ up to twelve per-bot rows, and (for movement) the setup/plan/follow split plus a
 cancellation wait. The CLI prints that human report first and then the full JSON contract; set
 `CHICKENBOTS_RAW_JSON=0` to suppress the JSON. A `goto` now uses an operator-sized A* budget, reports
 `from`, `requested`, `distance` and `commandMs`, and fails immediately with `PATH_NOT_FOUND` (rather
-than re-planning the same map three times) when the pathfinder honestly finds no route.
+than re-planning the same map three times) when the pathfinder honestly finds no route. Operator
+`goto` to a ground/air coordinate is an **exact** request (`range 0`, arrival tolerance 0.75 blocks)
+verified against the stance the destination resolved to; the old range 2 accepted an arrival 2.75
+blocks away. A coordinate that names a solid *thing* (tree trunk, roof, wall) still means "walk next
+to it" — resolving it upward would send the bot to the tree top — and reports `exact: false`.
+`goto all` gives every bot its own standable stance around the coordinate instead of stacking the
+roster on one block, and a plan that runs out of budget reports `PATH_PLAN_TIMEOUT` rather than a
+misleading "no path".
 
 ```
 help [command]                 status                         diagnostics
 ai [status|off]                team [state|on|off|plan on|plan off|memory|locks|tasks|roles|leader|formation|resources|objectives|follow|regroup|retreat|defend|reassign]
-goto <x> <y> <z> [bot]         goto <bot|all> <x> <y> <z>      # leader by default; block Y is lifted to a standable feet position
+goto <x> <y> <z> [bot]         goto <bot|all> <x> <y> <z>      # leader by default; exact stance, block Y lifted to standable feet, one nearby stance per bot for `all`
 bot <name|all> <status|where|goto x y z|come|follow|stop|return|eat|mine [ore|block]|chop [type]|farm [plant [crop] [count]|maintain|status|crop]|fish [n]|defend|combat|guard [x y z]|duel <player>|explore [n]|sleep>
 inventory [bot]                eat [bot]                       sleep [bot|all|auto on|off]
 survival [bot|all] [eat|healing|armour|tools|crafting|shield] [on|off]

@@ -275,7 +275,11 @@ class MockBot extends BotAdapter {
    * to an arbitrary surface point, which is why the simulator can catch a
    * blocked doorway or a cliff drop before commissioning.
    */
-  async goTo(pos, { range = 1, token = null, timeoutMs = 15000, priority = 'task', owner = null, adjustY = false, replan = false, allowWater = undefined, mode = undefined } = {}) {
+  async goTo(pos, {
+    range = 1, token = null, timeoutMs = 15000, priority = 'task', owner = null,
+    adjustY = false, replan = false, allowWater = undefined, mode = undefined,
+    maxNearbyRadius = undefined, verifyArrival = undefined
+  } = {}) {
     if (token && token.cancelled) throw new CancelledError(token.reason);
     if (!pos) return { ok: false, error: 'no target' };
     const limit = Math.max(4, (this.world.size || 256) - 2);
@@ -293,19 +297,26 @@ class MockBot extends BotAdapter {
       maxDrop: config.navigation.maxDrop,
       allowWater: allowWater === undefined ? config.navigation.allowWater : allowWater
     }).ok) {
+      // A caller that names a maximum stance radius (operator goto) wants the
+      // bot beside the requested block, not four blocks away in a neighbouring
+      // field. Without this the range-2 stance search could pick a stance 3
+      // blocks out and still report a verified arrival against it.
+      const requestedRadius = Number(maxNearbyRadius) > 0 ? Number(maxNearbyRadius) : null;
       const stances = standableCandidates(this, target, {
-        maxNearbyRadius: Math.max(3, Math.ceil(range) + 1),
+        maxNearbyRadius: requestedRadius === null
+          ? Math.max(3, Math.ceil(range) + 1)
+          : Math.min(Math.max(2, Math.ceil(range) + 1), requestedRadius + 1),
         maxDrop: config.navigation.maxDrop,
         allowWater: allowWater === undefined ? config.navigation.allowWater : allowWater,
         limit: 6,
         lowFirst: true,
-        maxDistance: range + 2
+        maxDistance: requestedRadius === null ? range + 2 : requestedRadius + 0.75
       });
       if (stances.length) {
         return this.navigation.navigate(stances[0].position, {
           range: 0, timeoutMs, priority, owner: owner || String(priority), adjustY: false, replan,
           allowWater: allowWater === undefined ? config.navigation.allowWater : allowWater,
-          verifyArrival: true, token, mode
+          maxNearbyRadius, verifyArrival: true, token, mode
         }, (goal, context) => this._walkNavigationPath(goal, {
           ...context, cancelToken: token, timeoutMs: context.timeoutMs, mode
         }));
@@ -314,7 +325,8 @@ class MockBot extends BotAdapter {
     return this.navigation.navigate(target, {
       range, timeoutMs, priority, owner: owner || String(priority), adjustY, replan,
       allowWater: allowWater === undefined ? config.navigation.allowWater : allowWater,
-      verifyArrival: true, token, mode
+      maxNearbyRadius,
+      verifyArrival: verifyArrival === undefined ? true : verifyArrival, token, mode
     }, (goal, context) => this._walkNavigationPath(goal, {
       ...context, cancelToken: token, timeoutMs: context.timeoutMs, mode
     }));
@@ -634,9 +646,17 @@ class MockBot extends BotAdapter {
         }
       }
       if (!planned.ok) {
+        // A budget-exhausted search is not the same as a sealed destination:
+        // report it as a planning timeout so the operator knows to retry or
+        // raise the budget instead of looking for a wall that is not there.
+        const exhausted = planned.reason === 'time-budget';
         return {
           ok: false, noPath: true,
-          error: `no path from ${Math.floor(cursor.x)},${Math.floor(cursor.y)},${Math.floor(cursor.z)} to ${waypoint.x},${waypoint.y},${waypoint.z}: ${planned.reason}`,
+          code: exhausted ? 'PATH_PLAN_TIMEOUT' : undefined,
+          planReason: planned.reason,
+          error: exhausted
+            ? `route planning exhausted its budget from ${Math.floor(cursor.x)},${Math.floor(cursor.y)},${Math.floor(cursor.z)} to ${waypoint.x},${waypoint.y},${waypoint.z}`
+            : `no path from ${Math.floor(cursor.x)},${Math.floor(cursor.y)},${Math.floor(cursor.z)} to ${waypoint.x},${waypoint.y},${waypoint.z}: ${planned.reason}`,
           route, plan: planned, position: { ...this.position }
         };
       }

@@ -83,6 +83,12 @@ function routeResultHtml(payload, request) {
   const failureNote = payload.closest
     ? `<div class="tiny muted" style="margin-top:8px">Closest reachable stance: <span class="mono">${esc(positionText(payload.closest))}</span> (${payload.closestDistance === null || payload.closestDistance === undefined ? '—' : num(Math.round(payload.closestDistance * 10) / 10)} blocks from the goal).</div>`
     : '';
+  // Planning is sliced so the five client tick loops keep running. Show the
+  // measured slice health instead of only the total planning time.
+  const planning = payload.planning || null;
+  const planningNote = planning
+    ? `<div class="tiny muted" style="margin-top:8px">Planning: ${num(planning.slices || 0)} slice(s) of ${num(planning.sliceMs || 0)} ms · slowest ${planning.maxSliceMs === null || planning.maxSliceMs === undefined ? '—' : `${num(planning.maxSliceMs)} ms`} · loop latency ${planning.yieldLatencyMaxMs === null || planning.yieldLatencyMaxMs === undefined ? '—' : `${num(planning.yieldLatencyMaxMs)} ms`} · budget ${num(planning.budgetMs || 0)} ms</div>`
+    : '';
   return `
     <div class="callout callout--info">${icon('check-circle')}<div><strong>Route found.</strong> ${num(payload.steps || path.length || 0)} steps · cost ${payload.distance === null || payload.distance === undefined ? '—' : num(Math.round(payload.distance * 10) / 10)} · ${num(payload.expanded)} nodes expanded in ${num(payload.ms)} ms. Mode ${esc(payload.mode || 'BALANCED')}. Preview only; the bot has not moved.</div></div>
     <div class="chips" style="margin-top:10px">
@@ -90,8 +96,10 @@ function routeResultHtml(payload, request) {
       ${badge(payload.mode || 'BALANCED', 'info')}
       ${badge(`goal ${positionText(payload.goal)}`, 'neutral', { mono: true })}
       ${badge(`from ${positionText(payload.from)}`, 'neutral', { mono: true })}
+      ${planning ? badge(`planning ${num(planning.slices || 0)}x · max ${planning.maxSliceMs === null || planning.maxSliceMs === undefined ? '—' : `${num(planning.maxSliceMs)}ms`}`, 'neutral') : ''}
     </div>
     <div style="margin-top:10px">${kvRows(terrainRows)}</div>
+    ${planningNote}
     ${failureNote}
     ${routeMapHtml(payload)}
     ${points.length ? `<div class="path-waypoints" aria-label="Route waypoints">${points.map((point, index) => `<span class="path-waypoint"><span class="tiny muted">${index + 1}</span><span class="mono">${esc(point)}</span></span>`).join('')}</div>` : '<div class="tiny muted" style="margin-top:10px">No waypoints: the bot is already at the resolved stance.</div>'}
@@ -298,9 +306,21 @@ export const navigationPage = {
       try {
         const entry = await runCommand(`bot ${go.dataset.bot} goto ${go.dataset.x} ${go.dataset.y} ${go.dataset.z}`);
         const payload = payloadOf(entry);
-        toast(payload && payload.ok === false
-          ? { type: 'error', title: 'Navigation failed', message: payload.error || 'The bot did not arrive.' }
-          : { type: 'success', title: 'Navigation started', message: `${go.dataset.bot} is walking to ${go.dataset.x}, ${go.dataset.y}, ${go.dataset.z}.` });
+        if (payload && payload.ok === false) {
+          toast({
+            type: 'error',
+            title: 'Navigation failed',
+            message: `${payload.code ? `${payload.code}: ` : ''}${payload.error || `${go.dataset.bot} did not arrive.`}`
+          });
+        } else {
+          const after = payload && payload.distanceAfter;
+          const at = payload && payload.position ? positionText(payload.position) : 'the destination';
+          toast({
+            type: 'success',
+            title: 'Arrived',
+            message: `${go.dataset.bot} is at ${at}${after === null || after === undefined ? '' : ` (${num(after)} blocks from the requested stance)`}.`
+          });
+        }
       } catch (err) {
         toast({ type: 'error', title: 'Navigation failed', message: err.message });
       } finally {

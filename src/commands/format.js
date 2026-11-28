@@ -17,7 +17,7 @@ const SCALAR_KEYS = [
   'arrived', 'verified', 'arrivalUnverified', 'recovered', 'already', 'resumed',
   'descended', 'reachable', 'inRange', 'shortBy', 'attempts', 'steps', 'route',
   'started', 'progressed', 'distanceBefore', 'distanceAfter', 'arrivalTolerance',
-  'superseded', 'supersededBy', 'duplicate',
+  'superseded', 'supersededBy', 'duplicate', 'exact',
   'searchRadius', 'durationMs', 'elapsedMs', 'commandMs',
   'mode', 'dimension', 'terrainSummary', 'expanded', 'visited', 'ms',
   'worldStages', 'staged', 'unloaded',
