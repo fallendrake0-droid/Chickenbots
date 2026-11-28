@@ -12,10 +12,12 @@ const { exportSchematic } = require('../building/schematicIO');
 const logStore = require('../logStore');
 const { worldSnapshot } = require('./worldView');
 const { buildInfo, buildUptimeMs } = require('./buildInfo');
+const { buildManifest, availabilityFacts, commandEnvelope } = require('../commands/manifest');
+const { createJobStore } = require('../commands/jobs');
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 const SHELL_ROUTES = Object.freeze(new Set([
-  'overview', 'world', 'activity', 'notifications',
+  'overview', 'world', 'activity', 'notifications', 'commands',
   'bots', 'navigation', 'players', 'team', 'profiles', 'connections',
   'survival', 'inventory', 'mining', 'excavation', 'woodcutting', 'farming',
   'fishing', 'exploration', 'sleep',
@@ -214,6 +216,18 @@ function createDashboard(services, { port = config.dashboard.port, host = config
   const SNAPSHOT_CACHE_MS = 500;
   let snapshotCache = { at: 0, value: null };
   const invalidate = () => { snapshotCache = { at: 0, value: null }; };
+  // One manifest per short window. It is the only document the operator
+  // surfaces are built from; availability inside it is live runtime fact, so
+  // the cache is deliberately tiny rather than a stale "everything available".
+  const commandJobs = createJobStore();
+  let manifestCache = { at: 0, value: null };
+  const currentManifest = (force = false) => {
+    if (!force && manifestCache.value && Date.now() - manifestCache.at < 500) return manifestCache.value;
+    const commands = services.commands && typeof services.commands.list === 'function' ? services.commands.list() : [];
+    const value = buildManifest({ commands, build, facts: availabilityFacts(services) });
+    manifestCache = { at: Date.now(), value };
+    return value;
+  };
   const snapshot = (force = false) => {
     if (!force && snapshotCache.value && Date.now() - snapshotCache.at < SNAPSHOT_CACHE_MS) return snapshotCache.value;
     const started = Date.now();
@@ -447,13 +461,105 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     if (!services.commands) return res.status(503).json({ ok: false, error: 'commands unavailable' });
     const commands = services.commands.list();
     const targets = services.commands.targets ? services.commands.targets() : null;
+    const manifest = currentManifest();
     res.json({
       ok: true,
       commands,
       targets,
       catalogue: { commands, targets, taskTypes: services.commands.taskTypes || [] },
       history: services.commands.recent(30),
-      taskTypes: services.commands.taskTypes || []
+      taskTypes: services.commands.taskTypes || [],
+      manifest: {
+        schemaVersion: manifest.schemaVersion,
+        revision: manifest.revision,
+        version: manifest.version,
+        buildId: manifest.build ? manifest.build.buildId : null,
+        totals: manifest.totals
+      }
+    });
+  });
+
+  /**
+   * The command manifest: schema, registry revision, build identity, categories,
+   * argument/option schemas, UI metadata, availability and capabilities. Every
+   * generated control reads this document; nothing is hard-coded per command.
+   */
+  app.get('/api/commands/manifest', (req, res) => {
+    if (!services.commands) return res.status(503).json({ ok: false, error: 'commands unavailable' });
+    const manifest = currentManifest();
+    // The ETag covers the contract revision *and* the availability verdict, so
+    // a bot going offline refreshes the document once while an idle poll costs
+    // a 304. Rendering stays in one place; the client never guesses readiness.
+    const availabilityKey = manifest.commands.map((command) => command.availability.code).join(',');
+    const availabilityHash = crypto.createHash('sha256').update(availabilityKey).digest('hex').slice(0, 10);
+    const etag = `W/"${manifest.schemaVersion}-${manifest.revision.slice(0, 20)}-${availabilityHash}"`;
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    if (String(req.headers['if-none-match'] || '') === etag) return res.status(304).end();
+    res.json({ ok: true, manifest });
+  });
+
+  /**
+   * Server-side preview. The line returned here is produced by the registry's
+   * canonical serialiser, so the preview an operator sees is byte-identical to
+   * what the terminal and the structured executor send.
+   */
+  app.post('/api/commands/preview', sameOrigin, rateLimit, (req, res) => {
+    if (!services.commands) return res.status(503).json({ ok: false, error: 'commands unavailable' });
+    const body = req.body || {};
+    const name = String(body.name || '').trim().toLowerCase();
+    const args = body.args === undefined ? [] : body.args;
+    if (!name) return res.status(400).json({ ok: false, code: 'ARGS', error: 'missing command name' });
+    if (!Array.isArray(args)) return res.status(400).json({ ok: false, code: 'ARGS', error: 'command args must be an array' });
+    const check = services.commands.validate(name, args);
+    if (!check.ok) return res.status(400).json({ ok: false, ...check, name, args });
+    let line;
+    try {
+      line = services.commands.serialize(name, args);
+    } catch (err) {
+      return res.status(400).json({ ok: false, code: err.code || 'ARGS', error: err.message, name, args });
+    }
+    const manifest = currentManifest();
+    const entry = manifest.commands.find((command) => command.name === check.command) || null;
+    res.json({
+      ok: true,
+      name: check.command,
+      args,
+      line,
+      requiresConfirmation: check.requiresConfirmation === true,
+      dangerous: entry ? entry.dangerous === true : false,
+      confirmation: entry ? entry.confirmation : 'never',
+      confirmationMessage: entry ? entry.confirmationMessage : null,
+      availability: entry ? entry.availability : null,
+      manifestVersion: manifest.revision
+    });
+  });
+
+  /** Job status for commands submitted with `async: true`. */
+  app.get('/api/commands/jobs', (req, res) => {
+    const ids = typeof req.query.ids === 'string' ? req.query.ids.split(',').map((id) => id.trim()).filter(Boolean) : null;
+    res.json({ ok: true, jobs: commandJobs.list(ids) });
+  });
+
+  app.get('/api/commands/jobs/:id', (req, res) => {
+    const job = commandJobs.get(req.params.id);
+    if (!job) return res.status(404).json({ ok: false, code: 'UNKNOWN_JOB', error: 'unknown job' });
+    res.json({ ok: true, job });
+  });
+
+  /**
+   * Cancellation is explicit about what it can do. The job record is marked
+   * cancelled, but a handler only stops if the command has a stop action that
+   * the caller also sends; the response never claims the work has stopped.
+   */
+  app.post('/api/commands/jobs/:id/cancel', sameOrigin, rateLimit, (req, res) => {
+    const job = commandJobs.cancel(req.params.id);
+    if (!job) return res.status(404).json({ ok: false, code: 'UNKNOWN_JOB', error: 'unknown job' });
+    res.json({
+      ok: true,
+      job,
+      handlerStopped: false,
+      note: 'Cancellation detaches this client. Send the command stop action to stop backend work.'
     });
   });
 
@@ -474,6 +580,22 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     const { line, confirm } = body;
     const operator = body.operator || 'dashboard';
     const source = ['dashboard', 'chat', 'terminal', 'cli'].includes(body.source) ? body.source : 'dashboard';
+    // A browser that loaded an older manifest is refused instead of running
+    // today's grammar with yesterday's arguments. The response carries the new
+    // version so the client can rebuild its controls immediately.
+    const requestedVersion = body.manifestVersion === undefined || body.manifestVersion === null
+      ? null : String(body.manifestVersion);
+    const manifest = currentManifest();
+    if (requestedVersion && requestedVersion !== manifest.revision && requestedVersion !== manifest.version) {
+      return res.status(409).json({
+        ok: false,
+        code: 'OUTDATED_INTERFACE',
+        error: 'This control was built from an older command registry. Refresh to continue.',
+        manifestVersion: manifest.revision,
+        manifest: { schemaVersion: manifest.schemaVersion, revision: manifest.revision, version: manifest.version },
+        build: manifest.build
+      });
+    }
     if (body.name !== undefined) {
       const name = String(body.name || '').trim().toLowerCase();
       const args = body.args === undefined ? [] : body.args;
@@ -481,6 +603,34 @@ function createDashboard(services, { port = config.dashboard.port, host = config
       if (!Array.isArray(args)) return res.status(400).json({ ok: false, code: 'ARGS', error: 'command args must be an array' });
       const check = services.commands.validate(name, args);
       if (!check.ok) return res.status(400).json({ ...check, name, args });
+      const entry = manifest.commands.find((command) => command.name === check.command) || null;
+      const scope = entry ? entry.scope : null;
+      const requestId = typeof body.requestId === 'string' && /^[a-z0-9-]{1,64}$/i.test(body.requestId)
+        ? body.requestId : `req-${crypto.randomBytes(6).toString('hex')}`;
+      if (body.async === true) {
+        const started = Date.now();
+        const job = commandJobs.start({
+          name: check.command,
+          args,
+          scope,
+          requestId,
+          run: () => services.commands.executeStructured({ name, args, source, operator, confirmed: confirm === true })
+        });
+        invalidate();
+        return res.status(202).json({
+          ok: true,
+          accepted: true,
+          queued: true,
+          requestId,
+          name: check.command,
+          scope,
+          job,
+          state: job.state,
+          statusUrl: `/api/commands/jobs/${job.id}`,
+          manifestVersion: manifest.revision,
+          queuedMs: Date.now() - started
+        });
+      }
       try {
         const result = await services.commands.executeStructured({ name, args, source, operator, confirmed: confirm === true });
         invalidate();
@@ -490,7 +640,12 @@ function createDashboard(services, { port = config.dashboard.port, host = config
         if (rejection && ['ARGS', 'UNKNOWN_COMMAND'].includes(rejection.code)) {
           return res.status(400).json({ ...result, ok: false, code: rejection.code, error: rejection.error });
         }
-        return res.json(result);
+        return res.json({
+          ...result,
+          requestId,
+          registryId: (result && result.id) || null,
+          envelope: commandEnvelope(result, { requestId, name: check.command, scope })
+        });
       } catch (err) {
         return res.status(400).json({ ok: false, code: err.code || 'ARGS', error: err.message, name, args });
       }
@@ -499,7 +654,7 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     try {
       const result = await services.commands.execute(line, { source, operator, confirmed: confirm === true });
       invalidate();
-      res.json(result);
+      res.json({ ...result, envelope: commandEnvelope(result, { name: result && result.command }) });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
     }

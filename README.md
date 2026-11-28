@@ -615,7 +615,7 @@ node src/cli.js --simulate "task list"
 
 ## Dashboard
 
-A modular operations console served from `src/dashboard/public/` with 41 routed views, grouped so
+A modular operations console served from `src/dashboard/public/` with 43 routed views, grouped so
 that related tasks sit together rather than in one long tab strip:
 
 * **Overview** – fleet summary, live vitals chart, activity feed and objectives.
@@ -645,7 +645,12 @@ that related tasks sit together rather than in one long tab strip:
   preparation, lighting, material planning, warehouse/storage, team assignments, QA & security.
 * **Legacy construction** – home base, builder, schematic library (filters, pagination, isometric
   preview), build projects and project history.
-* **System** – task manager, logs/diagnostics and settings.
+* **System** – Command Centre, task manager, logs/diagnostics and settings. The **Command Centre**
+  is generated from the backend command manifest: every command, alias, category, schema,
+  example, availability rule and run interface is rendered from the registry, so a new backend
+  command appears there (and in search, the palette, page docks and terminal autocomplete) with no
+  frontend edit. Internal commands are explicitly badged; unavailable commands stay visible and
+  disabled with a reason. A generated dock on every page lists the commands owned by that page.
 
 Every shell response carries `X-Chickenbots-Build` and a content-derived build id
 (`<version>+<git7>.<frontend12>.<backend12>`). HTML is served `no-store`; asset URLs are rewritten
@@ -662,8 +667,36 @@ shell; unknown `/api` paths always return JSON. If the dashboard itself cannot i
 the runtime logs the full stack, reports `Dashboard unavailable`, and keeps the bot fleet running
 headless rather than aborting the process.
 
+### Command manifest (website = registry)
+
+`src/commands/registry.js` and `COMMAND_METADATA` remain the single source of truth. `src/commands/manifest.js`
+turns them into one versioned document served at `GET /api/commands/manifest`: schema version, a
+revision hash of the normalised command contract, build identity (`buildId`, git commit, frontend and
+backend hashes), categories, aliases, per-command argument/option schemas, UI metadata (`uiIcon`,
+`uiGroup`, `uiOrder`, `page`, `palette`, `uiVisibility`), scope/capability flags, error codes and
+**live availability** (no bot online / no gameplay-ready bot / world not loaded) reported separately
+from registration. The response carries an ETag; an unchanged poll costs a 304.
+
+`public/js/commandSchema.js` is the pure client contract (fields, defaults, inline validation, argv
+assembly, search, page grouping) and `public/js/commandForm.js` renders every control from it. There
+is no per-command markup and no hard-coded command string: coordinates, bots, fleets, players, ores,
+items, enums, numbers, checkboxes, subcommands, authored variants and `--option=value` fields are all
+generated. Before execution the browser asks `POST /api/commands/preview`, which returns the line
+produced by the registry's canonical serialiser; the preview shown is the server's, and the command
+is then submitted as `{name, args, manifestVersion}`. A tab built from an older revision receives
+`409 OUTDATED_INTERFACE` and rebuilds its controls instead of running old grammar. Destructive
+operations still require explicit confirmation, enforced by the registry/handlers, never by the
+browser alone.
+
+Long-running commands (those with a stop action) are submitted with `async: true`: the request
+returns `202` with a job id and the UI polls `GET /api/commands/jobs/:id` until a real terminal state.
+HTTP 200 is not treated as Minecraft success; results carry a standard envelope
+(`requestId`, `command`, `scope`, lifecycle `status`, `ok`, error `code`, timings, cancellation) and
+the raw handler payload, and a cancellation response states that the handler only stops when the
+command's own stop action is sent.
+
 The shell is loaded per route (`js/app.js` + `js/router.js`) and hydrated from `/api/state`, `/api/logs`,
-`/api/commands`, `/api/settings` and `/api/schematics`. A single SSE feed (`/api/events`) drives live
+`/api/commands`, `/api/commands/manifest`, `/api/settings` and `/api/schematics`. A single SSE feed (`/api/events`) drives live
 updates; same-route updates morph the existing DOM instead of rebuilding the page, preserving focus,
 form values and open chart state. All URLs are relative, icons are inline SVG (no CDN), and the UI
 works without external network access. Command buttons post to `/api/command` and use the same
@@ -713,6 +746,8 @@ npm run test:survival          # survival, combat, mining, woodcutting, farming,
 npm run test:combat            # weapons, armour, totems, supplies, mobs, PvP policy, controller, team
 npm run test:features          # fishing, structure clues, sleep automation, build pause/resume, command surface
 npm run test:construction      # survey hazards, BOM, warehouse, pipeline, rotation, command families
+npm run test:routing           # shell routes, static/API separation, deep links
+npm run test:manifest          # manifest coverage, generated controls, preview parity, stale refusal, jobs
 npm run validate               # secret scan + lint + tests + full library validation + consistency
 ```
 

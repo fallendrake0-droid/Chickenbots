@@ -38,6 +38,9 @@ export function savePrefs(patch) {
 export const state = {
   snapshot: null,
   commands: [],
+  manifest: null,
+  manifestEtag: null,
+  manifestSync: { state: 'pending', at: 0, changedAt: 0, error: null },
   commandHistory: [],
   taskTypes: [],
   targets: null,
@@ -60,6 +63,7 @@ const listeners = new Set();
 let eventSource = null;
 let pollTimer = null;
 let logTimer = null;
+let manifestTimer = null;
 let reconnectTimer = null;
 let reconnectAttempts = 0;
 
@@ -83,13 +87,19 @@ function setConnection(mode, detail) {
 export async function init() {
   if (state.started) return;
   state.started = true;
-  const [stateResult, commandsResult, settingsResult, buildResult] = await Promise.allSettled([
-    api.state(), api.commands(), api.settings(), api.buildInfo()
+  const [stateResult, commandsResult, manifestResult, settingsResult, buildResult] = await Promise.allSettled([
+    api.state(), api.commands(), api.commandManifest(), api.settings(), api.buildInfo()
   ]);
   if (stateResult.status === 'fulfilled') applySnapshot(stateResult.value.state);
   else setStateError(stateResult.reason);
+  if (manifestResult.status === 'fulfilled' && manifestResult.value && manifestResult.value.manifest) {
+    if (manifestResult.value.etag) {
+      Object.defineProperty(manifestResult.value.manifest, 'etag', { value: manifestResult.value.etag, enumerable: false, configurable: true });
+    }
+    applyManifest(manifestResult.value.manifest, { source: 'init' });
+  }
   if (commandsResult.status === 'fulfilled') {
-    state.commands = commandsResult.value.commands || [];
+    if (!state.manifest) state.commands = commandsResult.value.commands || [];
     state.commandHistory = commandsResult.value.history || [];
     state.taskTypes = commandsResult.value.taskTypes || [];
     state.targets = commandsResult.value.targets || (commandsResult.value.catalogue && commandsResult.value.catalogue.targets) || null;
@@ -103,6 +113,82 @@ export async function init() {
   emit('init');
   connectEvents();
   startLogPolling();
+  startManifestPolling();
+}
+
+/**
+ * Adopt a manifest. The registry revision is the identity of the command
+ * surface: when it changes, every list, palette entry, dock and form is rebuilt
+ * from the new document instead of keeping a stale button that the backend
+ * would refuse.
+ */
+function applyManifest(manifest, { source = 'poll' } = {}) {
+  if (!manifest || !Array.isArray(manifest.commands)) return false;
+  const previous = state.manifest ? state.manifest.revision : null;
+  const changed = previous !== manifest.revision;
+  const previousAvailability = JSON.stringify(state.manifest && state.manifest.availability);
+  const availabilityChanged = previous !== null && !changed && previousAvailability !== JSON.stringify(manifest.availability);
+  state.manifest = manifest;
+  if (manifest.etag) state.manifestEtag = manifest.etag;
+  state.manifestSync = {
+    state: 'synced',
+    at: Date.now(),
+    changedAt: changed ? Date.now() : state.manifestSync.changedAt,
+    error: null,
+    source
+  };
+  if (changed) {
+    // The manifest is a superset of the old command list, so every existing
+    // page keeps reading the same fields while gaining availability and UI
+    // metadata. No page needs a per-command edit to see a new command.
+    state.commands = manifest.commands.slice();
+    emit('commands');
+    emit('manifest');
+  } else if (availabilityChanged) {
+    emit('manifest');
+  }
+  return changed || availabilityChanged;
+}
+
+/** Fetch the manifest. Uses ETag so an unchanged poll costs a 304. */
+export async function refreshManifest({ force = false } = {}) {
+  try {
+    const result = await api.commandManifest(force ? null : state.manifestEtag);
+    if (result && result.notModified) {
+      state.manifestSync = { ...state.manifestSync, state: 'unchanged', at: Date.now(), error: null };
+      emit('manifest-sync');
+      return state.manifest;
+    }
+    if (result && result.manifest) {
+      if (result.etag) Object.defineProperty(result.manifest, 'etag', { value: result.etag, enumerable: false, configurable: true });
+      applyManifest(result.manifest, { source: force ? 'refresh' : 'poll' });
+    }
+    return state.manifest;
+  } catch (err) {
+    state.manifestSync = {
+      ...state.manifestSync,
+      state: 'error',
+      at: Date.now(),
+      error: err instanceof ApiError ? err.message : (err && err.message) || 'manifest unavailable'
+    };
+    emit('manifest-sync');
+    throw err;
+  }
+}
+
+/**
+ * One shared polling loop for the whole tab. Availability is live, so the tab
+ * needs to learn that a bot became ready; the revision only changes on deploy or
+ * a registry edit. The interval is intentionally long and in-flight requests are
+ * never stacked.
+ */
+function startManifestPolling() {
+  if (manifestTimer) return;
+  const tick = async () => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    try { await refreshManifest(); } catch (_) { /* the badge reports the failure */ }
+  };
+  manifestTimer = setInterval(tick, 20000);
 }
 
 function setStateError(err) {
@@ -236,8 +322,9 @@ export async function fetchLogs({ reset = false } = {}) {
 
 export async function refreshCommands() {
   try {
+    const manifest = await refreshManifest({ force: true }).catch(() => null);
     const result = await api.commands();
-    state.commands = result.commands || [];
+    if (!manifest) state.commands = result.commands || state.commands;
     state.commandHistory = result.history || [];
     state.taskTypes = result.taskTypes || state.taskTypes;
     state.targets = result.targets || (result.catalogue && result.catalogue.targets) || state.targets;

@@ -1,7 +1,8 @@
-import { state, prefs, savePrefs, notifications, unreadNotifications, markNotificationsRead, fetchLogs, frontendBuild } from '../store.js';
+import { state, prefs, savePrefs, notifications, unreadNotifications, markNotificationsRead, fetchLogs, frontendBuild, runCommand } from '../store.js';
 import { icon } from '../icons.js';
 import { esc, num, formatTime, formatDateTime, timeAgo, duration, humanize, download } from '../utils.js';
-import { badge, progress, kvRows, emptyState, pageHeader, sectionHead, statCard, toast } from '../ui.js';
+import { badge, progress, kvRows, emptyState, pageHeader, sectionHead, statCard, toast, confirmDialog, setButtonLoading } from '../ui.js';
+import { parseCommandLine, requiresConfirmation } from '../commands.js';
 import { bots, botNames, taskColumns, alertsBlock, ledger, overview, teamState } from './shared.js';
 
 export const activityPage = {
@@ -214,6 +215,18 @@ function categoryMatches(category, log) {
   return true;
 }
 
+/** One autocomplete entry per manifest command and alias. */
+function terminalSuggestions() {
+  const commands = (state.manifest && state.manifest.commands) || state.commands || [];
+  return commands
+    .filter((command) => command.uiVisibility !== 'internal' || command.name === 'help')
+    .flatMap((command) => [
+      `<option value="${esc(command.name)}">${esc(command.summary || command.usage || '')}</option>`,
+      ...(command.aliases || []).map((alias) => `<option value="${esc(alias)}">${esc(`${command.name} · alias`)}</option>`)
+    ])
+    .join('');
+}
+
 export const logsPage = {
   title: 'Logs & Diagnostics',
   render() {
@@ -323,6 +336,19 @@ export const logsPage = {
           </section>
         </div>
         <section class="card" style="margin-top:16px">
+          <div class="card-header"><div class="card-title">${icon('terminal')} Terminal</div><span class="tiny muted">autocomplete from the command manifest</span></div>
+          <div class="card-body">
+            <form class="toolbar" data-terminal-form>
+              <input class="input mono" type="text" name="line" list="terminal-command-list" placeholder="Type a command… (Ctrl+Space for suggestions)" aria-label="Command line" autocomplete="off" spellcheck="false" style="flex:1 1 320px" data-terminal-input>
+              <datalist id="terminal-command-list">${terminalSuggestions()}</datalist>
+              <button class="button button--primary" type="submit">${icon('play')} Run</button>
+              <button class="button button--ghost" type="button" data-terminal-help>${icon('help')} Syntax</button>
+            </form>
+            <div class="tiny muted" style="margin-top:6px">This terminal sends the same line to <span class="mono">/api/command</span> as the CLI. Dangerous commands still require explicit confirmation, enforced by the registry.</div>
+            <div data-terminal-result aria-live="polite"></div>
+          </div>
+        </section>
+        <section class="card" style="margin-top:16px">
           <div class="card-header"><div class="card-title">${icon('terminal')} Command history</div><span class="tiny muted">${commandHistory.length}</span></div>
           <div class="table-wrap"><table class="table table--compact"><thead><tr><th>Command</th><th>Result</th><th>Source</th><th>When</th></tr></thead><tbody>${commandHistory.length ? commandHistory.slice().reverse().slice(0, 20).map((entry) => `<tr><td class="mono tiny">${esc(entry.line || entry.command || '—')}</td><td>${entry.ok === false ? badge('Failed', 'danger') : badge('OK', 'ok')}</td><td class="tiny">${esc(entry.source || entry.operator || '—')}</td><td class="tiny">${entry.at ? esc(formatDateTime(entry.at)) : '—'}</td></tr>`).join('') : `<tr><td colspan="4" class="muted small">No commands executed yet.</td></tr>`}</tbody></table></div>
         </section>
@@ -331,6 +357,46 @@ export const logsPage = {
   },
   mount(root) {
     const rerender = () => document.dispatchEvent(new CustomEvent('app:rerender'));
+    const terminal = root.querySelector('[data-terminal-form]');
+    if (terminal) {
+      const input = terminal.querySelector('[data-terminal-input]');
+      const resultHost = root.querySelector('[data-terminal-result]');
+      const submit = async (event) => {
+        event.preventDefault();
+        const line = String(input.value || '').trim();
+        if (!line) return;
+        let needsConfirmation = false;
+        try {
+          const parsed = parseCommandLine(line);
+          needsConfirmation = requiresConfirmation(parsed.name, parsed.args);
+        } catch (_) { /* the backend reports tokenizer errors */ }
+        if (needsConfirmation) {
+          const ok = await confirmDialog({
+            title: 'Confirm command',
+            message: `Run “${line}”? The registry requires explicit confirmation for this invocation.`,
+            confirmLabel: 'Run command'
+          });
+          if (!ok) return;
+        }
+        const button = terminal.querySelector('button[type="submit"]');
+        setButtonLoading(button, true);
+        try {
+          const entry = await runCommand(line, { confirm: true });
+          if (resultHost) {
+            const payload = entry && entry.result ? entry.result : {};
+            resultHost.innerHTML = `<div class="callout callout--${entry && entry.ok === false ? 'danger' : 'success'}">${icon(entry && entry.ok === false ? 'alert' : 'check-circle')}<div><strong>${entry && entry.ok === false ? 'Failed' : 'Completed'}</strong> <span class="mono tiny">${esc(line)}</span><div class="tiny muted">${esc(payload.error || 'The backend returned a result; see the history below.')}</div></div></div>`;
+          }
+          if (input) input.value = '';
+        } catch (err) {
+          if (resultHost) resultHost.innerHTML = `<div class="callout callout--danger">${icon('alert')}<div><strong>Rejected</strong><div class="tiny">${esc(err.message)}${err.code ? ` · <span class="mono">${esc(err.code)}</span>` : ''}</div></div></div>`;
+        } finally {
+          setButtonLoading(button, false);
+        }
+      };
+      terminal.addEventListener('submit', submit);
+      const help = terminal.querySelector('[data-terminal-help]');
+      if (help) help.addEventListener('click', () => { location.hash = '#/commands'; });
+    }
     root.querySelectorAll('[data-log-category]').forEach((button) => button.addEventListener('click', () => {
       logView.category = button.dataset.logCategory;
       rerender();

@@ -3,6 +3,7 @@ import { icon } from '../icons.js';
 import { esc, num, timeAgo, formatTime } from '../utils.js';
 import { badge, kvRows, emptyState, pageHeader, statCard, toast, setButtonLoading } from '../ui.js';
 import { bots, botNames } from './shared.js';
+import { commandFormHtml, mountCommandForm, findManifestCommand } from '../commandForm.js';
 
 let routePreview = null;
 
@@ -109,6 +110,15 @@ function routeResultHtml(payload, request) {
     </div>`;
 }
 
+/**
+ * Structured execution for controls whose target is a live row (a table button
+ * rather than a form). The registry still validates, serialises and executes;
+ * the UI only selects the command and its already-typed arguments.
+ */
+function runCommandBoth(payload) {
+  return runCommand(payload, { confirm: true });
+}
+
 export const navigationPage = {
   title: 'Navigation & Pathfinding',
   render() {
@@ -118,9 +128,9 @@ export const navigationPage = {
     const fleet = { active: [], conflicts: 0, relocations: 0, ...(data.fleet || {}) };
     const rows = perBotNavigation();
     const events = recentEvents(rows);
-    const first = rows.find((row) => row.bot && row.bot.position);
-    const fallback = first && first.bot.position ? first.bot.position : { x: 0, y: 65, z: 0 };
     const moving = rows.filter(({ navigation }) => navigation && navigation.active);
+    const pathCommand = findManifestCommand('path');
+    const gotoCommand = findManifestCommand('goto');
     return `
       <div class="page">
         ${pageHeader({
@@ -140,21 +150,36 @@ export const navigationPage = {
         <div class="grid grid--main-side">
           <div class="stack gap-4">
             <section class="card">
-              <div class="card-header"><div class="card-title">${icon('navigation')} Route planner</div><span class="badge badge--outline">preview only</span></div>
+              <div class="card-header"><div class="card-title">${icon('route')} Preview route <span class="mono tiny muted">path</span></div><span class="badge badge--outline">preview only · no movement</span></div>
               <div class="card-body">
-                <form data-route-form>
-                  <div class="form-grid form-grid--3">
-                    <div class="field"><label class="field-label" for="route-bot">Bot</label><select class="select" id="route-bot">${botNames().map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join('')}</select></div>
-                    <div class="field"><label class="field-label" for="route-x">X</label><input class="input" id="route-x" type="number" value="${esc(Math.round(fallback.x))}" required></div>
-                    <div class="field"><label class="field-label" for="route-y">Y</label><input class="input" id="route-y" type="number" value="${esc(Math.round(fallback.y))}" required></div>
-                    <div class="field"><label class="field-label" for="route-z">Z</label><input class="input" id="route-z" type="number" value="${esc(Math.round(fallback.z))}" required></div>
-                  </div>
-                  <div class="toolbar" style="margin-top:10px">
-                    <button class="button button--primary" type="submit">${icon('route')} Plan route</button>
-                    <span class="tiny muted">Uses the same standability and A* rules as the simulator. No blocks are changed.</span>
-                  </div>
-                </form>
-                <div data-route-result style="margin-top:12px">${routePreview ? routeResultHtml(routePreview.payload, routePreview.request) : emptyState('No route preview yet', 'Enter a destination and plan a route. The result is a real backend route, not a straight-line estimate.', 'route')}</div>
+                ${pathCommand
+    ? commandFormHtml(pathCommand, { compact: true })
+    : '<div class="callout callout--warn">The command manifest has not loaded yet. The preview interface is generated from <span class="mono">path</span> and will appear when it arrives.</div>'}
+                <div data-route-result style="margin-top:12px">${routePreview ? routeResultHtml(routePreview.payload, routePreview.request) : emptyState('No route preview yet', 'Plan a route to see the real backend path, terrain cost and planning health. This never moves a bot.', 'route')}</div>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-header"><div class="card-title">${icon('navigation')} Execute movement <span class="mono tiny muted">goto</span></div>${gotoCommand && gotoCommand.availability && !gotoCommand.availability.available ? badge(`unavailable · ${gotoCommand.availability.code}`, 'warning') : badge('moves the selected bot', 'accent')}</div>
+              <div class="card-body">
+                ${gotoCommand
+    ? commandFormHtml(gotoCommand, { compact: true })
+    : '<div class="callout callout--warn">The execute interface appears when the command manifest loads.</div>'}
+                <div class="tiny muted" style="margin-top:8px">Execution is a separate backend command with its own arrival evidence. A successful preview is not movement: this panel reports what the movement handler actually returned, including <span class="mono">moved</span>, <span class="mono">distanceAfter</span> and failure codes.</div>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-header"><div class="card-title">${icon('sliders')} Movement controls</div><span class="tiny muted">generated interfaces</span></div>
+              <div class="card-body">
+                <div class="toolbar">
+                  <button class="button button--sm" type="button" data-command-open="bot">${icon('map-pin')} Inspect / come / follow / stop a bot</button>
+                  <button class="button button--sm" type="button" data-command-open="follow">${icon('user-plus')} Follow a player</button>
+                  <button class="button button--sm" type="button" data-command-open="return">${icon('home')} Return home</button>
+                  <button class="button button--sm" type="button" data-command-open="team">${icon('users')} Regroup / formation</button>
+                  <button class="button button--sm button--ghost" type="button" data-command-open="path">${icon('route')} Inspect navigation status</button>
+                </div>
+                <div class="tiny muted" style="margin-top:8px">These buttons open the same schema-driven interface used by the palette and the Command Centre. No button carries a hard-coded command line.</div>
               </div>
             </section>
 
@@ -236,8 +261,8 @@ export const navigationPage = {
               <td class="mono">${num(telemetry.stuck || 0)} / ${num(telemetry.noPath || 0)}</td>
               <td class="tiny truncate" style="max-width:220px" title="${esc(telemetry.lastError || '')}">${esc(telemetry.lastError || '—')}</td>
               <td><div class="row gap-2">
-                <button class="button button--sm" type="button" data-command="return home ${esc(bot.name)}">${icon('home')} Home</button>
-                <button class="button button--sm button--ghost" type="button" data-command="bot ${esc(bot.name)} stop">${icon('stop')} Stop</button>
+                <button class="button button--sm" type="button" data-nav-return="${esc(bot.name)}">${icon('home')} Home</button>
+                <button class="button button--sm button--ghost" type="button" data-nav-stop="${esc(bot.name)}">${icon('stop')} Stop</button>
               </div></td>
             </tr>`;
               }).join('') : `<tr><td colspan="10">${emptyState('No navigation state', 'The runtime has not reported a navigation manager yet.', 'navigation')}</td></tr>`}
@@ -267,64 +292,124 @@ export const navigationPage = {
       </div>`;
   },
   mount(root) {
-    const form = root.querySelector('[data-route-form]');
-    const resultHost = root.querySelector('[data-route-result]');
     const refresh = root.querySelector('[data-refresh-state]');
     if (refresh) refresh.addEventListener('click', () => refreshState().catch(() => {}));
-    if (form && resultHost) {
-      form.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const request = {
-          bot: form.querySelector('#route-bot').value,
-          x: form.querySelector('#route-x').value,
-          y: form.querySelector('#route-y').value,
-          z: form.querySelector('#route-z').value
-        };
-        const button = form.querySelector('button[type="submit"]');
-        setButtonLoading(button, true);
-        try {
-          const entry = await runCommand(`path ${request.x} ${request.y} ${request.z} ${request.bot}`);
-          routePreview = { payload: payloadOf(entry), request };
+    const pathCommand = findManifestCommand('path');
+    const gotoCommand = findManifestCommand('goto');
+    const previewForm = root.querySelector('[data-command-form="path"]');
+    if (previewForm && pathCommand) {
+      mountCommandForm(previewForm, pathCommand, {
+        onResult: (entry) => {
+          const payload = payloadOf(entry);
+          const fields = previewForm.querySelectorAll('[data-field]');
+          const values = {};
+          for (const input of fields) values[input.dataset.field] = input.value;
+          const request = {
+            bot: values.bot || botNames()[0] || null,
+            x: values.x, y: values.y, z: values.z,
+            mode: values.mode || null, tolerance: values.tolerance === '' ? null : values.tolerance
+          };
+          routePreview = { payload, request };
           const host = root.querySelector('[data-route-result]');
-          if (host) host.innerHTML = routeResultHtml(routePreview.payload, request);
-        } catch (err) {
-          routePreview = { payload: { ok: false, error: err.message }, request };
-          const host = root.querySelector('[data-route-result]');
-          if (host) host.innerHTML = routeResultHtml(routePreview.payload, request);
-        } finally {
-          setButtonLoading(button, false);
+          if (host) host.innerHTML = routeResultHtml(payload, request);
+        }
+      });
+    }
+    const executeForm = root.querySelector('[data-command-form="goto"]');
+    if (executeForm && gotoCommand) {
+      mountCommandForm(executeForm, gotoCommand, {
+        onResult: (entry) => {
+          const payload = payloadOf(entry);
+          if (!payload) return;
+          if (payload.ok === false) {
+            toast({
+              type: 'error',
+              title: 'Movement not confirmed',
+              message: `${payload.code ? `${payload.code}: ` : ''}${payload.error || 'The movement handler did not report an arrival.'}`
+            });
+            return;
+          }
+          // Never turn "the handler resolved" into "the bot walked". Only the
+          // measured post-move position and distance are reported.
+          const after = payload.distanceAfter;
+          const at = payload.position ? positionText(payload.position) : 'the reported destination';
+          toast({
+            type: 'success',
+            title: 'Movement reported',
+            message: `${payload.bot || 'The bot'} reported ${at}${after === null || after === undefined ? '' : ` (${num(after)} blocks from the requested stance)`}.`
+          });
         }
       });
     }
     // The result panel is replaced with innerHTML after planning, so its
-    // button cannot own a listener attached during mount. Delegate from the
+    // buttons cannot own listeners attached during mount. Delegate from the
     // page root; this also survives the live-morph renderer.
     root.addEventListener('click', async (event) => {
       const go = event.target.closest('[data-route-go]');
-      if (!go) return;
-      setButtonLoading(go, true);
-      try {
-        const entry = await runCommand(`bot ${go.dataset.bot} goto ${go.dataset.x} ${go.dataset.y} ${go.dataset.z}`);
-        const payload = payloadOf(entry);
-        if (payload && payload.ok === false) {
-          toast({
-            type: 'error',
-            title: 'Navigation failed',
-            message: `${payload.code ? `${payload.code}: ` : ''}${payload.error || `${go.dataset.bot} did not arrive.`}`
-          });
-        } else {
-          const after = payload && payload.distanceAfter;
-          const at = payload && payload.position ? positionText(payload.position) : 'the destination';
-          toast({
-            type: 'success',
-            title: 'Arrived',
-            message: `${go.dataset.bot} is at ${at}${after === null || after === undefined ? '' : ` (${num(after)} blocks from the requested stance)`}.`
-          });
+      if (go) {
+        setButtonLoading(go, true);
+        try {
+          // Structured execution through the registry; never a hand-built line.
+          const entry = await runCommandBoth({ name: 'goto', args: [go.dataset.bot, go.dataset.x, go.dataset.y, go.dataset.z] });
+          const payload = payloadOf(entry);
+          if (payload && payload.ok === false) {
+            toast({
+              type: 'error',
+              title: 'Navigation failed',
+              message: `${payload.code ? `${payload.code}: ` : ''}${payload.error || `${go.dataset.bot} did not arrive.`}`
+            });
+          } else {
+            const after = payload && payload.distanceAfter;
+            const at = payload && payload.position ? positionText(payload.position) : 'the destination';
+            toast({
+              type: 'success',
+              title: 'Arrived',
+              message: `${go.dataset.bot} is at ${at}${after === null || after === undefined ? '' : ` (${num(after)} blocks from the requested stance)`}.`
+            });
+          }
+        } catch (err) {
+          toast({ type: 'error', title: 'Navigation failed', message: err.message });
+        } finally {
+          setButtonLoading(go, false);
         }
-      } catch (err) {
-        toast({ type: 'error', title: 'Navigation failed', message: err.message });
-      } finally {
-        setButtonLoading(go, false);
+        return;
+      }
+      const stop = event.target.closest('[data-nav-stop]');
+      if (stop) {
+        setButtonLoading(stop, true);
+        try {
+          const entry = await runCommandBoth({ name: 'bot', args: [stop.dataset.navStop, 'stop'] });
+          const payload = payloadOf(entry);
+          toast({
+            type: payload && payload.ok === false ? 'error' : 'success',
+            title: payload && payload.moving ? 'Stop reported, still moving' : 'Stop reported',
+            message: payload && payload.moving ? `${stop.dataset.navStop} still reports an active path.` : `${stop.dataset.navStop} reports no active path.`
+          });
+        } catch (err) {
+          toast({ type: 'error', title: 'Stop failed', message: err.message });
+        } finally {
+          setButtonLoading(stop, false);
+        }
+        return;
+      }
+      const home = event.target.closest('[data-nav-return]');
+      if (home) {
+        setButtonLoading(home, true);
+        try {
+          const entry = await runCommandBoth({ name: 'return', args: ['home', home.dataset.navReturn] });
+          const payload = payloadOf(entry);
+          toast({
+            type: payload && payload.ok === false ? 'error' : 'success',
+            title: payload && payload.ok === false ? 'Return failed' : 'Return reported',
+            message: payload && payload.ok === false
+              ? `${payload.error || 'The bot did not return home.'}`
+              : `${home.dataset.navReturn} reported home movement.`
+          });
+        } catch (err) {
+          toast({ type: 'error', title: 'Return failed', message: err.message });
+        } finally {
+          setButtonLoading(home, false);
+        }
       }
     });
   }

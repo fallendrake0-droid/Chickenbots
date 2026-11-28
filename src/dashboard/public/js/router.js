@@ -15,6 +15,7 @@ import {
   lightingPage, materialPlanningPage, warehousePage, crewAssignmentsPage, qualityPage
 } from './pages/operations.js';
 import { activityPage, notificationsPage, tasksPage, logsPage, settingsPage } from './pages/system.js';
+import { commandsCentrePage } from './pages/commands.js';
 import { icon } from './icons.js';
 import { emptyState, pageHeader } from './ui.js';
 import { esc } from './utils.js';
@@ -24,6 +25,7 @@ export const NAV_GROUPS = [
     label: 'General',
     items: [
       { path: 'overview', label: 'Overview', icon: 'layout-dashboard' },
+      { path: 'commands', label: 'Command Centre', icon: 'terminal' },
       { path: 'world', label: 'Live World', icon: 'cube' },
       { path: 'activity', label: 'Live Activity', icon: 'activity' },
       { path: 'notifications', label: 'Notifications', icon: 'bell' }
@@ -117,6 +119,7 @@ export function resolveRoute(hash = location.hash) {
   if (!segments.length) return { ...base, page: overview, label: 'Overview', key: 'overview' };
   switch (root) {
     case 'overview': return { ...base, page: overview, label: 'Overview' };
+    case 'commands': return { ...base, page: commandsCentrePage, label: 'Command Centre' };
     case 'world': return { ...base, page: worldPage, label: 'Live World' };
     case 'activity': return { ...base, page: activityPage, label: 'Live Activity' };
     case 'notifications': return { ...base, page: notificationsPage, label: 'Notifications' };

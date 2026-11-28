@@ -236,6 +236,33 @@ async function main() {
       return `${names.size} command families`;
     });
 
+    await probe('live command manifest carries schema, revision and build identity', async () => {
+      const body = await getJson('/api/commands/manifest');
+      assert(body.ok === true, 'manifest did not report ok');
+      const manifest = body.manifest || {};
+      assert(manifest.schemaVersion >= 1, 'manifest schema version is missing');
+      assert(typeof manifest.revision === 'string' && manifest.revision.length >= 32, 'manifest revision is missing');
+      assert(Array.isArray(manifest.commands) && manifest.commands.length > 0, 'manifest has no commands');
+      assert(Array.isArray(manifest.categories) && manifest.categories.length > 0, 'manifest has no categories');
+      const build = await getJson('/api/build');
+      assert(manifest.build && manifest.build.buildId === build.build.buildId, 'manifest build id does not match /api/build');
+      for (const command of manifest.commands) {
+        assert(command.availability && typeof command.availability.available === 'boolean', `${command.name}: availability missing`);
+        assert(Array.isArray(command.arguments), `${command.name}: argument schema missing`);
+        assert(command.uiVisibility === 'public' || command.uiVisibility === 'internal', `${command.name}: visibility missing`);
+        if (command.uiVisibility === 'public') assert(command.page, `${command.name}: public command has no page owner`);
+      }
+      return `${manifest.commands.length} commands · ${manifest.categories.length} categories · revision ${manifest.revision.slice(0, 12)}`;
+    });
+
+    await probe('generated command interfaces are served', async () => {
+      for (const asset of ['/js/commandSchema.js', '/js/commandForm.js', '/js/pages/commands.js']) {
+        const response = await fetch(`${base}${asset}`, { signal: AbortSignal.timeout(8000), headers: authHeaders });
+        assert(response.ok, `${asset} returned HTTP ${response.status}`);
+      }
+      return 'schema + renderer + Command Centre';
+    });
+
     await probe('live dashboard serves the V6 shell', async () => {
       const response = await fetch(`${base}/`, { signal: AbortSignal.timeout(8000), headers: authHeaders });
       assert(response.ok, `root returned HTTP ${response.status}`);

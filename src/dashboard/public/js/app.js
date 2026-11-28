@@ -9,6 +9,7 @@ import {
 import { resolveRoute, renderNav, NAV_ITEMS } from './router.js';
 import { hasCommand, parseCommandLine, requiresConfirmation } from './commands.js';
 import { openAssignDialog, openPriorityDialog, openCreateDialog, openObjectiveDialog, findTask } from './taskActions.js';
+import { renderCommandDock, mountCommandDock, openCommandDialog } from './commandForm.js';
 import { applyDocumentPrefs } from './pages/system.js';
 
 const dom = {};
@@ -156,7 +157,11 @@ function updateChrome(route) {
     dom['build-label'].textContent = label;
   }
   if (dom['build-badge'] && build) {
-    dom['build-badge'].title = `Frontend ${build.frontendHash} · backend ${build.backendHash} · built ${new Date(build.builtAt).toLocaleString()}`;
+    const manifest = state.manifest;
+    const manifestText = manifest
+      ? `manifest ${manifest.version} (schema ${manifest.schemaVersion}, revision ${String(manifest.revision).slice(0, 12)})`
+      : 'manifest pending';
+    dom['build-badge'].title = `Frontend ${build.frontendHash} · backend ${build.backendHash} · ${manifestText} · built ${new Date(build.builtAt).toLocaleString()}`;
   }
   document.title = `${route.label} · Chickenbots`;
   updateBanner();
@@ -355,6 +360,14 @@ function render(options = {}) {
     html = `<div class="page"><div class="card"><div class="empty-state"><strong>This view failed to render</strong><p>${esc(err.message)}</p><button class="button" type="button" data-refresh-view>Reload view</button></div></div></div>`;
   }
   holder.innerHTML = html;
+  // Every page gets the manifest-driven command dock for its own commands. It
+  // is generated here, once, rather than by editing each page: a new backend
+  // command with `page: '<route>'` appears on that page automatically.
+  const dock = renderCommandDock(route.key);
+  if (dock) {
+    const pageRoot = holder.querySelector('.page') || holder;
+    pageRoot.insertAdjacentHTML('beforeend', dock);
+  }
   const live = sameRoute && !routeChange && !force && liveMorph(holder);
   if (!live) {
     dom.view.replaceChildren(holder);
@@ -363,6 +376,7 @@ function render(options = {}) {
     } catch (err) {
       console.error('mount failed', err);
     }
+    mountCommandDock(holder);
     hydrateIcons(holder);
     if (forms) {
       restoreForms(holder, forms);
@@ -376,6 +390,7 @@ function render(options = {}) {
     try { route.page.update(dom.view.querySelector('.view-inner'), route.params || [], route.query || {}); }
     catch (err) { console.error('update failed', err); }
   }
+  if (live) mountCommandDock(dom.view.querySelector('.view-inner'));
   currentRoute = route;
   updateChrome(route);
   if (routeChange) {
@@ -656,7 +671,7 @@ function toggleNotifications() {
 
 function openPalette() {
   const navItems = NAV_ITEMS.map((item) => ({ type: 'nav', id: item.path, label: item.label, meta: item.group, icon: item.icon }));
-  const commandItems = state.commands.map((command) => ({
+  const commandItems = state.commands.filter((command) => command.palette !== false).map((command) => ({
     type: 'command', id: command.name, label: command.name,
     meta: [humanize(command.category || 'command'), command.summary].filter(Boolean).join(' · '),
     keywords: [command.category, ...(command.aliases || []), command.usage, ...(command.requiredArgs || [])].filter(Boolean).join(' '),
@@ -740,10 +755,11 @@ function openPalette() {
         if (item.type === 'run') runText(item.id);
         else if (item.type === 'nav') { closeFn(); location.hash = `#/${item.id}`; }
         else {
-          input.value = `${item.label} `;
-          input.focus();
-          index = 0;
-          renderList();
+          // Selecting a command opens the generated interface for its schema.
+          // The palette never assembles a command line from a label; the form
+          // owns argument order, validation and the canonical preview.
+          closeFn();
+          openCommandDialog(item.id);
         }
       };
       const keydown = (event) => {
@@ -890,6 +906,13 @@ function wireGlobalActions() {
       await onCommandButton(commandButton);
       return;
     }
+    const openCommand = event.target.closest('[data-command-open]');
+    if (openCommand) {
+      event.preventDefault();
+      closeDropdowns();
+      openCommandDialog(openCommand.dataset.commandOpen);
+      return;
+    }
     const fleetButton = event.target.closest('[data-fleet-command]');
     if (fleetButton) {
       event.preventDefault();
@@ -979,6 +1002,7 @@ function start() {
   subscribe((kind) => {
     if (kind === 'logs') scheduleRender();
     else if (kind === 'state' || kind === 'connection' || kind === 'init' || kind === 'commands' || kind === 'notifications') scheduleRender();
+    else if (kind === 'manifest' || kind === 'manifest-sync') scheduleRender();
     else if (kind === 'prefs') scheduleRender();
   });
   window.addEventListener('hashchange', () => render({ routeChange: true, force: true }));

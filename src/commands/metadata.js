@@ -20,6 +20,7 @@ const { TARGET_MODES } = require('../combat/players');
 const { ROLES: WOODCUTTING_ROLES } = require('../actions/woodcutting');
 const { SURVIVAL_FEATURES } = require('../actions/survival');
 const { FORMATIONS } = require('../team/formations');
+const { routeModeNames } = require('../navigation/policy');
 
 const VALID_TYPES = new Set([
   'bot', 'botOrFleet', 'player', 'playerOrBot', 'ore', 'block', 'mineTarget', 'integer', 'decimal',
@@ -33,6 +34,7 @@ const text = (name, options = {}) => arg(name, 'text', options);
 const int = (name, options = {}) => arg(name, 'integer', { ...options });
 const enumArg = (name, values, options = {}) => arg(name, 'enum', { values, ...options });
 const sub = (name, options = {}) => arg(name, 'subcommand', options);
+const option = (name, type, options = {}) => ({ name, type, flag: `--${name}=`, advanced: true, ...options });
 const coords = () => [
   arg('x', 'coordinates', { position: 0, required: true }),
   arg('y', 'coordinates', { position: 1, required: true }),
@@ -43,6 +45,7 @@ const COMMAND_METADATA = Object.freeze({
   help: {
     args: [text('command', { position: 0 })],
     scope: 'none', readOnly: true, mutates: false, confirmation: 'never', page: '', palette: true,
+    uiVisibility: 'internal', uiIcon: 'terminal', uiGroup: 'Developer', uiOrder: 999,
     errorCodes: []
   },
   status: {
@@ -81,7 +84,17 @@ const COMMAND_METADATA = Object.freeze({
       { name: 'bot', args: [bot(), ...coords()], command: '<bot|all> <x> <y> <z>' },
       { name: 'trailing-bot', args: [...coords(), bot()], command: '<x> <y> <z> <bot>' }
     ],
-    scope: 'botOrFleet', mutates: true, readOnly: false, confirmation: 'never', cancellable: true, page: 'world', palette: true
+    options: [
+      option('mode', 'enum', { values: routeModeNames().map((name) => name.toLowerCase()), description: 'Route policy for this move only' }),
+      option('tolerance', 'integer', { min: 0, max: 8, description: 'Accepted arrival radius in blocks' })
+    ],
+    availableModes: routeModeNames().map((name) => name.toLowerCase()),
+    outputType: 'navigation-result',
+    statusAction: { name: 'path', args: ['{bot}'] },
+    stopAction: { name: 'bot', args: ['{bot}', 'stop'] },
+    capabilities: ['movement', 'single-bot', 'fleet', 'cancellable'],
+    uiIcon: 'navigation', uiGroup: 'Navigation', uiOrder: 41,
+    scope: 'botOrFleet', mutates: true, readOnly: false, confirmation: 'never', cancellable: true, page: 'navigation', palette: true
   },
   path: {
     args: [
@@ -94,7 +107,15 @@ const COMMAND_METADATA = Object.freeze({
       { name: 'status', args: [bot()], command: '[bot]' },
       { name: 'plan', args: [bot(), ...coords()], command: '<x> <y> <z> [bot]' }
     ],
-    scope: 'bot', readOnly: true, mutates: false, confirmation: 'never', page: 'world', palette: true
+    options: [
+      option('mode', 'enum', { values: routeModeNames().map((name) => name.toLowerCase()), description: 'Route policy for this preview only' }),
+      option('tolerance', 'integer', { min: 0, max: 8, description: 'Accepted arrival radius in blocks' })
+    ],
+    availableModes: routeModeNames().map((name) => name.toLowerCase()),
+    outputType: 'navigation-preview',
+    capabilities: ['movement-preview', 'single-bot', 'read-only'],
+    uiIcon: 'route', uiGroup: 'Navigation', uiOrder: 40,
+    scope: 'bot', readOnly: true, mutates: false, confirmation: 'never', page: 'navigation', palette: true
   },
   bot: {
     args: [bot({ required: true, position: 0 }), sub('action', { position: 1, required: true })],

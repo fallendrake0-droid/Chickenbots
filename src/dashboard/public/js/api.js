@@ -8,17 +8,18 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = 'GET', body = null, timeoutMs = 25000 } = {}) {
+async function request(path, { method = 'GET', body = null, headers = null, timeoutMs = 25000 } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(path, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(headers || {}) },
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
       credentials: 'same-origin'
     });
+    if (response.status === 304) return { ok: true, notModified: true, etag: response.headers.get('etag') };
     const text = await response.text();
     let payload = null;
     if (text) {
@@ -30,6 +31,10 @@ async function request(path, { method = 'GET', body = null, timeoutMs = 25000 } 
         code: payload && payload.code,
         payload
       });
+    }
+    const etag = response.headers.get('etag');
+    if (etag && payload && typeof payload === 'object') {
+      Object.defineProperty(payload, 'etag', { value: etag, enumerable: false, configurable: true });
     }
     return payload;
   } catch (err) {
@@ -46,6 +51,16 @@ export const api = {
   health: () => request('/healthz', { timeoutMs: 5000 }),
   buildInfo: () => request('/api/build', { timeoutMs: 5000 }),
   commands: () => request('/api/commands'),
+  commandManifest: (etag = null) => request('/api/commands/manifest', {
+    timeoutMs: 10000,
+    headers: etag ? { 'If-None-Match': etag } : null
+  }),
+  commandPreview: (name, args = []) => request('/api/commands/preview', {
+    method: 'POST', body: { name, args }, timeoutMs: 10000
+  }),
+  commandJob: (id) => request(`/api/commands/jobs/${encodeURIComponent(id)}`, { timeoutMs: 10000 }),
+  commandJobs: (ids = []) => request(`/api/commands/jobs?ids=${ids.map(encodeURIComponent).join(',')}`, { timeoutMs: 10000 }),
+  cancelCommandJob: (id) => request(`/api/commands/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {}, timeoutMs: 10000 }),
   execute: (input, { confirm = false, operator = 'dashboard' } = {}) =>
     request('/api/command', {
       method: 'POST',

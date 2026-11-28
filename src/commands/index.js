@@ -16,7 +16,7 @@ const { botWorldView } = require('../construction/constants');
 const { normalizeMineTarget, isMineableTarget, isOreName, BLOCK_TIERS, miningTargets } = require('../actions/miningCatalog');
 const { workZone } = require('../world/workZone');
 const { planRouteAsync } = require('../navigation/planner');
-const { routeMode } = require('../navigation/policy');
+const { routeMode, routeModeNames } = require('../navigation/policy');
 const { goalPosition, standableAt, standableCandidates } = require('../navigation/standability');
 const { classifyAt } = require('../navigation/blocks');
 const { catalogue } = require('../woodcutting/catalog');
@@ -393,6 +393,48 @@ function travelTimeoutMs(bot, pos) {
   return Math.max(30000, Math.min(110000, Math.round(distance * 900) + 15000));
 }
 
+/**
+ * Split `--name=value` options from positional arguments.
+ *
+ * Options are a real part of the grammar: they are validated here, serialised
+ * by the registry like any other token, and shown as first-class fields by the
+ * generated website controls. An unknown flag is refused instead of ignored.
+ */
+function splitCommandOptions(args = [], allowed = []) {
+  const options = {};
+  const positional = [];
+  for (const token of args) {
+    const text = String(token);
+    if (!text.startsWith('--')) { positional.push(text); continue; }
+    const match = /^--([a-z][a-z0-9-]*)=(.*)$/i.exec(text);
+    if (!match) throw new CommandError(`option '${text}' must use --name=value`, 'ARGS');
+    const name = match[1].toLowerCase();
+    if (!allowed.includes(name)) throw new CommandError(`unknown option '--${name}' for this command`, 'ARGS');
+    options[name] = match[2];
+  }
+  return { positional, options };
+}
+
+/** Movement options shared by `path` (preview) and `goto` (execute). */
+function movementOptions(options = {}) {
+  const parsed = { mode: null, tolerance: null };
+  if (options.mode !== undefined) {
+    const mode = String(options.mode).toLowerCase();
+    if (!routeModeNames().map((name) => name.toLowerCase()).includes(mode)) {
+      throw new CommandError(`invalid route mode '${options.mode}' (choose ${routeModeNames().join(', ').toLowerCase()})`, 'ARGS');
+    }
+    parsed.mode = mode;
+  }
+  if (options.tolerance !== undefined) {
+    const tolerance = Number(options.tolerance);
+    if (!Number.isInteger(tolerance) || tolerance < 0 || tolerance > 8) {
+      throw new CommandError('arrival tolerance must be a whole number of blocks from 0 to 8', 'INVALID_RANGE');
+    }
+    parsed.tolerance = tolerance;
+  }
+  return parsed;
+}
+
 async function runBotAction(services, bot, args, context = {}) {
   const action = (args[1] || 'status').toLowerCase();
   const startedAt = Date.now();
@@ -445,6 +487,8 @@ async function runBotActionExclusive(services, bot, args, context = {}) {
     return { ok: true, bot: bot.name, cancelled, moving: Boolean(navigation && navigation.active), position: { ...bot.position } };
   }
   if (action === 'goto') {
+    const navigation = (context && context.navigationOptions) || {};
+    const tolerance = Number.isInteger(navigation.tolerance) ? navigation.tolerance : null;
     const pos = parseOrigin(args, 2);
     const from = { ...bot.position };
     const straight = Math.hypot(Number(pos.x) - Number(from.x), Number(pos.z) - Number(from.z));
@@ -484,9 +528,11 @@ async function runBotActionExclusive(services, bot, args, context = {}) {
     const result = await bot.goTo(destination, {
       // The old range 2 accepted a stance 2.75 blocks away, so a bot could
       // report a verified arrival without visibly walking to the coordinate
-      // the operator clicked.
-      range: exactStance ? 0 : 2,
-      verifyArrival: exactStance,
+      // the operator clicked. An explicit tolerance widens that radius; the
+      // result still reports the measured post-arrival distance.
+      range: tolerance === null ? (exactStance ? 0 : 2) : tolerance,
+      verifyArrival: tolerance === null ? exactStance : true,
+      mode: navigation.mode || undefined,
       // The destination is already a resolved stance; re-resolving Y here is
       // what sent a bot to a hill crest or a tree top.
       adjustY: false,
@@ -504,7 +550,8 @@ async function runBotActionExclusive(services, bot, args, context = {}) {
       bot: bot.name,
       from,
       requested: { ...pos },
-      exact: exactStance,
+      exact: exactStance && tolerance === null,
+      tolerance,
       distance: Number.isFinite(straight) ? Math.round(straight * 10) / 10 : null,
       ...result,
       position: { ...bot.position }
@@ -863,9 +910,12 @@ function registerAll(services, registry) {
   });
 
   registry.register({
-    name: 'goto', category: 'exploration', summary: 'Move a bot (or the leader) to coordinates', usage: 'goto <x> <y> <z> [bot] | goto <bot|all> <x> <y> <z>', examples: ['goto 100 65 -40', 'goto 10101000 100 65 -40', 'goto all 0 65 0'],
+    name: 'goto', category: 'exploration', summary: 'Move a bot (or the leader) to coordinates', usage: 'goto <x> <y> <z> [bot] [--mode=<mode>] [--tolerance=<0-8>] | goto <bot|all> <x> <y> <z>', examples: ['goto 100 65 -40', 'goto 10101000 100 65 -40', 'goto all 0 65 0', 'goto 100 65 -40 --mode=fast'], minArgs: 3,
     execute: async (args, context = {}) => {
-      const raw = args.map((value) => String(value));
+      const { positional, options } = splitCommandOptions(args, ['mode', 'tolerance']);
+      const navOptions = movementOptions(options);
+      const movementContext = { ...context, navigationOptions: navOptions };
+      const raw = positional.map((value) => String(value));
       let target = null;
       let coordinateArgs = raw;
       if (raw.length === 4) {
@@ -884,22 +934,26 @@ function registerAll(services, registry) {
       if (target === 'all') {
         // One stance per bot, so a fleet move does not stack the roster.
         const stances = fleetGotoStances(services, pos);
-        return runFleetActions(services, 'all', (actions) => {
+        const fleet = await runFleetActions(services, 'all', (actions) => {
           const goal = stances.get(actions.bot.name) || pos;
           return runBotAction(
-            services, actions.bot, [actions.bot.name, 'goto', String(goal.x), String(goal.y), String(goal.z)], context
+            services, actions.bot, [actions.bot.name, 'goto', String(goal.x), String(goal.y), String(goal.z)], movementContext
           );
         });
+        return { ...fleet, mode: navOptions.mode, tolerance: navOptions.tolerance };
       }
       const bot = pickBot(services, target);
-      return runBotAction(services, bot, [bot.name, 'goto', String(pos.x), String(pos.y), String(pos.z)], context);
+      const result = await runBotAction(services, bot, [bot.name, 'goto', String(pos.x), String(pos.y), String(pos.z)], movementContext);
+      return { ...result, mode: navOptions.mode, tolerance: navOptions.tolerance };
     }
   });
 
   registry.register({
-    name: 'path', category: 'exploration', summary: 'Plan (without moving) or inspect a bot navigation route', usage: 'path <x> <y> <z> [bot] | path [bot]', examples: ['path 100 65 -40', 'path 10101000 100 65 -40', 'path 10101000'],
+    name: 'path', category: 'exploration', summary: 'Plan (without moving) or inspect a bot navigation route', usage: 'path <x> <y> <z> [bot] [--mode=<mode>] [--tolerance=<0-8>] | path [bot]', examples: ['path 100 65 -40', 'path 10101000 100 65 -40', 'path 10101000', 'path 100 65 -40 --mode=safe'], minArgs: 1,
     execute: async (args, context = {}) => {
-      const raw = args.map((value) => String(value));
+      const { positional, options } = splitCommandOptions(args, ['mode', 'tolerance']);
+      const navOptions = movementOptions(options);
+      const raw = positional.map((value) => String(value));
       if (!raw.length) throw new CommandError('usage: path <x> <y> <z> [bot] or path [bot]');
       // Status form: a single known bot (or the leader) and no coordinates.
       if (raw.length === 1 && services.bots.has(raw[0])) {
@@ -922,7 +976,9 @@ function registerAll(services, registry) {
       const destination = parseOrigin(coordinateArgs, 0);
       const nav = config.navigation || {};
       const validation = goalPosition(bot, destination, {
-        range: 1,
+        // Arrival tolerance is a real part of the request: the preview resolves
+        // the same stance radius the execute path would accept.
+        range: 1 + (navOptions.tolerance || 0),
         adjustY: true,
         maxDrop: nav.maxDrop === undefined ? 3 : nav.maxDrop,
         allowWater: nav.allowWater !== false
@@ -934,7 +990,7 @@ function registerAll(services, registry) {
           error: `no standable destination near ${destination.x},${destination.y},${destination.z}: ${validation.reason}`
         };
       }
-      const mode = nav.routeMode || 'balanced';
+      const mode = navOptions.mode || nav.routeMode || 'balanced';
       const modeProfile = routeMode(mode);
       // Preview planning is sliced: five client tick loops share this event
       // loop, and a synchronous A* over live chunk data used to freeze all of
