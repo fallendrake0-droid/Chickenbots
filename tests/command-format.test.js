@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { CommandRegistry } = require('../src/commands/registry');
-const { summarizeResult, commandReport } = require('../src/commands/format');
+const { summarizeResult, commandReport, commandHeader } = require('../src/commands/format');
 
 test('a goto report shows the route timing split and queue wait', () => {
   const lines = summarizeResult({
@@ -82,4 +82,51 @@ test('an all-idle fleet command is not printed as a failure', () => {
   const header = report[0];
   assert.match(header, /idle farm in 620ms/, header);
   assert.doesNotMatch(header, /FAILED/);
+});
+
+test('a fleet deferred by teammate leases is not reported as failed bots', () => {
+  const report = commandReport({
+    id: 'cmd-11', line: 'farm all', source: 'dashboard', operator: 'dashboard', durationMs: 410, ok: false,
+    result: {
+      ok: false, command: 'farm', target: 'all', bots: 2, completed: 0, failed: 0, idle: 0, deferred: 2, skipped: 0,
+      results: [
+        { bot: '________', ok: false, code: 'RESERVED', reserved: true, deferred: 1, holder: '10101000' },
+        { bot: '10101000', ok: false, code: 'RESERVED', reserved: true, deferred: 1, holder: '________' }
+      ]
+    }
+  });
+  const text = report.join('\n');
+  assert.match(report[0], /deferred farm in 410ms/, report[0]);
+  assert.doesNotMatch(report[0], /FAILED/);
+  assert.match(text, /deferred=2/);
+  assert.match(text, /#1 ________ deferred/);
+  assert.doesNotMatch(text, /FAILED/);
+});
+
+test('a fleet with successes and idle bots is partial, not failed', () => {
+  const report = commandReport({
+    id: 'cmd-12', line: 'farm all', source: 'dashboard', operator: 'dashboard', durationMs: 4700, ok: false,
+    result: {
+      ok: false, command: 'farm', target: 'all', bots: 3, completed: 2, failed: 0, idle: 1, deferred: 0, skipped: 0, partial: true,
+      results: [
+        { bot: '________', ok: true, harvested: 4 },
+        { bot: '10101000', ok: true, harvested: 3 },
+        { bot: '01010100', ok: false, idle: true, code: 'NO_MATURE_CROPS' }
+      ]
+    }
+  });
+  assert.match(report[0], /partial farm in 4700ms/, report[0]);
+  assert.doesNotMatch(report[0], /FAILED/);
+  assert.match(report.join('\n'), /#3 01010100 idle/);
+});
+
+test('a fleet with a real failure stays FAILED even when another bot succeeded', () => {
+  const lines = summarizeResult({
+    ok: false, command: 'farm', target: 'all', bots: 2, completed: 1, failed: 1, idle: 0, skipped: 0, partial: true,
+    results: [{ bot: '________', ok: true }, { bot: '10101000', ok: false, code: 'HARVEST_FAILED', error: 'crop was not removed' }]
+  });
+  const text = lines.join('\n');
+  assert.match(text, /failed=1/);
+  assert.match(text, /#2 10101000 FAILED/);
+  assert.match(commandHeader({ command: 'farm', result: { ok: false, completed: 1, failed: 1, partial: true } }), /FAILED/);
 });

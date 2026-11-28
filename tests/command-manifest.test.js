@@ -425,7 +425,9 @@ test('website surfaces are generated from the manifest, not hand-written command
   const form = fs.readFileSync(path.join(FRONTEND, 'commandForm.js'), 'utf8');
   assert.match(form, /data-command-form/, 'the renderer must be schema-driven');
   assert.match(form, /Nothing to do/, 'an idle harvest is rendered as idle, not as a failure');
-  assert.match(form, /idle \? 'info'/, 'idle per-bot rows use the info tone');
+  assert.match(form, /idle \|\| deferred \? 'info'/, 'idle and deferred per-bot rows use the info tone');
+  assert.match(form, /Deferred to teammates/, 'a fleet waiting on teammate leases is not called a failure');
+  assert.match(form, /Partial result/, 'a mixed completed/idle fleet is partial, not failed');
   assert.doesNotMatch(form, /command\.name\s*===\s*'[a-z]+'/, 'the renderer must not special-case a command');
   const navigation = fs.readFileSync(path.join(FRONTEND, 'pages', 'navigation.js'), 'utf8');
   assert.match(navigation, /mountCommandForm\(previewForm, pathCommand/, 'preview uses the generated path interface');

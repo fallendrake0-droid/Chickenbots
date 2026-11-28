@@ -232,7 +232,10 @@ function perBotRows(result) {
       const name = row.bot || row.name || row.target || 'bot';
       const ok = row.ok !== false;
       const idle = !ok && row.idle === true;
-      rows.push(`<tr><td class="mono">${esc(name)}</td><td>${badge(ok ? 'ok' : idle ? 'idle' : (row.code || 'failed'), ok ? 'ok' : idle ? 'info' : 'danger', { mono: !ok })}</td><td class="tiny">${esc(row.reason || row.error || row.status || '—')}</td></tr>`);
+      // A crop/ore lease owned by a teammate is deliberate deferral. Painting
+      // it red made a healthy five-bot farm look like four broken bots.
+      const deferred = !ok && !idle && (row.reserved === true || Number(row.deferred || 0) > 0);
+      rows.push(`<tr><td class="mono">${esc(name)}</td><td>${badge(ok ? 'ok' : idle ? 'idle' : deferred ? 'deferred' : (row.code || 'failed'), ok ? 'ok' : idle || deferred ? 'info' : 'danger', { mono: !ok })}</td><td class="tiny">${esc(row.reason || row.error || row.status || '—')}</td></tr>`);
     }
   }
   if (!rows.length) return '';
@@ -251,9 +254,21 @@ function resultHtml(payload, { line = null, cancelJobId = null } = {}) {
     && body && Number(body.idle || 0) > 0
     && Number(body.completed || 0) === 0
     && Number(body.failed || 0) === 0
+    && Number(body.skipped || 0) === 0
+    && Number(body.deferred || 0) === 0;
+  const deferredOnly = status === 'failed' && !idleOnly
+    && body && Number(body.deferred || 0) > 0
+    && Number(body.completed || 0) === 0
+    && Number(body.failed || 0) === 0
     && Number(body.skipped || 0) === 0;
-  const tone = idleOnly ? 'info' : resultStatusClass(status);
+  const partialOnly = status === 'failed' && !idleOnly && !deferredOnly
+    && body && body.partial === true
+    && Number(body.completed || 0) > 0
+    && Number(body.failed || 0) === 0;
+  const tone = idleOnly || deferredOnly ? 'info' : partialOnly ? 'warn' : resultStatusClass(status);
   const heading = idleOnly ? 'Nothing to do'
+    : deferredOnly ? 'Deferred to teammates'
+    : partialOnly ? 'Partial result'
     : status === 'completed' ? 'Completed' : status === 'running' || status === 'accepted' ? 'Running' : status === 'cancelled' ? 'Cancelled' : status === 'rejected' ? 'Rejected by the registry' : status === 'refused' ? 'Confirmation refused' : 'Failed';
   return `<div class="callout callout--${tone}" data-command-result-body>
     <div>

@@ -3,6 +3,7 @@
 const { Logger } = require('../logger');
 const { distance } = require('../util/vec');
 const { findBlocks, statusTtl, STATUS_SCAN_BUDGET_MS, ACTION_SCAN_BUDGET_MS } = require('./common');
+const { cropKey, farmKey } = require('./reservations');
 const {
   CROPS, CROP_ALIASES, TILLABLE, SOIL, REPLACEABLE,
   cropDefinition, normalizeCrop, cropAge, isMatureCrop
@@ -37,16 +38,18 @@ const WORK_REACH = 4;
  * result alone.
  */
 class FarmingController {
-  constructor({ bot, memory = null, home = null, logger = null, farmRadius = 24 } = {}) {
+  constructor({ bot, memory = null, home = null, logger = null, farmRadius = 24, reservations = null } = {}) {
     if (!bot) throw new Error('FarmingController requires a bot');
     this.bot = bot;
     this.memory = memory;
+    this.reservations = reservations || null;
     this.home = home ? { ...home } : null;
     this.logger = logger || new Logger({ level: 'warn' });
     this.farmRadius = farmRadius;
     this.stats = {
       harvested: 0, replanted: 0, animalsFed: 0, farmsScanned: 0, produce: 0,
-      immatureSkipped: 0, plotsPrepared: 0, tilled: 0, waterPlaced: 0, planted: 0, crafted: 0, animalsBred: 0
+      immatureSkipped: 0, plotsPrepared: 0, tilled: 0, waterPlaced: 0, planted: 0, crafted: 0, animalsBred: 0,
+      cropsReserved: 0, plotsReserved: 0
     };
     this.farmPlots = [];
     this.lastPlot = null;
@@ -173,6 +176,31 @@ class FarmingController {
       return { ok: false, immature: true, crop: block.name, age, maxAge: def.maxAge, error: `${block.name} is still growing (${age ?? '?'}/${def.maxAge})` };
     }
 
+    // One crop has one harvest owner. Without a lease two bots on the same
+    // field dig the same block; one gets the drop and the other reports a
+    // failed harvest after the server has already removed it.
+    const key = cropKey(pos);
+    let lease = null;
+    if (this.reservations) {
+      lease = this.reservations.claim(key, this.bot.name, { ttlMs: 60000 });
+      if (!lease.ok) {
+        this.stats.cropsReserved = (this.stats.cropsReserved || 0) + 1;
+        return {
+          ok: false, code: 'RESERVED', reserved: true, crop: block.name,
+          holder: lease.owner, position: { ...pos },
+          error: `crop is already claimed by ${lease.owner}`
+        };
+      }
+    }
+    try {
+      return await this._harvestClaimed(pos, block, def, age);
+    } finally {
+      if (lease && lease.ok) this.reservations.release(key, this.bot.name);
+    }
+  }
+
+  /** Harvest body after the per-crop lease has been acquired. */
+  async _harvestClaimed(pos, block, def, age) {
     // Pumpkin/melon: harvest the fruit and leave the mature stem alive.
     if (def.stem) {
       const fruit = this._findStemFruit(pos, def);
@@ -348,14 +376,44 @@ class FarmingController {
     const results = [];
     let produced = 0;
     let harvested = 0;
+    let reserved = 0;
+    let contended = 0;
     for (const target of crops) {
       // Yield between crops so a cancellation/watchdog and client ticks run.
       await new Promise((resolve) => setImmediate(resolve));
       if (this.stopRequested) break;
       const block = this._block(target);
-      if (!block || !cropDefinition(block.name)) continue;
+      // The scan and the dig are separated by event-loop turns. A teammate can
+      // legally harvest the same crop first; the target then disappears (or is
+      // replaced by its immature replant). That is contention, not a broken
+      // harvest, so it must not inflate the failed count.
+      if (!block || !cropDefinition(block.name)) {
+        contended++;
+        results.push({
+          ok: false, code: 'TARGET_GONE', contended: true, lost: true,
+          position: { x: target.x, y: target.y, z: target.z },
+          error: 'the crop changed after the scan; a teammate harvested it first'
+        });
+        continue;
+      }
       if (matureOnly && !isMatureCrop(block)) {
         this.stats.immatureSkipped++;
+        contended++;
+        results.push({
+          ok: false, code: 'TARGET_GONE', contended: true, lost: true,
+          crop: block.name, position: { x: target.x, y: target.y, z: target.z },
+          error: 'the crop was already harvested and replanted by a teammate'
+        });
+        continue;
+      }
+      const holder = this.reservations ? this.reservations.holder(cropKey(target)) : null;
+      if (holder && holder.owner !== this.bot.name) {
+        reserved++;
+        results.push({
+          ok: false, code: 'RESERVED', reserved: true, holder: holder.owner,
+          crop: block.name, position: { x: target.x, y: target.y, z: target.z },
+          error: `crop is already claimed by ${holder.owner}`
+        });
         continue;
       }
       const result = await this.harvest(target);
@@ -363,19 +421,39 @@ class FarmingController {
       if (result.ok) {
         harvested += result.harvested || 0;
         produced += result.produced || 0;
+      } else if (result.reserved) {
+        reserved++;
+      } else if (/not a crop/i.test(String(result.error || ''))) {
+        // The block vanished between the pre-check and harvest()'s own read.
+        result.code = 'TARGET_GONE';
+        result.contended = true;
+        result.lost = true;
+        contended++;
       }
     }
-    const failures = results.filter((result) => !result.ok);
-    const idle = harvested === 0;
+    // A lease held by a teammate is deferral, not a failed harvest.
+    const failures = results.filter((result) => !result.ok && !result.reserved && !result.contended);
+    const deferred = reserved + contended;
+    const idle = harvested === 0 && deferred === 0;
+    const code = harvested > 0 ? null
+      : reserved > 0 ? 'RESERVED'
+        : contended > 0 ? 'CONTENDED'
+          : 'HARVEST_FAILED';
     return {
-      ok: harvested > 0, code: idle ? 'HARVEST_FAILED' : null, scanOk: true,
+      ok: harvested > 0, code, scanOk: true,
       crop: wanted, harvested, produced, immature: immature.length,
       standing: scanned.length,
       mature: matureCrops.length, failed: failures.length,
+      reserved, contended, deferred,
       firstError: failures.length ? failures[0].error : null,
       skipped: immature.slice(0, 20), results,
       idle,
-      reason: idle ? 'mature crops were found but none could be harvested' : null
+      reason: harvested > 0 ? null
+        : reserved > 0
+          ? `all ${reserved} mature crop(s) are claimed by teammates`
+          : contended > 0
+            ? `${contended} mature crop(s) were harvested by teammates after this bot scanned them`
+            : 'mature crops were found but none could be harvested'
     };
   }
 
@@ -487,10 +565,46 @@ class FarmingController {
     return found.sort((a, b) => a.distance - b.distance);
   }
 
+  /** True when another bot owns the farm-plot cell that contains this soil. */
+  _farmAvailable(cell) {
+    if (!this.reservations) return true;
+    const holder = this.reservations.holder(farmKey(cell));
+    return !holder || holder.owner === this.bot.name;
+  }
+
   _readyFarmland(origin, radius, limit = 128, { budgetMs = 0 } = {}) {
     return this._localSoil(origin, radius, limit * 4, { budgetMs })
-      .filter((cell) => cell.soil === 'farmland')
+      .filter((cell) => cell.soil === 'farmland' && this._farmAvailable(cell))
       .slice(0, limit);
+  }
+
+  /**
+   * A farm plot is a multi-block claim, so reserve every cell before any
+   * tilling starts. Five bots planting in the same tick used to choose the same
+   * nearest site, till it five times and report 5 x planted while the world held
+   * one plot. All-or-nothing claiming mirrors the task board's region claim.
+   */
+  _claimFarmSite(site) {
+    if (!this.reservations) return { ok: true, keys: [], newKeys: [] };
+    const keys = [];
+    const newKeys = [];
+    for (const cell of site.cells) {
+      const key = farmKey(cell);
+      const lease = this.reservations.claim(key, this.bot.name, { ttlMs: 10 * 60 * 1000 });
+      if (!lease.ok) {
+        for (const held of newKeys) this.reservations.release(held, this.bot.name);
+        this.stats.plotsReserved++;
+        return { ok: false, code: 'RESERVED', key, holder: lease.owner };
+      }
+      keys.push(key);
+      if (!lease.reentrant) newKeys.push(key);
+    }
+    return { ok: true, keys, newKeys };
+  }
+
+  _discardFarmSite(site) {
+    if (!site || !this.reservations || !site.leaseNewKeys) return;
+    for (const key of site.leaseNewKeys) this.reservations.release(key, this.bot.name);
   }
 
   _flatPlot(origin, side, radius, def, { budgetMs = 0 } = {}) {
@@ -528,7 +642,12 @@ class FarmingController {
         }
       }
       if (valid && cells.length === side * side) {
-        return { origin: { x: minX, y: baseY, z: minZ }, side, cells, distance: distance(origin, anchor), crop: def ? def.seed : null };
+        const site = { origin: { x: minX, y: baseY, z: minZ }, side, cells, distance: distance(origin, anchor), crop: def ? def.seed : null };
+        const claim = this._claimFarmSite(site);
+        if (!claim.ok) continue;
+        site.leaseKeys = claim.keys;
+        site.leaseNewKeys = claim.newKeys;
+        return site;
       }
     }
     return null;
@@ -582,7 +701,10 @@ class FarmingController {
     // Clear vegetation above every cell. Crops/blocks are never overwritten:
     // the site scan already rejected occupied cells.
     for (const cell of site.cells) {
-      if (this.stopRequested) return { ok: false, error: 'farm preparation cancelled' };
+      if (this.stopRequested) {
+        this._discardFarmSite(site);
+        return { ok: false, error: 'farm preparation cancelled' };
+      }
       await new Promise((resolve) => setImmediate(resolve));
       const above = this._block({ x: cell.x, y: cell.y + 1, z: cell.z });
       if (above && !['air', 'cave_air'].includes(above.name) && this._isReplaceable(above)) {
@@ -598,7 +720,10 @@ class FarmingController {
     const tilled = [];
     let firstTillError = null;
     for (const cell of farmCells) {
-      if (this.stopRequested) return { ok: false, error: 'farm preparation cancelled' };
+      if (this.stopRequested) {
+        this._discardFarmSite(site);
+        return { ok: false, error: 'farm preparation cancelled' };
+      }
       await new Promise((resolve) => setImmediate(resolve));
       const before = this._name(cell);
       if (before === 'farmland') { tilled.push(cell); continue; }
@@ -609,14 +734,20 @@ class FarmingController {
         if (/no hoe|not enough planks|cannot craft a hoe/i.test(String(result.error || ''))) break;
       }
     }
-    if (!tilled.length) return { ok: false, error: firstTillError || 'could not till any farm cell' };
+    if (!tilled.length) {
+      this._discardFarmSite(site);
+      return { ok: false, error: firstTillError || 'could not till any farm cell' };
+    }
 
     let waterPlaced = 0;
     const waterCells = [];
     let bucket = this.bot.countItem('water_bucket');
     for (const water of waterPositions) {
       if (bucket < 1) break;
-      if (this.stopRequested) return { ok: false, error: 'farm preparation cancelled' };
+      if (this.stopRequested) {
+        this._discardFarmSite(site);
+        return { ok: false, error: 'farm preparation cancelled' };
+      }
       const existing = this._name(water);
       if (existing && WATER.has(existing)) { waterPlaced++; waterCells.push({ ...water }); continue; }
       if (distance(this.bot.position, water) > 4) {
@@ -656,12 +787,16 @@ class FarmingController {
       layout: 'plot', origin: { ...site.origin }, side: site.side,
       cells: usable.map((cell) => ({ ...cell })), tilled: tilled.length,
       waterCells, waterPlaced, hydrated, watered: waterPlaced > 0 || hydrated > 0,
-      crop: def.seed, preparedAt: Date.now()
+      crop: def.seed, preparedAt: Date.now(),
+      leaseKeys: site.leaseKeys ? [...site.leaseKeys] : []
     };
     this.stats.plotsPrepared++;
     this.lastPlot = plot;
     if (this.memory && typeof this.memory.setFact === 'function') this.memory.setFact('farm_plot', plot);
-    if (!usable.length) return { ok: false, error: 'plot has no usable farmland', plot };
+    if (!usable.length) {
+      this._discardFarmSite(site);
+      return { ok: false, error: 'plot has no usable farmland', plot };
+    }
     return { ok: true, plot, cells: usable, waterPlaced, hydrated, watered: plot.watered };
   }
 
@@ -713,6 +848,7 @@ class FarmingController {
         const scattered = this._localSoil(origin, radius, Math.max(target * 4, 64), { budgetMs: FARM_SCAN_BUDGET_MS });
         for (const cell of scattered) {
           if (planted >= target || this.stopRequested || this.bot.countItem(def.seed) < 1) break;
+          if (!this._farmAvailable(cell)) continue;
           if (cell.soil !== 'farmland') {
             const tilled = await this.till(cell);
             if (!tilled.ok) { results.push(tilled); continue; }
@@ -758,8 +894,15 @@ class FarmingController {
       }
     }
     const worked = harvest.harvested > 0 || planted > 0;
+    const reserved = harvest.reserved || 0;
+    const contended = harvest.contended || 0;
+    const deferred = harvest.deferred || (reserved + contended);
     return {
-      ok: worked, idle: !worked,
+      // A crop held or taken by a teammate is deferral, not an empty farm. Keep
+      // it out of the idle count so `farm maintain all` does not report five
+      // idle bots while the field is fully ripe and being harvested.
+      ok: worked, idle: !worked && deferred === 0,
+      reserved, contended, deferred,
       code: worked ? null : (harvest.code || 'NOTHING_TO_MAINTAIN'),
       reason: worked ? null : (harvest.reason || 'no mature crops and no plantable farmland'),
       harvest, plant: { planted }

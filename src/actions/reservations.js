@@ -93,4 +93,12 @@ function oreKey(pos) {
   return `ore:${Math.floor(Number(pos.x))},${Math.floor(Number(pos.y))},${Math.floor(Number(pos.z))}`;
 }
 
-module.exports = { ResourceReservations, treeKey, oreKey };
+function cropKey(pos) {
+  return `crop:${Math.floor(Number(pos.x))},${Math.floor(Number(pos.y))},${Math.floor(Number(pos.z))}`;
+}
+
+function farmKey(pos) {
+  return `farm:${Math.floor(Number(pos.x))},${Math.floor(Number(pos.y))},${Math.floor(Number(pos.z))}`;
+}
+
+module.exports = { ResourceReservations, treeKey, oreKey, cropKey, farmKey };

@@ -721,6 +721,19 @@ Operator work is bounded and honest about what it achieved:
   bed/ore scan cannot hold the loop for the whole fleet.
 * Team rescue and healing passes exclude bots that hold an operator command lock, so an
   autonomous follow cannot supersede the movement an operator just requested.
+* A mature crop has one harvest owner. The fleet shares a per-block crop lease, so five bots
+  on one field target different crops instead of digging the same block; a bot that finds
+  every ripe crop leased by a teammate reports **deferred**, not failed, in the terminal and
+  the web result. A farm plot is claimed cell-by-cell before tilling, so concurrent
+  `farm all plant` calls build distinct plots instead of five bots tilling and planting the
+  same nine cells. A crop that a teammate harvested between this bot's scan and dig is
+  reported as **contended** (deferred), not a failed harvest. A mixed fleet result (for
+  example four bots harvested, one found nothing ripe) is labelled **partial**, not failed,
+  while any real failed row still makes the command fail. `farm` and `sleep` also advertise their real failure codes in the generated command
+  catalogue.
+* A bed lease is released in a `finally` block, and disconnecting a bot releases both its
+  resource leases and its sleep reservation. A thrown `sleep()` or a dropped connection can no
+  longer lock the only bed for the ten-minute TTL.
 
 These are code paths and regression tests executed in this repository; they are not a claim
 that a live Paper server accepted them.

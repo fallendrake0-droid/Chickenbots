@@ -7,6 +7,7 @@ const { MockWorld } = require('../src/bot/mockWorld');
 const { MockBot } = require('../src/bot/mockBot');
 const { BotActions } = require('../src/actions');
 const { FarmingController } = require('../src/actions/farming');
+const { ResourceReservations, cropKey } = require('../src/actions/reservations');
 const { TaskBoard } = require('../src/team/taskBoard');
 const { CROPS, isMatureCrop, normalizeCrop } = require('../src/world/crops');
 
@@ -309,6 +310,7 @@ test('two fed adults produce a real baby and babies are not force-fed', async ()
 
 test('the farm soil scan is time-bounded instead of walking the whole cube', () => {
   const { FarmingController } = require('../src/actions/farming');
+const { ResourceReservations, cropKey } = require('../src/actions/reservations');
   let lookups = 0;
   const bot = {
     name: '10101000',
@@ -387,4 +389,94 @@ test('farm all reports an empty field as idle, not as skipped or failed bots', a
   } finally {
     await runtime.shutdown('farm idle test');
   }
+});
+
+test('a crop leased by a teammate is deferred, and the lease is released after harvest', async () => {
+  const { world, bot, y } = worldBot({ name: '10101000', inventory: { wheat_seeds: 4 } });
+  const pos = { x: 4, y, z: 4 };
+  world.setBlock({ x: 4, y: y - 1, z: 4 }, 'farmland');
+  world.setBlock(pos, 'wheat', { age: 7 });
+  const reservations = new ResourceReservations({ now: () => 5000 });
+  const farming = new FarmingController({ bot, home: { ...pos }, reservations });
+
+  const lease = reservations.claim(cropKey(pos), '________', { ttlMs: 30000 });
+  assert.equal(lease.ok, true);
+  assert.equal(reservations.claim(cropKey(pos), '11001100').ok, false, 'third bot also sees the lease');
+  assert.equal(reservations.claim(cropKey(pos), '________').ok, true, 'the owner can renew its own lease');
+
+  const blocked = await farming.harvest(pos);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.code, 'RESERVED');
+  assert.equal(blocked.reserved, true);
+  assert.equal(blocked.holder, '________');
+  assert.equal(world.getBlock(pos).name, 'wheat', 'a deferred bot must not dig the crop');
+  assert.equal(farming.stats.cropsReserved, 1);
+
+  const all = await farming.harvestAll({ crop: 'wheat', limit: 8 });
+  assert.equal(all.ok, false);
+  assert.equal(all.harvested, 0);
+  assert.equal(all.reserved, 1);
+  assert.equal(all.idle, false, 'teammate deferral is not an empty field');
+  assert.equal(all.code, 'RESERVED');
+
+  const maintained = await farming.maintain();
+  assert.equal(maintained.ok, false, 'maintenance without work is not a success');
+  assert.equal(maintained.idle, false, 'a leased crop is deferral, not an empty farm');
+  assert.equal(maintained.reserved, 1);
+  assert.equal(maintained.code, 'RESERVED');
+
+  reservations.release(cropKey(pos), '________');
+  const harvested = await farming.harvest(pos);
+  assert.equal(harvested.ok, true, harvested.error);
+  assert.equal(reservations.holder(cropKey(pos)), null, 'the harvesting bot releases its crop lease');
+});
+
+test('two bots planting at once claim different plots instead of overwriting one', async () => {
+  const world = new MockWorld();
+  const y = world.surfaceY(0, 0) + 1;
+  const reservations = new ResourceReservations();
+  const bots = ['________', '10101000'].map((name) => new MockBot({
+    name, world, inventory: { wheat_seeds: 8, wooden_hoe: 1, water_bucket: 1 }, position: { x: 0, y, z: 0 }
+  }));
+  const controllers = bots.map((bot) => new FarmingController({
+    bot, home: { x: 0, y, z: 0 }, reservations
+  }));
+
+  const [first, second] = await Promise.all(controllers.map((farming) => farming.plantCrops({ crop: 'wheat', count: 6 })));
+  assert.equal(first.ok, true, first.error);
+  assert.equal(second.ok, true, second.error);
+  assert.equal(first.planted, 6);
+  assert.equal(second.planted, 6);
+  assert.ok(first.farm && second.farm, 'both bots report their own prepared plot');
+  assert.notDeepEqual(first.farm.origin, second.farm.origin, 'each bot gets a distinct site');
+
+  const firstCells = new Set(first.farm.cells.map((cell) => `${cell.x},${cell.y},${cell.z}`));
+  const overlap = second.farm.cells.filter((cell) => firstCells.has(`${cell.x},${cell.y},${cell.z}`));
+  assert.deepEqual(overlap, [], 'a plot cell cannot belong to two bots');
+
+  let wheat = 0;
+  for (const [key, name] of world.overrides) {
+    if (name === 'wheat' && Number(world.states.get(key)?.age) === 0) wheat++;
+  }
+  assert.equal(wheat, 12, 'twelve distinct crops exist, not six overwritten six times');
+});
+
+test('a crop harvested by a teammate between scan and dig is contention, not failure', async () => {
+  const { world, bot, y } = worldBot({ inventory: { wheat_seeds: 2 } });
+  const pos = { x: 6, y, z: 6 };
+  world.setBlock({ x: 6, y: y - 1, z: 6 }, 'farmland');
+  world.setBlock(pos, 'wheat', { age: 7 });
+  const farming = new FarmingController({ bot, home: { ...pos }, reservations: new ResourceReservations() });
+
+  // The runtime's next event-loop turn removes the crop after harvestAll has
+  // already validated and copied it into its work list.
+  setImmediate(() => world.setBlock(pos, 'air'));
+  const all = await farming.harvestAll({ crop: 'wheat', limit: 4 });
+  assert.equal(all.harvested, 0);
+  assert.equal(all.contended, 1);
+  assert.equal(all.deferred, 1);
+  assert.equal(all.failed, 0, 'losing a race to a teammate is not a failed harvest');
+  assert.equal(all.idle, false, 'the field had work; the bot simply lost the race');
+  assert.equal(all.code, 'CONTENDED');
+  assert.match(all.reason, /teammates/);
 });

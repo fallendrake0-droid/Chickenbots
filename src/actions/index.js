@@ -73,7 +73,9 @@ class BotActions {
     this.woodcutting = new WoodcuttingController({
       bot, memory, ledger, logger: this.logger, home: this.home, index, reservations: this.reservations
     });
-    this.farming = new FarmingController({ bot, memory, home: this.home, logger: this.logger });
+    this.farming = new FarmingController({
+      bot, memory, home: this.home, logger: this.logger, reservations: this.reservations
+    });
     this.sleep = new SleepController({ bot, memory, taskBoard, home: this.home, logger: this.logger });
     this.fishing = new FishingController({ bot, memory, ledger, logger: this.logger });
     this.exploration = new ExplorationController({ bot, memory, home: this.home, logger: this.logger, teamIndex: index });

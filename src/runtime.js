@@ -824,7 +824,7 @@ class TeamRuntime {
         if (!status.online) {
           if (!this.disconnectedNotified.has(bot.name)) {
             this.coordinator.setDisconnected(bot.name, status.statusDetail || 'connection lost');
-            this.reservations.releaseOwner(bot.name);
+            this._releaseBotLeases(bot.name);
             this.disconnectedNotified.add(bot.name);
           }
         } else {
@@ -1540,13 +1540,27 @@ class TeamRuntime {
     return { ok: true, queued: true, retryAt, bot: this.botState(name) };
   }
 
+  /**
+   * Drop every shared lease a bot owns. Resource leases already had release
+   * paths, but a bed reservation is a task-board lock held inside the sleep
+   * controller; before this helper a disconnect left it locked for ten minutes
+   * and a reconnected bot could not claim any bed on the team.
+   */
+  _releaseBotLeases(name) {
+    if (this.reservations) this.reservations.releaseOwner(name);
+    const actions = this.actions && typeof this.actions.get === 'function' ? this.actions.get(name) : null;
+    if (actions && actions.sleep && typeof actions.sleep.release === 'function') {
+      actions.sleep.release();
+    }
+  }
+
   /** Disconnect one bot; the rest of the team keeps running. */
   async disconnectBot(name, reason = 'dashboard') {
     const bot = this.bots.get(name);
     if (!bot) return { ok: false, error: 'unknown bot' };
     this.intentionalDisconnects.add(name);
     this.retryMeta.delete(name);
-    this.reservations.releaseOwner(name);
+    this._releaseBotLeases(name);
     try {
       if (typeof bot.disconnect === 'function') await bot.disconnect(reason);
       else { bot.connected = false; bot.spawned = false; bot.authenticated = false; }

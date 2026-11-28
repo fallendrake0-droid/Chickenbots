@@ -8,6 +8,8 @@ const { MockBot } = require('../src/bot/mockBot');
 const { BotActions } = require('../src/actions');
 const { SleepController } = require('../src/actions/sleep');
 const { FarmingController } = require('../src/actions/farming');
+const { TaskBoard } = require('../src/team/taskBoard');
+const { key } = require('../src/util/vec');
 
 function worldBot({ name = '00110000', inventory = {}, position = null } = {}) {
   const world = new MockWorld();
@@ -158,4 +160,28 @@ test('a daytime sleep tick without a bed does not claim spawn success', async ()
   assert.equal(result.spawn.code, 'NO_BED');
   assert.equal(result.ok, false, 'the tick did not set a spawn point');
   assert.match(result.reason, /no bed/i);
+});
+
+
+test('a thrown bed sleep still releases the shared bed lease for teammates', async () => {
+  const world = new MockWorld();
+  const y = world.surfaceY(0, 0) + 1;
+  world.setTime(18000);
+  const bot = new MockBot({ name: '00110000', world, position: { x: 5, y: 65, z: 0 } });
+  const taskBoard = new TaskBoard({ now: () => 1000 });
+  const sleep = new SleepController({ bot, taskBoard });
+  const beds = sleep.findBeds({ radius: 16, limit: 2 });
+  assert.ok(beds.length > 0, 'the fixture has a bed');
+  const reserved = sleep.reserve(beds[0]);
+  assert.equal(reserved.ok, true, reserved.error);
+  assert.equal(taskBoard.acquireLock(`sleep:bed:${key(beds[0])}`, '11001100').ok, false, 'the bed is locked while reserved');
+
+  bot.sleep = async () => { throw new Error('bed is occupied'); };
+  const result = await sleep.sleep();
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'SLEEP_FAILED');
+  assert.match(result.error, /occupied/);
+  assert.equal(sleep.reservation, null, 'a thrown sleep must not keep the reservation');
+  const next = taskBoard.acquireLock(`sleep:bed:${key(beds[0])}`, '11001100');
+  assert.equal(next.ok, true, 'the next bot can reserve the bed immediately');
 });

@@ -450,3 +450,17 @@ test('status cache refreshes yield between bots instead of blocking one turn', (
   assert.deepEqual(calls, ['________', '10101000', '01010100']);
   assert.equal(runtime._statusRefreshBusy, false, 'the busy flag is released after the last bot');
 });
+
+test('disconnecting a bot releases its resource and bed leases', async () => {
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const released = [];
+  runtime.bots = new Map([['________', { name: '________', disconnect: async () => {} }]]);
+  runtime.actions = {
+    get: (name) => (name === '________' ? { sleep: { release: () => released.push('bed') } } : null)
+  };
+  runtime.reservations = { releaseOwner: (name) => released.push(`resources:${name}`) };
+  const result = await runtime.disconnectBot('________');
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(released, ['resources:________', 'bed'], 'both lease owners are released');
+  if (runtime.eventLoopDelay) runtime.eventLoopDelay.disable();
+});

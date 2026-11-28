@@ -317,13 +317,23 @@ async function runFleetActions(services, target, run, { concurrency = config.com
   // harvest results also carry a `skipped` array of immature crops; testing the
   // array's truthiness counted every farm row as skipped and hid real failures.
   const skippedRows = results.filter((result) => result.skipped === true).length;
-  const failed = results.filter((result) => !result.ok && result.skipped !== true && result.idle !== true).length;
+  // A crop/ore lease held by a teammate is not a failed bot. It is work this
+  // bot correctly left alone, and with five bots on one field it is common.
+  // Count only bots that did no work because a teammate owned the target. A
+  // successful bot that also lost a few scanned crops to contention is still a
+  // completed row, not a deferred one.
+  const isDeferred = (result) => result.ok !== true
+    && (result.reserved === true || Number(result.deferred || 0) > 0);
+  const deferred = results.filter(isDeferred).length;
+  const failed = results.filter((result) => !result.ok
+    && result.skipped !== true && result.idle !== true && !isDeferred(result)).length;
   return {
     target: 'all',
     bots: results.length,
     completed,
     failed,
     idle,
+    deferred,
     skipped: skippedRows,
     partial: completed > 0 && completed < results.length,
     ok: results.length > 0 && results.every((result) => result.ok),

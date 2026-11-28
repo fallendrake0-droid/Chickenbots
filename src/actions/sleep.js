@@ -373,23 +373,32 @@ class SleepController {
       const reserved = this.reserve(bed);
       if (!reserved.ok) { this.stats.denied++; return reserved; }
     }
-    const move = await this.bot.goTo(bed, { range: 2 });
-    if (move && move.ok === false) {
+    // From here every path owns the bed lease. A thrown adapter call used to
+    // skip release() and leave the bed locked for ten minutes, which blocked
+    // every teammate from sleeping in an otherwise empty bedroom.
+    try {
+      const move = await this.bot.goTo(bed, { range: 2 });
+      if (move && move.ok === false) {
+        return { ok: false, error: move.error, bed: { ...bed } };
+      }
+      // Sitting in a bed sets the respawn anchor in vanilla, but only at night.
+      // Explicitly claim it first so the daytime detection path and the night
+      // path share one verified mechanism.
+      const spawn = await this.claimSpawn(bed).catch((err) => ({ ok: false, error: err.message }));
+      let result;
+      try {
+        result = await this.bot.sleep(bed);
+      } catch (err) {
+        return { ok: false, code: 'SLEEP_FAILED', error: err.message || 'bed sleep failed', bed: { ...bed } };
+      }
+      if (!result || result.ok !== true) {
+        return result || { ok: false, code: 'SLEEP_FAILED', error: 'adapter did not confirm sleeping', bed: { ...bed } };
+      }
+      this.stats.sleeps++;
+      return { ok: true, bed, slept: true, spawn, spawnPoint: this.spawnPoint, time: timeOfDay(this.bot), day: this.bot.time ? this.bot.time.day : null };
+    } finally {
       this.release();
-      return { ok: false, error: move.error };
     }
-    // Sitting in a bed sets the respawn anchor in vanilla, but only at night.
-    // Explicitly claim it first so the daytime detection path and the night
-    // path share one verified mechanism.
-    const spawn = await this.claimSpawn(bed).catch((err) => ({ ok: false, error: err.message }));
-    const result = await this.bot.sleep(bed);
-    if (!result.ok) {
-      this.release();
-      return result;
-    }
-    this.stats.sleeps++;
-    this.release();
-    return { ok: true, bed, slept: true, spawn, spawnPoint: this.spawnPoint, time: timeOfDay(this.bot), day: this.bot.time ? this.bot.time.day : null };
   }
 
   async tick() {

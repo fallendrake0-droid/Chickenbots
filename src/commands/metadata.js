@@ -197,7 +197,11 @@ const COMMAND_METADATA = Object.freeze({
       { name: 'stop', args: [enumArg('stop', ['stop'])], command: 'farm stop', scope: 'fleet' }
     ],
     scope: 'botOrFleet', mutates: true, readOnly: false, confirmation: 'conditional', confirmSubcommands: ['stop'],
-    cancellable: true, page: 'farming', palette: true
+    cancellable: true, page: 'farming', palette: true,
+    errorCodes: [
+      'UNKNOWN_CROP', 'NO_CROPS', 'NO_MATURE_CROPS', 'NO_HARVESTABLE_CROPS',
+      'HARVEST_FAILED', 'NOTHING_TO_MAINTAIN', 'RESERVED', 'BOT_NOT_READY'
+    ]
   },
   fish: {
     args: [bot(), int('casts', { min: 1, max: 3, position: 1 })],
@@ -213,7 +217,8 @@ const COMMAND_METADATA = Object.freeze({
   sleep: {
     args: [bot(), sub('action', { position: 1 }), enumArg('value', ['on', 'off'], { position: 2 })],
     subcommands: [{ name: 'auto', args: [enumArg('value', ['on', 'off'])] }, { name: 'all' }, { name: 'stop' }],
-    scope: 'botOrFleet', mutates: true, readOnly: false, confirmation: 'conditional', confirmSubcommands: ['stop'], cancellable: true, page: 'sleep', palette: true
+    scope: 'botOrFleet', mutates: true, readOnly: false, confirmation: 'conditional', confirmSubcommands: ['stop'], cancellable: true, page: 'sleep', palette: true,
+    errorCodes: ['NO_BED', 'UNREACHABLE', 'SPAWN_REJECTED', 'SLEEP_FAILED', 'BOT_NOT_READY']
   },
   defend: {
     args: [bot(), enumArg('stop', ['stop'], { position: 1 })],

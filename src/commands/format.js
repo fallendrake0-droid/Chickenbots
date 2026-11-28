@@ -23,7 +23,7 @@ const SCALAR_KEYS = [
   'worldStages', 'staged', 'unloaded',
   'closestDistance', 'distance', 'moved',
   'mined', 'chopped', 'placed', 'planted', 'harvested', 'replanted', 'collected',
-  'count', 'quantity', 'failed', 'completed', 'idle'
+  'count', 'quantity', 'failed', 'completed', 'idle', 'deferred'
 ];
 
 function finite(value) {
@@ -85,7 +85,8 @@ function rowText(row, index = null) {
   if (row.bot) parts.push(String(row.bot));
   // "Nothing to do" is not a failure. Keep it visible as its own word so a
   // fleet harvest on an empty field is not read as five broken bots.
-  parts.push(row.ok === false ? (row.idle === true ? 'idle' : 'FAILED') : 'ok');
+  const deferred = row.reserved === true || Number(row.deferred || 0) > 0;
+  parts.push(row.ok === false ? (row.idle === true ? 'idle' : deferred ? 'deferred' : 'FAILED') : 'ok');
   for (const key of ['code', 'error', 'reason', 'block', 'ore', 'mined', 'chopped', 'placed', 'harvested', 'replanted', 'count', 'quantity']) {
     if (row[key] === undefined || row[key] === null || row[key] === '') continue;
     if (key === 'error' && row.ok !== false) continue;
@@ -143,12 +144,25 @@ function commandHeader(entry) {
     && Number(payload.idle || 0) > 0
     && Number(payload.completed || 0) === 0
     && Number(payload.failed || 0) === 0
+    && Number(payload.skipped || 0) === 0
+    && Number(payload.deferred || 0) === 0;
+  const deferredOnly = !ok && !idleOnly
+    && Number(payload.deferred || 0) > 0
+    && Number(payload.completed || 0) === 0
+    && Number(payload.failed || 0) === 0
     && Number(payload.skipped || 0) === 0;
+  // Four bots harvested and one found nothing ripe: that is a partial result,
+  // not a fleet failure. Any real failed row keeps the FAILED label.
+  const partialOnly = !ok && !idleOnly && !deferredOnly
+    && payload.partial === true
+    && Number(payload.completed || 0) > 0
+    && Number(payload.failed || 0) === 0;
   const commandName = payload.command || entry.command || '';
   const duration = finite(entry.durationMs) ? `${entry.durationMs}ms` : finite(payload.durationMs) ? `${payload.durationMs}ms` : '?ms';
   const source = entry.source ? `${entry.source}/${entry.operator || 'console'}` : null;
   const identity = entry.id ? `${entry.id} ` : '';
-  return `${identity}${ok ? 'ok' : idleOnly ? 'idle' : 'FAILED'} ${commandName || 'command'} in ${duration}${source ? ` [${source}]` : ''}`;
+  const label = ok ? 'ok' : idleOnly ? 'idle' : deferredOnly ? 'deferred' : partialOnly ? 'partial' : 'FAILED';
+  return `${identity}${label} ${commandName || 'command'} in ${duration}${source ? ` [${source}]` : ''}`;
 }
 
 /** Full terminal report: header, summary lines and the command line. */
