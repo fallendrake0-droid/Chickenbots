@@ -159,6 +159,7 @@ export const navigationPage = {
                 ['Route mode', policy.routeMode || 'BALANCED'],
                 ['Dimension', policy.dimension ? `${policy.dimension.name} · Y ${policy.dimension.minY}..${policy.dimension.maxY} · max drop ${policy.dimension.maxDrop}` : '—'],
                 ['World loading', `${num(totals.worldStages || 0)} frontier stage(s)`],
+                ['Server corrections', `${num(totals.serverCorrections || 0)} re-anchored, retried`],
                 ['Modes used', Object.keys(totals.modes || {}).length ? Object.entries(totals.modes).map(([mode, count]) => `${mode} ${num(count)}`).join(' · ') : '—'],
                 ['Strict destinations', policy.strictDestinations ? 'on' : 'off'],
                 ['Max safe drop', `${policy.maxDrop ?? '—'} blocks`],

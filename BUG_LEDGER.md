@@ -393,3 +393,20 @@ Each item was reproduced before the fix and is covered by a regression in
 | 51.13 | Branch mining stopped under a one-block surface overhang | it always navigated to the next branch cell before digging, and the only standable stance was under the unbroken head block | dig from the current tunnel when the cell is already within the real 4.4-block reach; travel only when it is not |
 | 51.14 | Builder could not clear an elevated natural obstacle on a mock site | clearing used the five-block dig reach while the fixture builder advertises a scaffold `buildReach` | the builder passes its declared build reach to the mock dig fixture; normal mining/excavation keep the five-block limit and no position is assigned |
 | 51.15 | A destination in an unloaded chunk was rejected after a short wait | navigation treated unknown chunks as a final validation failure instead of travelling to where the server would load them | the manager now stages toward the target through real loaded stances (bounded stages/timeout), revalidates after each stage, and only reports `DESTINATION_UNLOADED` when no loaded frontier stance exists |
+
+## Round 54 — movement repair from the live 14-second stall logs
+
+The supplied live log (Paper 26.3 / protocol 777, five bots) showed a `path`
+preview taking 14.4 s while every bot's client tick loop arrived 14.5 s late,
+then a `goto` failing with "movement request was superseded" after 19 s of real
+walking. Both were reproduced and are covered by
+`tests/navigation-overhaul.test.js` (sliced planning, loop heartbeat, server
+correction retry, honest supersession).
+
+| # | Symptom | Root cause | Fix |
+|---|---------|------------|-----|
+| 54.1 | A `path` preview froze all five client tick loops for 14 s and forced a stall recovery on every bot | the command called the synchronous `planRoute()`, whose only boundary is a wall-clock deadline checked between expansions; nothing yields to the event loop | `PlanSession` keeps the full A* state across slices; `planRouteAsync()` runs a slice, yields with `setImmediate()` and resumes. The `path` command uses it with `NAV_PLAN_SLICE_MS`, reports `slices`/`max-slice`/`yields`/`loop-latency`, and the simulator's executor uses the same sliced planner |
+| 54.2 | Live expansions cost ~2.2 ms each (6 303 nodes ≈ 14 s) | every read re-classified the same block (name regexes, collision shapes) and parsed `getProperties()` state for stone, dirt, air | per-plan classification cache keyed by position + door policy, and block state is parsed only for doors, trapdoors and fence gates (2.4× faster in the deterministic benchmark) |
+| 54.3 | A successful-looking long `goto` failed as "movement request was superseded" after 19 s | Paper's `moved wrongly` correction fires `forcedMove`, which cancels *our own* claim; `isCurrent()` cannot tell that from a competing controller | `MotionArbiter` records the cancel reason per token; the manager classifies a teleport/stall re-anchor as `SERVER_CORRECTION`, re-claims the free arbiter and retries from the corrected stance, and only reports `MOVEMENT_SUPERSEDED` with `supersededBy` for a genuine takeover |
+| 54.4 | A command result proved a route but not movement | results had no travelled-distance evidence | every navigation result now reports `started`, `progressed`, `distanceBefore`, `distanceAfter`, `finalPosition` and `arrivalTolerance` alongside `arrived`/`verified`; the terminal formatter prints them |
+| 54.5 | One bot's plan could starve the rest of the simulated fleet | the mock executor still called the synchronous planner | the mock executor awaits the sliced planner, so the simulator shares the live concurrency model |

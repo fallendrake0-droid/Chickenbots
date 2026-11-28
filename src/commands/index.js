@@ -15,7 +15,7 @@ const { connectionStatus } = require('../bot/status');
 const { botWorldView } = require('../construction/constants');
 const { normalizeMineTarget, isMineableTarget, isOreName, BLOCK_TIERS, miningTargets } = require('../actions/miningCatalog');
 const { workZone } = require('../world/workZone');
-const { planRoute } = require('../navigation/planner');
+const { planRouteAsync } = require('../navigation/planner');
 const { routeMode } = require('../navigation/policy');
 const { goalPosition } = require('../navigation/standability');
 const { catalogue } = require('../woodcutting/catalog');
@@ -848,7 +848,12 @@ function registerAll(services, registry) {
       }
       const mode = nav.routeMode || 'balanced';
       const modeProfile = routeMode(mode);
-      const route = planRoute({
+      // Preview planning is sliced: five client tick loops share this event
+      // loop, and a synchronous A* over live chunk data used to freeze all of
+      // them for 14 seconds. The budget bounds the whole preview; the slice
+      // bounds one uninterrupted computation.
+      const startedAt = Date.now();
+      const route = await planRouteAsync({
         from: bot.position,
         to: validation.goal || destination,
         reader: bot,
@@ -859,8 +864,9 @@ function registerAll(services, registry) {
         allowHazard: false,
         mode,
         openDoors: nav.openDoors === true,
+        deadline: startedAt + Math.max(500, Number(nav.previewBudgetMs) || 15000),
         dimension: (bot.bot && bot.bot.game && bot.bot.game.dimension) || config.navigation.dimension || 'overworld'
-      });
+      }, { sliceMs: nav.planSliceMs || 6 });
       return {
         ok: Boolean(route.ok), bot: bot.name, from: { ...bot.position }, target: destination,
         goal: route.goal || validation.goal || destination, reachable: Boolean(route.ok), mode: route.mode || mode,
@@ -873,6 +879,15 @@ function registerAll(services, registry) {
           ? `${route.terrain.steps} steps · walk ${route.terrain.walk}/diag ${route.terrain.diagonal} · up ${route.terrain.stepUp}/climb ${route.terrain.climb}/drop ${route.terrain.drop} · water ${route.terrain.waterSteps} · doors ${route.terrain.doors} · max drop ${route.terrain.maxDrop}`
           : null,
         expanded: route.expanded || 0, visited: route.visited || 0, ms: route.ms || 0,
+        planning: {
+          slices: route.slices || 0,
+          maxSliceMs: route.maxSliceMs === undefined ? null : route.maxSliceMs,
+          budgetMs: Math.max(500, Number(nav.previewBudgetMs) || 15000),
+          sliceMs: nav.planSliceMs || 6,
+          yields: route.yields || 0,
+          yieldLatencyMaxMs: route.yieldLatencyMaxMs === undefined ? null : route.yieldLatencyMaxMs,
+          reason: route.reason
+        },
         // A rejected route still reports how close A* got. That is the evidence
         // that distinguishes a sealed room from an exhausted time budget.
         closest: route.closest || null,

@@ -8,7 +8,7 @@ const { BED_NAMES, FOODS, inventorySlotUsage } = require('../world/items');
 const { CROPS, TILLABLE, isMatureCrop } = require('../world/crops');
 const { config } = require('../config');
 const { NavigationManager } = require('../navigation/manager');
-const { planRoute, withBlockCache } = require('../navigation/planner');
+const { planRouteAsync, withBlockCache } = require('../navigation/planner');
 const { routeMode } = require('../navigation/policy');
 const { standableAt, nearestStandable, standableCandidates, floorPosition } = require('../navigation/standability');
 
@@ -510,7 +510,7 @@ class MockBot extends BotAdapter {
     if (!planTarget) {
       let chosen = null;
       for (const candidate of candidateStances) {
-        const trial = planRoute({
+        const trial = await planRouteAsync({
           reader: scan, from: this.position, to: candidate.position, range: 0,
           maxNodes: trialNodes, maxDrop, allowWater, deadline: planDeadline,
           mode: mode.name, openDoors, avoid, dimension: this.dimension || 'overworld'
@@ -560,7 +560,7 @@ class MockBot extends BotAdapter {
         }
         waypoint = stand.position;
       }
-      let planned = planRoute({
+      let planned = await planRouteAsync({
         reader: scan,
         from: cursor,
         to: waypoint,
@@ -584,7 +584,7 @@ class MockBot extends BotAdapter {
         for (const candidate of alternateStances) {
           if (candidate.position.x === waypoint.x && candidate.position.y === waypoint.y && candidate.position.z === waypoint.z) continue;
           if (candidate.position.x === cursor.x && candidate.position.y === cursor.y && candidate.position.z === cursor.z) continue;
-          const trial = planRoute({
+          const trial = await planRouteAsync({
             reader: scan, from: cursor, to: candidate.position, range: 0,
             maxNodes: trialNodes, maxDrop, allowWater, allowHazard, deadline: planDeadline,
             mode: mode.name, openDoors, avoid, dimension: this.dimension || 'overworld'
@@ -619,7 +619,7 @@ class MockBot extends BotAdapter {
             maxNearbyRadius: 3, maxDrop, allowWater
           });
           if (!stand.ok) continue;
-          const trial = planRoute({
+          const trial = await planRouteAsync({
             reader: scan, from: cursor, to: stand.position, range: 0,
             maxNodes: Math.max(1200, Math.floor(maxNodes / 2)),
             maxDrop, allowWater, allowHazard, deadline: planDeadline,

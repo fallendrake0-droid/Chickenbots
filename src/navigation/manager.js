@@ -162,6 +162,59 @@ class NavigationManager {
     return cancelled;
   }
 
+  /**
+   * Why did this request stop being the movement owner?
+   *
+   * `isCurrent()` cannot distinguish "another controller took over" from "the
+   * server teleported us and our own code cancelled the path". The latter is
+   * recoverable: the entity was re-anchored, and the same destination can be
+   * retried from the corrected position. Treating it as supersession made a
+   * normal Paper `moved wrongly` correction surface as "movement request was
+   * superseded" after 19 seconds of real movement.
+   */
+  _motionLoss(token) {
+    const last = this.arbiter.lastCancel;
+    if (last && last.token === token) {
+      const reason = String(last.reason || 'cancelled');
+      const correction = /teleport|correction|re-?anchor|stall|server/i.test(reason);
+      // `MotionArbiter.claim()` cancels as "superseded by <owner>". Report the
+      // owner itself so the operator sees who took movement, not the sentence.
+      const supersededBy = /^superseded by (.+)$/i.exec(reason);
+      return {
+        reason,
+        correction,
+        released: last.released === true,
+        owner: correction || last.released ? null : (supersededBy ? supersededBy[1] : reason),
+        priority: null
+      };
+    }
+    const active = this.arbiter.current;
+    if (active) {
+      return {
+        reason: `movement is owned by ${active.owner} (priority ${active.priority})`,
+        correction: false, owner: active.owner, priority: active.priority
+      };
+    }
+    return { reason: 'movement ownership was released', correction: false, owner: null, priority: null };
+  }
+
+  /**
+   * Re-claim movement after a recoverable loss (a server correction or a
+   * client-stall re-anchor). Returns the new token, or null when someone else
+   * legitimately owns movement now. This never fights a higher-priority
+   * controller: it only re-claims when the arbiter is free.
+   */
+  _reclaimAfterCorrection({ priority, owner, timeoutMs, goal, generation }) {
+    if (this.arbiter.current) return null;
+    const claim = this.arbiter.claim({ priority, owner, timeoutMs, goal, generation });
+    if (!claim.ok) return null;
+    if (typeof this.onMotion === 'function') this.onMotion(claim.motion, { token: claim.token, reclaimed: true });
+    this.telemetry.event('reclaimed', { owner, priority, goal, reason: 'server correction' });
+    this.recoveryCount++;
+    this.lastRecovery = { at: this.now(), attempt: 0, reason: 'server-correction', strategy: 'reclaim', error: null };
+    return claim.token;
+  }
+
   validate(pos, options = {}) {
     if (!finitePosition(pos)) {
       return { ok: false, code: 'INVALID_DESTINATION', reason: 'invalid-position', requested: pos || null };
@@ -342,6 +395,9 @@ class NavigationManager {
    */
   async _navigateOnce(pos, options = {}, execute = null) {
     const startedAt = this.now();
+    // Captured before any arbitration or planning so the result can report the
+    // real distance travelled, not a prediction that already includes motion.
+    const entryPosition = this.bot && this.bot.position ? { ...this.bot.position } : null;
     const priorityName = options.priority || 'task';
     const priority = movePriority(priorityName);
     const owner = options.owner || String(priorityName);
@@ -353,11 +409,21 @@ class NavigationManager {
       from: this.bot && this.bot.position, target: pos, priority, owner, range, mode: mode.name
     });
     const finish = (result) => {
+      const live = this.bot && this.bot.position ? { ...this.bot.position } : null;
+      const target = finitePosition(pos) ? floorPosition(pos) : null;
       const final = {
         ...result,
         owner,
         priority,
         target: pos ? { ...pos } : null,
+        // Honest movement accounting: did the entity actually leave its entry
+        // stance, and how much closer to the target is it?
+        started: true,
+        finalPosition: live,
+        distanceBefore: entryPosition && target ? Number(distance(entryPosition, target).toFixed(2)) : null,
+        distanceAfter: live && target ? Number(distance(live, target).toFixed(2)) : null,
+        progressed: entryPosition && live ? distance(live, entryPosition) > 0.25 : null,
+        arrivalTolerance: Math.max(0, Number(range) || 0) + 0.75,
         attempts: result.attempts || 1,
         durationMs: Math.max(0, this.now() - startedAt)
       };
@@ -431,7 +497,7 @@ class NavigationManager {
         position: this.bot && this.bot.position ? { ...this.bot.position } : null
       });
     }
-    const token = claim.token;
+    let token = claim.token;
     if (typeof this.onMotion === 'function') this.onMotion(claim.motion, { token });
     this.telemetry.event('begin', { id, goal: requestedGoal, owner, priority, range, relocated: Boolean(fleetResult.relocated) });
     const startPosition = this.bot && this.bot.position ? { ...this.bot.position } : null;
@@ -452,7 +518,30 @@ class NavigationManager {
     try {
       for (let attempt = 0; attempt < attemptLimit; attempt++) {
         if (!this.arbiter.isCurrent(token)) {
-          return finish({ ok: false, superseded: true, cancelled: true, error: 'movement request was superseded', attempts, position: this.bot && this.bot.position ? { ...this.bot.position } : null });
+          const loss = this._motionLoss(token);
+          if (loss.correction && attempt === 0) {
+            const reclaimed = this._reclaimAfterCorrection({
+              priority, owner, goal: requestedGoal, timeoutMs, generation: options.generation
+            });
+            if (reclaimed) {
+              token = reclaimed;
+              recovered = true;
+              // A correction is not a route failure: give the same destination
+              // at least one attempt from the server-corrected position.
+              attemptLimit = Math.max(attemptLimit, attempt + 2);
+              continue;
+            }
+          }
+          return finish({
+            ok: false, superseded: true, cancelled: true,
+            code: loss.correction ? 'SERVER_CORRECTION' : 'MOVEMENT_SUPERSEDED',
+            supersededBy: loss.owner || null,
+            error: loss.correction
+              ? `movement was cancelled by the server (${loss.reason})`
+              : 'movement request was superseded',
+            attempts,
+            position: this.bot && this.bot.position ? { ...this.bot.position } : null
+          });
         }
         const remaining = startedAt + timeoutMs - this.now();
         if (remaining <= 100) {
@@ -490,7 +579,28 @@ class NavigationManager {
           result = { ok: false, error: err && err.message ? err.message : String(err) };
         }
         if (!this.arbiter.isCurrent(token)) {
-          return finish({ ok: false, superseded: true, cancelled: true, error: 'movement request was superseded', attempts, recovered, position: this.bot && this.bot.position ? { ...this.bot.position } : null });
+          const loss = this._motionLoss(token);
+          if (loss.correction && attempt + 1 < attemptLimit) {
+            const reclaimed = this._reclaimAfterCorrection({
+              priority, owner, goal: requestedGoal, timeoutMs, generation: options.generation
+            });
+            if (reclaimed) {
+              token = reclaimed;
+              recovered = true;
+              attempts++;
+              continue;
+            }
+          }
+          return finish({
+            ok: false, superseded: true, cancelled: true,
+            code: loss.correction ? 'SERVER_CORRECTION' : 'MOVEMENT_SUPERSEDED',
+            supersededBy: loss.owner || null,
+            error: loss.correction
+              ? `movement was cancelled by the server (${loss.reason})`
+              : 'movement request was superseded',
+            attempts, recovered,
+            position: this.bot && this.bot.position ? { ...this.bot.position } : null
+          });
         }
         if (result && result.ok !== false) {
           const live = this.bot && this.bot.position ? { ...this.bot.position } : null;

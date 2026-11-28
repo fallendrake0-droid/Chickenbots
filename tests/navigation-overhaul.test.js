@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 
 const { classifyBlock } = require('../src/navigation/blocks');
 const { standableAt } = require('../src/navigation/standability');
-const { planRoute, planCandidates, fallTrajectorySafe } = require('../src/navigation/planner');
+const { planRoute, planRouteAsync, planCandidates, fallTrajectorySafe } = require('../src/navigation/planner');
 const { StuckDetector } = require('../src/navigation/stuck');
 const { recoveryGoal } = require('../src/navigation/recovery');
 const { NavigationManager } = require('../src/navigation/manager');
@@ -322,4 +322,115 @@ test('a destination in an unloaded chunk is reached by walking the loaded fronti
   assert.ok(bot.navigation.telemetry.summary().worldStages > 0, 'frontier stages must be counted in telemetry');
   assert.ok(Math.abs(bot.position.x - target.x) <= 1, `expected to finish near the target, got ${JSON.stringify(bot.position)}`);
   assert.ok(bot.position.x > 16, 'the bot must actually travel into the previously unloaded chunk');
+});
+
+test('a route preview is sliced and keeps timers firing while A* searches', async () => {
+  const world = new MockWorld({ size: 96 });
+  // A search that cannot reach its goal explores the full node budget; that is
+  // the worst case that used to freeze the event loop for the whole preview.
+  const reader = { getBlock: (pos) => world.getBlock(pos) };
+  const options = {
+    reader, from: { x: -14, y: 67, z: 38 }, to: { x: 60, y: 66, z: 80 },
+    range: 1, maxNodes: 20000, deadline: Date.now() + 30000, mode: 'balanced'
+  };
+  // Same inputs, synchronous reference result.
+  const sync = planRoute({ ...options, deadline: Date.now() + 30000 });
+  let ticks = 0;
+  const timer = setInterval(() => { ticks++; }, 1);
+  let result;
+  try {
+    result = await planRouteAsync({ ...options, deadline: Date.now() + 30000 }, { sliceMs: 6 });
+  } finally {
+    clearInterval(timer);
+  }
+  assert.equal(result.ok, sync.ok, 'slicing must not change the plan outcome');
+  assert.equal(result.expanded, sync.expanded, 'slicing must not change the search');
+  assert.deepEqual(result.path, sync.path, 'the sliced plan must be identical');
+  assert.ok(result.slices > 1, `expected several slices, got ${result.slices}`);
+  assert.ok(result.yields > 0, 'the planner must yield to the event loop');
+  assert.ok(ticks > 5, `timers must keep running during planning, saw ${ticks} ticks`);
+  assert.ok(result.maxSliceMs <= 25, `a slice must stay small, saw ${result.maxSliceMs} ms`);
+  assert.ok(result.yieldLatencyMaxMs <= 50, `loop latency must stay bounded, saw ${result.yieldLatencyMaxMs} ms`);
+});
+
+test('planning a preview leaves the bot tick loop free to run', async () => {
+  const world = new MockWorld({ size: 64 });
+  const reader = { getBlock: (pos) => world.getBlock(pos) };
+  let loopTicks = 0;
+  let maxGap = 0;
+  let last = Date.now();
+  const heartbeat = setInterval(() => {
+    const now = Date.now();
+    maxGap = Math.max(maxGap, now - last);
+    last = now;
+    loopTicks++;
+  }, 5);
+  try {
+    await planRouteAsync({
+      reader, from: { x: -14, y: 67, z: 38 }, to: { x: 50, y: 66, z: 50 },
+      range: 1, maxNodes: 12000, deadline: Date.now() + 30000
+    }, { sliceMs: 5 });
+  } finally {
+    clearInterval(heartbeat);
+  }
+  assert.ok(loopTicks > 10, `the heartbeat must keep ticking, saw ${loopTicks}`);
+  assert.ok(maxGap < 75, `the event loop must not stall, longest gap ${maxGap} ms`);
+});
+
+test('a server correction is reported as a correction and retried from the new stance', async () => {
+  const world = flatWorld(64);
+  const bot = new MockBot({ name: 'A', world, position: { x: 0, y: 65, z: 0 } });
+  let calls = 0;
+  const original = bot._walkNavigationPath.bind(bot);
+  // Simulate Paper: the first real step is interrupted by a server teleport,
+  // which cancels our own movement claim exactly like RealBot's forcedMove.
+  const outcome = await bot.navigation.navigate(
+    { x: 6, y: 65, z: 0 },
+    { range: 1, priority: 'operator', timeoutMs: 8000, owner: 'operator-goto' },
+    async (goal, context) => {
+      calls++;
+      if (calls === 1) {
+        bot.navigation.cancel('server teleport');
+        return { ok: false, cancelled: true, superseded: true, code: 'MOVEMENT_SUPERSEDED' };
+      }
+      return original(goal, context);
+    }
+  );
+  assert.ok(calls >= 2, 'the corrected move must be retried, not reported as superseded');
+  assert.equal(outcome.ok, true, JSON.stringify(outcome).slice(0, 500));
+  assert.equal(outcome.recovered, true);
+  const lost = bot.navigation._motionLoss(-1);
+  assert.equal(typeof lost.reason, 'string');
+});
+
+test('a real supersession by a higher-priority owner is still reported honestly', async () => {
+  const world = flatWorld(32);
+  const bot = new MockBot({ name: 'A', world, position: { x: 0, y: 65, z: 0 } });
+  const outcome = await bot.navigation.navigate(
+    { x: 6, y: 65, z: 0 },
+    { range: 1, priority: 'task', timeoutMs: 8000, owner: 'routine-task' },
+    async () => {
+      bot.navigation.arbiter.claim({ priority: 'emergency', owner: 'retreat', timeoutMs: 4000 });
+      return { ok: false, cancelled: true, superseded: true };
+    }
+  );
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.code, 'MOVEMENT_SUPERSEDED');
+  assert.equal(outcome.supersededBy, 'retreat');
+});
+
+test('the terminal report shows planning slices and movement evidence', () => {
+  const { summarizeResult } = require('../src/commands/format');
+  const lines = summarizeResult({
+    ok: true, bot: 'A', steps: 12, moved: false,
+    planning: { slices: 40, maxSliceMs: 7, sliceMs: 6, budgetMs: 15000, yields: 39, yieldLatencyMaxMs: 2 },
+    started: true, progressed: true, distanceBefore: 12.5, distanceAfter: 0.4,
+    finalPosition: { x: 3, y: 65, z: 4 }, arrivalTolerance: 1.75
+  });
+  const text = lines.join('\n');
+  assert.match(text, /planning: slices=40 max-slice=7ms slice=6ms budget=15000ms yields=39 loop-latency=2ms/);
+  assert.match(text, /progressed=true/);
+  assert.match(text, /distanceBefore=12.5/);
+  assert.match(text, /finalPosition=3\.0,65\.0,4\.0/);
+  assert.match(text, /moved=false/, 'a preview must never claim movement');
 });

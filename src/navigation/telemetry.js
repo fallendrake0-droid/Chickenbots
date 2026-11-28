@@ -15,7 +15,8 @@ function emptyCounts() {
     stuck: 0, recovered: 0, replanned: 0, arrivalUnverified: 0,
     waterSteps: 0, drops: 0, climbs: 0, longDistance: 0,
     invalidRange: 0, connectionChanged: 0, doorBlocked: 0,
-    fallRejected: 0, goalCandidates: 0, corridorSteps: 0, worldStages: 0
+    fallRejected: 0, goalCandidates: 0, corridorSteps: 0, worldStages: 0,
+    serverCorrections: 0
   };
 }
 
@@ -83,6 +84,7 @@ class NavigationTelemetry {
       if (result.code === 'NO_STANDABLE_DESTINATION') this.counts.noStandable++;
       if (result.code === 'INVALID_RANGE') this.counts.invalidRange++;
       if (result.code === 'CONNECTION_CHANGED') this.counts.connectionChanged++;
+      if (result.code === 'SERVER_CORRECTION') this.counts.serverCorrections++;
       if (result.noPath) this.counts.noPath++;
       this.lastError = result.error || result.code || 'movement failed';
     }

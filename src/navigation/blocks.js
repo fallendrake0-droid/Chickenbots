@@ -170,11 +170,14 @@ function classifyBlock(block, options = {}) {
   const air = AIR.has(name);
   const passableName = PASSABLE.has(name) || /_button$/.test(name) || /_sign$/.test(name);
   const height = declaredCollisionHeight(block);
-  const state = blockState(block);
-  const partial = isPartialName(name);
   const door = DOOR.test(name);
   const trapdoor = TRAPDOOR.test(name);
   const gate = FENCE_GATE.test(name);
+  // `getProperties()` allocates and copies a state object in prismarine. Only
+  // doors, trapdoors and fence gates need it, so calling it for every stone or
+  // dirt cell made a route preview spend most of its time in state parsing.
+  const state = (door || trapdoor || gate) ? blockState(block) : NO_STATE;
+  const partial = isPartialName(name);
   // `null` means the state was not exposed; a closed or unknown door is an
   // obstacle. An empty collision shape is positive evidence that it is open.
   const open = state.open === null ? (door || trapdoor || gate ? height === 0 : null) : state.open;
@@ -243,12 +246,41 @@ function readBlock(reader, pos) {
   }
 }
 
-function classifyAt(reader, pos, options = {}) { return classifyBlock(readBlock(reader, pos), options); }
+/** Empty state used for blocks whose name tables do not depend on properties. */
+const NO_STATE = Object.freeze({ known: false, open: null, half: null, powered: null, raw: null });
+
+// A planner read asks for the same cell dozens of times. The raw block cache
+// made the read cheap but re-classified the block on every call (name regexes,
+// collision shapes, state parsing), which dominated long route previews on the
+// live server. `withBlockCache` attaches this map so every cell is classified
+// once per plan. It is per-plan, so a dug or placed block is never stale.
+const CLASS_CACHE_LIMIT = 200000;
+
+function classificationKey(pos, options) {
+  const x = Math.floor(Number(pos.x));
+  const y = Math.floor(Number(pos.y));
+  const z = Math.floor(Number(pos.z));
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+  const doors = options && (options.openDoors === true || options.canOpenDoors === true) ? '1' : '0';
+  return `${x},${y},${z},${doors}`;
+}
+
+function classifyAt(reader, pos, options = {}) {
+  const cache = reader && reader.__blockClassCache;
+  if (!cache || !pos) return classifyBlock(readBlock(reader, pos), options);
+  const k = classificationKey(pos, options);
+  if (!k) return classifyBlock(readBlock(reader, pos), options);
+  const hit = cache.get(k);
+  if (hit) return hit;
+  const result = classifyBlock(readBlock(reader, pos), options);
+  if (cache.size < CLASS_CACHE_LIMIT) cache.set(k, result);
+  return result;
+}
 
 module.exports = {
   UNKNOWN_BLOCK, AIR, WATER, LAVA, FLUIDS, HAZARDS, PASSABLE, CLIMBABLE,
   nameOf, isUnknownName, isAirName, isWaterName, isLavaName, isFluidName,
   isHazardName, isClimbableName, isPartialName, shapeHeight,
   blockState, declaredCollisionHeight,
-  classifyBlock, readBlock, classifyAt
+  classifyBlock, readBlock, classifyAt, classificationKey
 };

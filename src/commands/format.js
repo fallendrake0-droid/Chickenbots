@@ -11,11 +11,13 @@
  * invents numbers.
  */
 
-const POSITION_KEYS = new Set(['from', 'position', 'target', 'goal', 'requested', 'anchor', 'stageGoal']);
+const POSITION_KEYS = new Set(['from', 'position', 'finalPosition', 'target', 'goal', 'requested', 'anchor', 'stageGoal']);
 const SCALAR_KEYS = [
   'bot', 'code', 'error', 'reason', 'owner', 'priority',
   'arrived', 'verified', 'arrivalUnverified', 'recovered', 'already', 'resumed',
   'descended', 'reachable', 'inRange', 'shortBy', 'attempts', 'steps', 'route',
+  'started', 'progressed', 'distanceBefore', 'distanceAfter', 'arrivalTolerance',
+  'superseded', 'supersededBy', 'duplicate',
   'searchRadius', 'durationMs', 'elapsedMs', 'commandMs',
   'mode', 'dimension', 'terrainSummary', 'expanded', 'visited', 'ms',
   'worldStages', 'staged', 'unloaded',
@@ -64,6 +66,18 @@ function schedulingText(scheduling) {
   return parts.length ? parts.join(' ') : null;
 }
 
+function planningText(planning) {
+  if (!planning || typeof planning !== 'object') return null;
+  const parts = [];
+  if (finite(planning.slices)) parts.push(`slices=${planning.slices}`);
+  if (finite(planning.maxSliceMs)) parts.push(`max-slice=${planning.maxSliceMs}ms`);
+  if (finite(planning.sliceMs)) parts.push(`slice=${planning.sliceMs}ms`);
+  if (finite(planning.budgetMs)) parts.push(`budget=${planning.budgetMs}ms`);
+  if (finite(planning.yields)) parts.push(`yields=${planning.yields}`);
+  if (finite(planning.yieldLatencyMaxMs)) parts.push(`loop-latency=${planning.yieldLatencyMaxMs}ms`);
+  return parts.length ? parts.join(' ') : null;
+}
+
 function rowText(row, index = null) {
   if (!row || typeof row !== 'object') return `${index === null ? '' : `#${index + 1} `}${String(row)}`;
   const parts = [];
@@ -108,6 +122,8 @@ function summarizeResult(result, { maxRows = 12 } = {}) {
   if (timings) lines.push(`timings: ${timings}`);
   const scheduling = schedulingText(result.scheduling);
   if (scheduling) lines.push(`scheduling: ${scheduling}`);
+  const planning = planningText(result.planning);
+  if (planning) lines.push(`planning: ${planning}`);
   const rows = Array.isArray(result.results) ? result.results
     : Array.isArray(result.bots) && result.bots.some((row) => row && typeof row === 'object') ? result.bots : [];
   if (rows.length) {

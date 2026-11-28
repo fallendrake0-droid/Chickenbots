@@ -374,6 +374,12 @@ const config = {
     // event loop for tens of seconds while several stance candidates and up
     // to 32 segments each spent the full maxNodes budget.
     planBudgetMs: envInt('NAV_PLAN_BUDGET_MS', 700),
+    // Route planning is sliced so it can never freeze the five client loops.
+    // A preview may take longer overall, but no single synchronous slice may
+    // exceed `planSliceMs` (a live expansion reads real chunk data and can
+    // overshoot, which the command reports as measured `maxSliceMs`).
+    planSliceMs: envInt('NAV_PLAN_SLICE_MS', 6),
+    previewBudgetMs: envInt('NAV_PREVIEW_BUDGET_MS', 15000),
     // Mineflayer-pathfinder's searchRadius is a detour budget. A fixed 64 is
     // too small for long cross-map walks that must go around terrain. Scale it
     // with the straight-line distance, bounded by `searchRadiusMax`.
@@ -698,6 +704,8 @@ function validateConfig(candidate = config, { requireCredentials = false, simula
   integer('navigation.segmentLength', navigation.segmentLength, 8, 128);
   integer('navigation.maxNodes', navigation.maxNodes, 100, 200000);
   integer('navigation.planBudgetMs', navigation.planBudgetMs, 50, 60000);
+  integer('navigation.planSliceMs', navigation.planSliceMs, 1, 50);
+  integer('navigation.previewBudgetMs', navigation.previewBudgetMs, 500, 120000);
   boolean('navigation.adaptiveSearchRadius', navigation.adaptiveSearchRadius);
   number('navigation.searchRadiusScale', navigation.searchRadiusScale, 0.5, 4);
   integer('navigation.searchRadiusMax', navigation.searchRadiusMax, 8, 4096);

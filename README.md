@@ -256,8 +256,14 @@ numbers enforced.
   cells), a stance near the start, then an honest abort. Tasks get two attempts, operator moves three.
   The dashboard shows the ladder level, remembered cells and the last failure beside the live route.
 * **Bounded planning, not a frozen server.** Every deterministic plan shares one deadline
-  (`NAV_PLAN_BUDGET_MS`), expands at most `NAV_MAX_NODES`, and yields between segments. Exit scans are
-  removed from the A* inner loop, so a five-bot build cannot monopolise the event loop.
+  (`NAV_PLAN_BUDGET_MS`), expands at most `NAV_MAX_NODES`, and yields between segments. A `path`
+  preview is additionally sliced through `PlanSession`: the A* state (heap, costs, parents, visited
+  set, limits) survives between slices, each slice is capped by `NAV_PLAN_SLICE_MS` and an adaptive
+  expansion count, and the command reports `slices`, `max-slice`, `yields` and `loop-latency`. A
+  14-second live preview therefore no longer freezes the five client tick loops. Block reads are
+  classified once per position per plan, and block state is parsed only for doors, trapdoors and
+  gates. Exit scans are removed from the A* inner loop, so a five-bot build cannot monopolise the
+  event loop.
 * **Simulator honesty.** The mock planner uses the same standability, diagonal corner guard, bounded
   drops, swimming, ladder, door and dimension rules. Its route preview on the Navigation page is a
   real backend plan and does not move the bot. The only direct mock position relocation left is the
@@ -467,6 +473,8 @@ All values can be set in `.env` or the environment. Defaults matter and are pres
 | `NAV_WAIT_FOR_WORLD_MS` | `750` | short fallback wait when the destination chunk has not loaded at the bot's current loaded frontier. Moving to a loaded frontier stance normally loads it sooner; the wait never treats unknown terrain as air |
 | `NAV_ROUTE_MODE` | `balanced` | route profile: `safe`, `fast`, `balanced`, `cautious`, `follow`, `combat`, `retreat`, `task`. It changes drop depth, water/hazard costs and narrow-corridor cost, never the standability rule |
 | `NAV_PLAN_BUDGET_MS` | `700` | ceiling for one deterministic plan. A shared deadline covers every segment of one move, so a long route cannot exceed it. 700 ms is the measured value that keeps a five-bot build inside the shared window under test load; 350-500 ms starved it |
+| `NAV_PLAN_SLICE_MS` | `6` | maximum synchronous work per planner slice for `path` previews. The planner yields to the event loop between slices, so a route preview cannot stall the client tick loops. The measured `max-slice` is reported even when an expansion overshoots |
+| `NAV_PREVIEW_BUDGET_MS` | `15000` | overall wall-clock ceiling for one `path` preview. A preview may take longer than a move's plan budget, but it stays cooperative: no single slice blocks the loop |
 | `NAV_DIMENSION` | `overworld` | dimension envelope: `overworld`, `nether` or `end`. It caps safe drops in the Nether/End and rejects targets outside the dimension's build height |
 | `CLIENT_STALL_GUARD_MS` / `CLIENT_STALL_RESUME_MS` | `2500` / `1500` | if the 20 tps client tick loop arrives this late, stop the stale path, re-anchor to the last server position and hold movement for the resume window. A 5s+ freeze also probes the socket with a real swing so a dead session reconnects instead of showing as online |
 | `MC_RECONNECT_*` | see below | reconnect backoff. Supervision now runs on its own 1.5s timer, independent of long mining or movement actions |

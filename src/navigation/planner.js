@@ -91,6 +91,8 @@ function withBlockCache(reader) {
     getBlock: read,
     blockAt: read,
     __navigationBlockCache: cache,
+    // Classification cache: see blocks.classifyAt. One per plan, bounded.
+    __blockClassCache: new Map(),
     position: reader.position
   };
 }
@@ -188,149 +190,293 @@ function costProfile(mode, override = {}) {
 }
 
 /**
- * Plan one segment.
- * @returns {{ok:boolean, path:Array, reason:string, expanded:number, visited:number, cost:number, start:object, goal:object}}
+ * One plan, split into independently runnable slices.
+ *
+ * `planRoute()` stayed synchronous for tests and the simulator, but the live
+ * runtime must never run an unbounded A* on the shared event loop: a route
+ * preview used to freeze all five Mineflayer clients for 14 seconds. This class
+ * keeps the complete search state (heap, costs, parents, visited set, limits)
+ * between slices so the caller can interleave work with `setImmediate()` and
+ * keep the client tick loops, keep-alives and movement packets alive.
+ *
+ * A slice is bounded by wall-clock time, not by a node count: one expansion of
+ * a live world costs a few hundred microseconds to a couple of milliseconds,
+ * so the slice granularity is one expansion. The measured `maxSliceMs` is
+ * reported so a caller can prove the bound held.
  */
-function planRoute({
-  reader, from, to, range = 0, maxNodes = 12000, maxDrop = undefined,
-  allowWater = undefined, allowHazard = undefined, allowClimb = true, maxDistance = 256,
-  deadline = Infinity, heuristicWeight = null, mode = 'balanced',
-  openDoors = false, costOverrides = null, avoid = [], dimension = null
-} = {}) {
-  const startedAt = Date.now();
-  if (!reader) return { ok: false, path: [], reason: 'no-reader', expanded: 0, visited: 0, cost: Infinity, ms: 0 };
-  if (!finitePosition(from) || !finitePosition(to)) {
-    return { ok: false, path: [], reason: 'invalid-position', expanded: 0, visited: 0, cost: Infinity, ms: 0 };
+class PlanSession {
+  constructor(options = {}) {
+    this.options = options;
+    this.startedAt = Date.now();
+    this.result = null;
+    this.state = null;
+    this.slices = 0;
+    this.maxSliceMs = 0;
+    this._begin();
   }
-  const modeSettings = routeMode(mode);
-  const dimensionSettings = dimensionProfile(dimension || 'overworld');
-  const effectiveMaxDrop = Math.min(dimensionSettings.maxDrop, maxDrop === undefined ? modeSettings.maxDrop : maxDrop);
-  const effectiveAllowWater = allowWater === undefined ? modeSettings.allowWater : allowWater;
-  const effectiveAllowHazard = allowHazard === undefined ? modeSettings.allowHazard : allowHazard;
-  if (!withinDimension(dimensionSettings, from) || !withinDimension(dimensionSettings, to)) {
-    return {
-      ok: false, path: [], reason: 'outside-dimension-bounds', expanded: 0, visited: 0,
-      cost: Infinity, ms: 0, dimension: dimensionSettings.name
+
+  get done() { return this.result !== null; }
+
+  _finish(result) {
+    const out = {
+      ...result,
+      ms: Date.now() - this.startedAt,
+      slices: this.slices,
+      maxSliceMs: Number(this.maxSliceMs.toFixed(3))
+    };
+    this.result = out;
+    this.state = null;
+    return out;
+  }
+
+  /**
+   * Run the search for at most `sliceMs` of wall-clock time.
+   *
+   * Wall-clock alone is not enough on a coarse system clock: `Date.now()`
+   * advances in whole milliseconds here, so a 6 ms slice could otherwise run
+   * dozens of cheap expansions past the budget before the check noticed. The
+   * expansion count is capped with an exponential moving average of the real
+   * per-expansion cost, so a slice stays near its budget whether an expansion
+   * costs 0.1 ms (simulator) or 2 ms (live world reads).
+   */
+  step(sliceMs = 8) {
+    if (this.result) return this.result;
+    const budget = sliceMs === Infinity ? Infinity : Math.max(1, Number(sliceMs) || 1);
+    const until = budget === Infinity ? Infinity : Date.now() + budget;
+    const perExpansion = this.avgExpandMs > 0 ? this.avgExpandMs : 0;
+    const maxExpansions = budget === Infinity
+      ? Infinity
+      : Math.max(1, Math.min(4096, perExpansion > 0 ? Math.floor(budget / perExpansion) : 64));
+    const before = Date.now();
+    this.slices++;
+    let count = 0;
+    while (!this.result) {
+      const t0 = Date.now();
+      this._expand();
+      const cost = Math.max(0, Date.now() - t0);
+      this.avgExpandMs = this.avgExpandMs > 0 ? this.avgExpandMs * 0.9 + cost * 0.1 : Math.max(cost, 0.05);
+      count++;
+      if (this.result || count >= maxExpansions || Date.now() >= until) break;
+    }
+    const elapsed = Date.now() - before;
+    if (elapsed > this.maxSliceMs) this.maxSliceMs = elapsed;
+    this.expansionsInLastSlice = count;
+    return this.result;
+  }
+
+  abort(reason = 'cancelled') {
+    if (this.result) return this.result;
+    const st = this.state || {};
+    return this._finish({
+      ok: false, path: [], moves: [], reason, expanded: st.expanded || 0,
+      visited: st.best ? st.best.size : 0, cost: Infinity,
+      start: st.start || null, closest: st.closest || null,
+      closestDistance: st.closestDistance === undefined ? null : st.closestDistance
+    });
+  }
+
+  /** Setup and the cheap early exits, identical to the old synchronous body. */
+  _begin() {
+    const {
+      reader, from, to, range = 0, maxNodes = 12000, maxDrop = undefined,
+      allowWater = undefined, allowHazard = undefined, allowClimb = true, maxDistance = 256,
+      deadline = Infinity, heuristicWeight = null, mode = 'balanced',
+      openDoors = false, costOverrides = null, avoid = [], dimension = null
+    } = this.options || {};
+    if (!reader) return this._finish({ ok: false, path: [], reason: 'no-reader', expanded: 0, visited: 0, cost: Infinity });
+    if (!finitePosition(from) || !finitePosition(to)) {
+      return this._finish({ ok: false, path: [], reason: 'invalid-position', expanded: 0, visited: 0, cost: Infinity });
+    }
+    const modeSettings = routeMode(mode);
+    const dimensionSettings = dimensionProfile(dimension || 'overworld');
+    const effectiveMaxDrop = Math.min(dimensionSettings.maxDrop, maxDrop === undefined ? modeSettings.maxDrop : maxDrop);
+    const effectiveAllowWater = allowWater === undefined ? modeSettings.allowWater : allowWater;
+    const effectiveAllowHazard = allowHazard === undefined ? modeSettings.allowHazard : allowHazard;
+    if (!withinDimension(dimensionSettings, from) || !withinDimension(dimensionSettings, to)) {
+      return this._finish({
+        ok: false, path: [], reason: 'outside-dimension-bounds', expanded: 0, visited: 0,
+        cost: Infinity, dimension: dimensionSettings.name
+      });
+    }
+    const target = floorPosition(to);
+    const scan = withBlockCache(reader);
+    let start = floorPosition(from);
+    const options = {
+      maxDrop: effectiveMaxDrop,
+      allowWater: effectiveAllowWater,
+      allowHazard: effectiveAllowHazard,
+      openDoors
+    };
+    const costs = costProfile(mode, costOverrides || {});
+    const avoidList = (Array.isArray(avoid) ? avoid : []).filter((row) => row && finitePosition(row.position || row))
+      .map((row) => ({
+        position: floorPosition(row.position || row),
+        radius: Math.max(0.5, Number(row.radius) || 2),
+        weight: Math.max(0, Number(row.weight) || 2.5)
+      }));
+    const avoidGrid = avoidanceGrid(avoidList);
+    let startVerdict = standableAt(scan, start, options);
+    if (!startVerdict.ok) {
+      // A bot can be a block or two above its support for a tick after a dig or
+      // a server correction. Search the immediate column in both directions
+      // before declaring the start bad.
+      const dropLimit = Math.max(1, Number(options.maxDrop) || 3);
+      const order = [0, 1, -1, 2, -2, 3, -3];
+      for (let d = 4; d <= dropLimit; d++) order.push(-d);
+      let recovered = null;
+      for (const dy of order) {
+        const candidate = { x: start.x, y: start.y + dy, z: start.z };
+        const verdict = standableAt(scan, candidate, options);
+        if (verdict.ok) { recovered = verdict; break; }
+      }
+      if (!recovered) {
+        return this._finish({ ok: false, path: [], reason: `start-${startVerdict.reason}`, expanded: 0, visited: 0, cost: Infinity, start });
+      }
+      start = recovered.position;
+    }
+    if (distance(start, target) > maxDistance) {
+      return this._finish({ ok: false, path: [], reason: 'beyond-segment-range', expanded: 0, visited: 0, cost: Infinity, start });
+    }
+    if (goalTest(start, target, range)) {
+      return this._finish({ ok: true, path: [], reason: 'already-there', expanded: 0, visited: 1, cost: 0, start, goal: startVerdict.position });
+    }
+    // A target inside a sealed room must fail quickly. Without a local search
+    // envelope A* expands the entire loaded neighbourhood before admitting
+    // there is no route. Scale the detour budget from the real distance, with a
+    // 16-block floor for a genuine detour around a wall.
+    const maxDetour = Math.max(16, distance(start, target) * 2 + 8);
+    const heap = new MinHeap();
+    const weight = Math.max(1, Math.min(2, Number(heuristicWeight === null ? modeSettings.heuristicWeight : heuristicWeight) || 1));
+    const startNode = { pos: start, g: 0, f: octile(start, target) * weight, order: 0 };
+    heap.push(startNode);
+    const best = new Map();
+    best.set(key(start), 0);
+    this.state = {
+      target, scan, options, costs, avoidGrid, maxDetour, heap, best,
+      open: new Map(), parent: new Map(), weight,
+      expanded: 0, truncated: false, timedOut: false,
+      closest: start, closestDistance: distance(start, target),
+      start, goalTestRange: range, maxNodes, deadline, maxDistance,
+      modeSettings, dimensionSettings, allowClimb
     };
   }
-  const target = floorPosition(to);
-  const scan = withBlockCache(reader);
-  let start = floorPosition(from);
-  const options = {
-    maxDrop: effectiveMaxDrop,
-    allowWater: effectiveAllowWater,
-    allowHazard: effectiveAllowHazard,
-    openDoors
-  };
-  const costs = costProfile(mode, costOverrides || {});
-  const avoidList = (Array.isArray(avoid) ? avoid : []).filter((row) => row && finitePosition(row.position || row))
-    .map((row) => ({
-      position: floorPosition(row.position || row),
-      radius: Math.max(0.5, Number(row.radius) || 2),
-      weight: Math.max(0, Number(row.weight) || 2.5)
-    }));
-  const avoidGrid = avoidanceGrid(avoidList);
-  let startVerdict = standableAt(scan, start, options);
-  if (!startVerdict.ok) {
-    // A bot can be a block or two above its support for a tick after a dig or
-    // a server correction. Search the immediate column in both directions
-    // before declaring the start bad; an un-normalised start made every path
-    // from a freshly levelled column fail with "already there".
-    const maxDrop = Math.max(1, Number(options.maxDrop) || 3);
-    const order = [0, 1, -1, 2, -2, 3, -3];
-    for (let d = 4; d <= maxDrop; d++) order.push(-d);
-    let recovered = null;
-    for (const dy of order) {
-      const candidate = { x: start.x, y: start.y + dy, z: start.z };
-      const verdict = standableAt(scan, candidate, options);
-      if (verdict.ok) { recovered = verdict; break; }
-    }
-    if (!recovered) {
-      return { ok: false, path: [], reason: `start-${startVerdict.reason}`, expanded: 0, visited: 0, cost: Infinity, ms: Date.now() - startedAt, start };
-    }
-    start = recovered.position;
-  }
-  if (distance(start, target) > maxDistance) {
-    return { ok: false, path: [], reason: 'beyond-segment-range', expanded: 0, visited: 0, cost: Infinity, ms: Date.now() - startedAt, start };
-  }
-  if (goalTest(start, target, range)) {
-    return { ok: true, path: [], reason: 'already-there', expanded: 0, visited: 1, cost: 0, start, goal: startVerdict.position, ms: Date.now() - startedAt };
-  }
-  // A target inside a sealed room must fail quickly. Without a local search
-  // envelope, A* expands the entire loaded neighbourhood (thousands of nodes)
-  // before admitting there is no route.
-  // A local work target does not need a 24-block search envelope. The old
-  // floor let a three-block move that was blocked by a trunk expand thousands
-  // of irrelevant nodes and hit the wall-clock budget, which read as `noPath`
-  // and blocked the event loop for every other bot. Scale from the actual
-  // distance, with a 16-block floor for a genuine detour around a wall.
-  const maxDetour = Math.max(16, distance(start, target) * 2 + 8);
-  const heap = new MinHeap();
-  const open = new Map();
-  const best = new Map();
-  const parent = new Map();
-  const weight = Math.max(1, Math.min(2, Number(heuristicWeight === null ? modeSettings.heuristicWeight : heuristicWeight) || 1));
-  const startNode = { pos: start, g: 0, f: octile(start, target) * weight, order: 0 };
-  heap.push(startNode);
-  best.set(key(start), 0);
-  let expanded = 0;
-  let truncated = false;
-  let timedOut = false;
-  let closest = start;
-  let closestDistance = distance(start, target);
-  while (heap.size) {
-    if (expanded >= maxNodes) { truncated = true; break; }
-    // A caller with a wall-clock budget (the simulator's movement adapter)
-    // must not be able to block the event loop for seconds in A*. Stop on a
-    // coarse boundary so the clock check itself is not the hot path.
-    if ((expanded & 63) === 0 && Date.now() >= deadline) { timedOut = true; break; }
-    const node = heap.pop();
+
+  /** Pop and expand exactly one node, or finish when the search is over. */
+  _expand() {
+    const st = this.state;
+    if (!st) return;
+    if (st.heap.size === 0) return this._finishNoPath();
+    if (st.expanded >= st.maxNodes) { st.truncated = true; return this._finishNoPath(); }
+    if ((st.expanded & 63) === 0 && Date.now() >= st.deadline) { st.timedOut = true; return this._finishNoPath(); }
+    const node = st.heap.pop();
     const k = key(node.pos);
-    if (open.has(k) && open.get(k) < node.g) continue;
-    open.delete(k);
-    expanded++;
-    const d = distance(node.pos, target);
-    if (d < closestDistance) { closest = node.pos; closestDistance = d; }
-    if (goalTest(node.pos, target, range)) {
+    if (st.open.has(k) && st.open.get(k) < node.g) return;
+    st.open.delete(k);
+    st.expanded++;
+    const d = distance(node.pos, st.target);
+    if (d < st.closestDistance) { st.closest = node.pos; st.closestDistance = d; }
+    if (goalTest(node.pos, st.target, st.goalTestRange)) {
       const path = [];
       const moves = [];
       let cursor = k;
-      while (parent.has(cursor)) {
-        const entry = parent.get(cursor);
+      while (st.parent.has(cursor)) {
+        const entry = st.parent.get(cursor);
         path.push(entry.pos);
         moves.push(entry.move || 'walk');
         cursor = entry.parent;
       }
       path.reverse();
       moves.reverse();
-      return {
-        ok: true, path, moves, reason: path.length ? 'path' : 'already-there', expanded,
-        visited: best.size, cost: node.g, start, goal: node.pos,
-        closest, closestDistance: Number(closestDistance.toFixed(3)), ms: Date.now() - startedAt,
-        mode: modeSettings.name, dimension: dimensionSettings.name,
-        terrain: summarizeTerrain(scan, path, moves, options, start),
-        budgetMs: deadline === Infinity ? null : Math.max(0, deadline - startedAt)
-      };
+      return this._finish({
+        ok: true, path, moves, reason: path.length ? 'path' : 'already-there', expanded: st.expanded,
+        visited: st.best.size, cost: node.g, start: st.start, goal: node.pos,
+        closest: st.closest, closestDistance: Number(st.closestDistance.toFixed(3)),
+        mode: st.modeSettings.name, dimension: st.dimensionSettings.name,
+        terrain: summarizeTerrain(st.scan, path, moves, st.options, st.start),
+        budgetMs: st.deadline === Infinity ? null : Math.max(0, st.deadline - this.startedAt)
+      });
     }
-    for (const step of neighbours(scan, node.pos, options, allowClimb, costs, avoidGrid)) {
-      if (octile(step.pos, target) > maxDetour) continue;
+    for (const step of neighbours(st.scan, node.pos, st.options, st.allowClimb, st.costs, st.avoidGrid)) {
+      if (octile(step.pos, st.target) > st.maxDetour) continue;
       const nk = key(step.pos);
       const g = node.g + step.cost;
-      if (best.has(nk) && best.get(nk) <= g) continue;
-      best.set(nk, g);
-      parent.set(nk, { parent: k, pos: step.pos, move: step.move });
-      const f = g + octile(step.pos, target) * weight;
-      heap.push({ pos: step.pos, g, f });
-      open.set(nk, g);
+      if (st.best.has(nk) && st.best.get(nk) <= g) continue;
+      st.best.set(nk, g);
+      st.parent.set(nk, { parent: k, pos: step.pos, move: step.move });
+      const f = g + octile(step.pos, st.target) * st.weight;
+      st.heap.push({ pos: step.pos, g, f });
+      st.open.set(nk, g);
     }
   }
+
+  _finishNoPath() {
+    const st = this.state;
+    if (!st) return this._finish({ ok: false, path: [], reason: 'no-path', expanded: 0, visited: 0, cost: Infinity });
+    return this._finish({
+      ok: false,
+      path: [],
+      reason: st.timedOut ? 'time-budget' : (st.truncated ? 'search-limit' : 'no-path'),
+      expanded: st.expanded, visited: st.best.size, cost: Infinity, start: st.start, closest: st.closest,
+      closestDistance: Number(st.closestDistance.toFixed(3)),
+      mode: st.modeSettings.name, terrain: null, dimension: st.dimensionSettings.name
+    });
+  }
+}
+
+/** Plan one segment synchronously (tests, simulator, bounded callers). */
+function planRoute(options = {}) {
+  const session = new PlanSession(options);
+  while (!session.done) session.step(Infinity);
+  return session.result;
+}
+
+/** Resolve like `setImmediate` without keeping the process alive on its own. */
+function yieldToLoop() {
+  return new Promise((resolve) => {
+    if (typeof setImmediate === 'function') setImmediate(resolve);
+    else setTimeout(resolve, 0);
+  });
+}
+
+/**
+ * Cooperative wrapper around `PlanSession`.
+ *
+ * The first slice runs immediately so short plans that finish inside one slice
+ * pay no scheduling latency at all. Only work that would otherwise block the
+ * loop is broken up. `onSlice` receives progress; the returned plan carries
+ * `slices`, `maxSliceMs`, `yieldLatencyMs` and `yieldLatencyMaxMs` so callers
+ * can report how responsive the loop actually stayed.
+ */
+async function planRouteAsync(options = {}, {
+  sliceMs = 6, onSlice = null, yieldFn = null, signal = null
+} = {}) {
+  const session = new PlanSession(options);
+  const budget = Math.max(1, Math.min(50, Number(sliceMs) || 6));
+  let yieldLatencyMs = 0;
+  let yieldLatencyMaxMs = 0;
+  let yields = 0;
+  while (!session.done) {
+    if (signal && signal.cancelled) {
+      const aborted = session.abort(signal.reason || 'cancelled');
+      return { ...aborted, yields, yieldLatencyMs, yieldLatencyMaxMs: Number(yieldLatencyMaxMs.toFixed(3)) };
+    }
+    session.step(budget);
+    if (session.done) break;
+    yields++;
+    if (typeof onSlice === 'function') {
+      try { onSlice({ slices: session.slices, maxSliceMs: session.maxSliceMs }); } catch (_) { /* observer only */ }
+    }
+    const scheduledAt = Date.now();
+    await (yieldFn ? yieldFn() : yieldToLoop());
+    const waited = Date.now() - scheduledAt;
+    yieldLatencyMs += waited;
+    if (waited > yieldLatencyMaxMs) yieldLatencyMaxMs = waited;
+  }
   return {
-    ok: false,
-    path: [],
-    reason: timedOut ? 'time-budget' : (truncated ? 'search-limit' : 'no-path'),
-    expanded, visited: best.size, cost: Infinity, start, closest,
-    closestDistance: Number(closestDistance.toFixed(3)), ms: Date.now() - startedAt,
-    mode: modeSettings.name, terrain: null, dimension: dimensionSettings.name
+    ...session.result,
+    yields,
+    yieldLatencyMs,
+    yieldLatencyMaxMs: Number(yieldLatencyMaxMs.toFixed(3))
   };
 }
 
@@ -508,6 +654,6 @@ function classifyColumn(reader, pos) {
 }
 
 module.exports = {
-  planRoute, planCandidates, goalTest, withBlockCache, CARDINALS,
+  planRoute, planRouteAsync, PlanSession, planCandidates, goalTest, withBlockCache, CARDINALS,
   fallTrajectorySafe, summarizeTerrain, costProfile
 };

@@ -27,6 +27,11 @@ class MotionArbiter {
     this.current = null;
     this.token = 0;
     this.history = [];
+    // Why the last claim ended. `isCurrent()` only answers yes/no, which made
+    // every loss look like "superseded by another request" - including a
+    // server teleport correction that cancelled the bot's own movement. The
+    // navigation manager uses this to report (and retry) the real cause.
+    this.lastCancel = null;
   }
 
   claim({ priority = 'task', owner = null, timeoutMs = 20000, ttlMs = null, generation = null, goal = null } = {}) {
@@ -72,6 +77,7 @@ class MotionArbiter {
     if (!this.isCurrent(token)) return false;
     const motion = this.current;
     this.current = null;
+    this.lastCancel = { token: motion.token, reason, at: this.now(), released: true };
     this._record({ kind: 'release', motion, reason });
     return true;
   }
@@ -82,6 +88,7 @@ class MotionArbiter {
     const motion = this.current;
     this.current = null;
     this.token += 1;
+    this.lastCancel = { token: motion.token, reason, at: this.now(), released: false };
     if (record) this._record({ kind: 'cancel', motion, reason });
     return true;
   }
@@ -92,6 +99,7 @@ class MotionArbiter {
     const expired = this.current;
     this.current = null;
     this.token += 1;
+    this.lastCancel = { token: expired.token, reason: 'movement claim expired', at: this.now(), released: false };
     this._record({ kind: 'expired', motion: expired });
     return expired;
   }

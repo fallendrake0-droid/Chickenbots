@@ -1350,6 +1350,21 @@ class RealBot extends BotAdapter {
       this._markEvent();
       this._forcedReanchors++;
       this._movementBlockedUntil = Math.max(this._movementBlockedUntil || 0, this.now() + 400);
+      // Record the correction before cancelling: the navigation manager uses
+      // this to tell a recoverable server correction from a genuine
+      // supersession by another controller, and to retry from the corrected
+      // position instead of reporting a 19-second walk as "superseded".
+      this._lastServerCorrection = {
+        at: this.now(),
+        reason: 'server teleport',
+        position: this._vec(bot.entity?.position)
+      };
+      try {
+        this.navigation.telemetry.event('server-correction', {
+          reason: 'server teleport', position: this._lastServerCorrection.position,
+          reanchors: this._forcedReanchors
+        });
+      } catch (_) { /* telemetry is optional */ }
       this._cancelMotion('server teleport', { stop: true });
       this.position = this._vec(bot.entity?.position);
     });
@@ -2787,7 +2802,11 @@ class RealBot extends BotAdapter {
     return this._navigation;
   }
 
-  navigationStatus() { return this.navigation.status(); }
+  navigationStatus() {
+    const status = this.navigation.status();
+    if (this._lastServerCorrection) status.lastServerCorrection = { ...this._lastServerCorrection };
+    return status;
+  }
 
   /**
    * Find the first standable feet Y at (x,z), starting at the requested Y.
@@ -3003,7 +3022,10 @@ class RealBot extends BotAdapter {
     // A newer owner may own the pathfinder now. Never stop its path from the
     // losing request's cleanup path.
     if (this._motion && this._motion.token !== context.token) {
-      return withTimings({ ...result, ok: false, superseded: true, error: 'movement request was superseded' });
+      return withTimings({
+        ...result, ok: false, superseded: true, code: 'MOVEMENT_SUPERSEDED',
+        error: 'movement request was superseded by a newer owner'
+      });
     }
     if (stoppedForStuck) {
       return withTimings({
