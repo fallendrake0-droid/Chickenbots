@@ -23,7 +23,7 @@ const SCALAR_KEYS = [
   'worldStages', 'staged', 'unloaded',
   'closestDistance', 'distance', 'moved',
   'mined', 'chopped', 'placed', 'planted', 'harvested', 'replanted', 'collected',
-  'count', 'quantity', 'failed', 'completed'
+  'count', 'quantity', 'failed', 'completed', 'idle'
 ];
 
 function finite(value) {
@@ -83,7 +83,9 @@ function rowText(row, index = null) {
   const parts = [];
   if (index !== null) parts.push(`#${index + 1}`);
   if (row.bot) parts.push(String(row.bot));
-  parts.push(row.ok === false ? 'FAILED' : 'ok');
+  // "Nothing to do" is not a failure. Keep it visible as its own word so a
+  // fleet harvest on an empty field is not read as five broken bots.
+  parts.push(row.ok === false ? (row.idle === true ? 'idle' : 'FAILED') : 'ok');
   for (const key of ['code', 'error', 'reason', 'block', 'ore', 'mined', 'chopped', 'placed', 'harvested', 'replanted', 'count', 'quantity']) {
     if (row[key] === undefined || row[key] === null || row[key] === '') continue;
     if (key === 'error' && row.ok !== false) continue;
@@ -137,11 +139,16 @@ function summarizeResult(result, { maxRows = 12 } = {}) {
 function commandHeader(entry) {
   const payload = entry && entry.result ? entry.result : entry || {};
   const ok = payload.ok !== false;
+  const idleOnly = !ok
+    && Number(payload.idle || 0) > 0
+    && Number(payload.completed || 0) === 0
+    && Number(payload.failed || 0) === 0
+    && Number(payload.skipped || 0) === 0;
   const commandName = payload.command || entry.command || '';
   const duration = finite(entry.durationMs) ? `${entry.durationMs}ms` : finite(payload.durationMs) ? `${payload.durationMs}ms` : '?ms';
   const source = entry.source ? `${entry.source}/${entry.operator || 'console'}` : null;
   const identity = entry.id ? `${entry.id} ` : '';
-  return `${identity}${ok ? 'ok' : 'FAILED'} ${commandName || 'command'} in ${duration}${source ? ` [${source}]` : ''}`;
+  return `${identity}${ok ? 'ok' : idleOnly ? 'idle' : 'FAILED'} ${commandName || 'command'} in ${duration}${source ? ` [${source}]` : ''}`;
 }
 
 /** Full terminal report: header, summary lines and the command line. */

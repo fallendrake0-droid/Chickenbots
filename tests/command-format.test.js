@@ -55,3 +55,31 @@ test('the registry logs a successful command with its detailed result', async ()
   assert.match(text, /ok demo in \d+ms \[dashboard\/tester\]/);
   assert.match(text, /position=2\.0,65\.0,3\.0/);
 });
+
+test('an idle harvest row is reported as idle, not as a failure', () => {
+  const lines = summarizeResult({
+    ok: false, command: 'farm', target: 'all', bots: 2, completed: 0, failed: 0, idle: 2, skipped: 0,
+    results: [
+      { bot: '________', ok: false, idle: true, code: 'NO_CROPS', reason: 'no crops nearby', harvested: 0 },
+      { bot: '10101000', ok: false, idle: true, code: 'NO_MATURE_CROPS', reason: 'no mature crops nearby', harvested: 0 }
+    ]
+  });
+  const text = lines.join('\n');
+  assert.match(text, /idle=2/, 'the fleet summary exposes the idle count');
+  assert.match(text, /#1 ________ idle/, 'the per-bot row is idle, not FAILED');
+  assert.match(text, /#2 10101000 idle/);
+  assert.doesNotMatch(text, /FAILED/);
+});
+
+test('an all-idle fleet command is not printed as a failure', () => {
+  const report = commandReport({
+    id: 'cmd-10', line: 'farm all', source: 'dashboard', operator: 'dashboard', durationMs: 620, ok: false,
+    result: {
+      ok: false, command: 'farm', target: 'all', bots: 5, completed: 0, failed: 0, idle: 5, skipped: 0,
+      results: Array.from({ length: 5 }, (_, i) => ({ bot: String(i), ok: false, idle: true, code: 'NO_CROPS' }))
+    }
+  });
+  const header = report[0];
+  assert.match(header, /idle farm in 620ms/, header);
+  assert.doesNotMatch(header, /FAILED/);
+});

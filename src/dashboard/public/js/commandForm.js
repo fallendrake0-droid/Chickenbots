@@ -231,7 +231,8 @@ function perBotRows(result) {
       if (!row || typeof row !== 'object') continue;
       const name = row.bot || row.name || row.target || 'bot';
       const ok = row.ok !== false;
-      rows.push(`<tr><td class="mono">${esc(name)}</td><td>${badge(ok ? 'ok' : (row.code || 'failed'), ok ? 'ok' : 'danger', { mono: !ok })}</td><td class="tiny">${esc(row.error || row.status || '—')}</td></tr>`);
+      const idle = !ok && row.idle === true;
+      rows.push(`<tr><td class="mono">${esc(name)}</td><td>${badge(ok ? 'ok' : idle ? 'idle' : (row.code || 'failed'), ok ? 'ok' : idle ? 'info' : 'danger', { mono: !ok })}</td><td class="tiny">${esc(row.reason || row.error || row.status || '—')}</td></tr>`);
     }
   }
   if (!rows.length) return '';
@@ -242,17 +243,23 @@ function resultHtml(payload, { line = null, cancelJobId = null } = {}) {
   if (!payload) return '';
   const envelope = payload.envelope || null;
   const status = envelope ? envelope.status : (payload.state || (payload.ok === false ? 'failed' : 'completed'));
-  const tone = resultStatusClass(status);
   const code = (envelope && envelope.code) || payload.code || null;
   const requestId = payload.requestId || (envelope && envelope.requestId) || null;
   const duration = envelope && envelope.timings ? envelope.timings.durationMs : payload.durationMs;
   const body = payload.result && typeof payload.result === 'object' ? payload.result : payload;
-  const heading = status === 'completed' ? 'Completed' : status === 'running' || status === 'accepted' ? 'Running' : status === 'cancelled' ? 'Cancelled' : status === 'rejected' ? 'Rejected by the registry' : status === 'refused' ? 'Confirmation refused' : 'Failed';
+  const idleOnly = status === 'failed'
+    && body && Number(body.idle || 0) > 0
+    && Number(body.completed || 0) === 0
+    && Number(body.failed || 0) === 0
+    && Number(body.skipped || 0) === 0;
+  const tone = idleOnly ? 'info' : resultStatusClass(status);
+  const heading = idleOnly ? 'Nothing to do'
+    : status === 'completed' ? 'Completed' : status === 'running' || status === 'accepted' ? 'Running' : status === 'cancelled' ? 'Cancelled' : status === 'rejected' ? 'Rejected by the registry' : status === 'refused' ? 'Confirmation refused' : 'Failed';
   return `<div class="callout callout--${tone}" data-command-result-body>
     <div>
       <strong>${esc(heading)}</strong>
       ${code ? ` <span class="mono tiny">${esc(code)}</span>` : ''}
-      <div class="tiny muted">${esc(payload.error || (body && body.error) || '')}</div>
+      <div class="tiny muted">${esc(payload.error || (body && body.error) || (body && body.reason) || '')}</div>
       <div class="chips" style="margin-top:6px">
         ${line ? badge(line, 'neutral', { mono: true }) : ''}
         ${requestId ? badge(`request ${requestId}`, 'neutral', { mono: true }) : ''}

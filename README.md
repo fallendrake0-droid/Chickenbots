@@ -695,6 +695,36 @@ HTTP 200 is not treated as Minecraft success; results carry a standard envelope
 the raw handler payload, and a cancellation response states that the handler only stops when the
 command's own stop action is sent.
 
+### Reliability budgets (movement, farming, sleep, construction)
+
+Operator work is bounded and honest about what it achieved:
+
+* `sleep spawn` now places a carried bed when no bed exists, then claims the verified
+  spawn anchor. A bot that is still authenticating or waiting for spawn is reported as
+  `BOT_NOT_READY` (skipped) instead of the misleading `UNREACHABLE`, and a daytime
+  maintenance tick that cannot set a spawn point is reported as a failure rather than green.
+* A harvest that found no crop, or only immature crops, returns `ok: false` with
+  `idle: true`, `code: NO_CROPS`/`NO_MATURE_CROPS` and a reason. It is never counted as a
+  successful harvest; the terminal and web UI print it as **idle**, while real navigation or
+  digging failures stay failures. Fleet summaries separately count `completed`, `failed`,
+  `idle` and `skipped`.
+* Harvesting, replanting and drop pickup skip pathfinding when the target is already inside
+  work reach, and the real adapter only paths to an item that is not at the bot's feet.
+  This removes up to two navigation attempts per crop without claiming a pickup that the
+  server did not send.
+* Planner slices cap the first, unmeasured slice at eight expansions instead of 64 and check
+  the absolute deadline on every expansion, so a 6 ms slice cannot silently run for 94–168 ms.
+  `maxSliceMs` and `sliceOverruns` remain measured evidence in the route result.
+* Construction auto-advance passes a bounded 48-action budget per tick and maps it to builder
+  iterations; it reports `durationMs` and `actionBudget` instead of doing unbounded work.
+* Status-cache refreshes yield between bots (one bot per event-loop turn), so one expensive
+  bed/ore scan cannot hold the loop for the whole fleet.
+* Team rescue and healing passes exclude bots that hold an operator command lock, so an
+  autonomous follow cannot supersede the movement an operator just requested.
+
+These are code paths and regression tests executed in this repository; they are not a claim
+that a live Paper server accepted them.
+
 The shell is loaded per route (`js/app.js` + `js/router.js`) and hydrated from `/api/state`, `/api/logs`,
 `/api/commands`, `/api/commands/manifest`, `/api/settings` and `/api/schematics`. A single SSE feed (`/api/events`) drives live
 updates; same-route updates morph the existing DOM instead of rebuilding the page, preserving focus,

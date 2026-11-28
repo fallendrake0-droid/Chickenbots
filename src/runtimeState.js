@@ -332,6 +332,12 @@ function statusSnapshot(services) {
           connectStaggerMs: config.server.connectStaggerMs,
           connectJitterMs: config.server.connectJitterMs,
           rejoinDelayMs: config.server.rejoinDelayMs,
+          // The requested distance is capped for a five-bot process. Report
+          // both so "view distance 2" reads as a deliberate safety cap, not a
+          // client that silently ignored the configured value.
+          viewDistance: config.server.viewDistance,
+          requestedViewDistance: config.server.requestedViewDistance,
+          viewDistanceMax: config.server.viewDistanceMax,
           authMode: config.server.authMode,
           authProfile: config.server.authProfile,
           authCommandsEnabled: config.server.authCommandsEnabled,

@@ -20,6 +20,12 @@ const FARM_SCAN_BUDGET_MS = 25;
 
 function keyOf(pos) { return `${pos.x},${pos.y},${pos.z}`; }
 
+// Work reach for harvesting/planting. Vanilla block reach is about five
+// blocks; four is the stance range the old code asked the pathfinder for, and
+// moving again once already inside it only added a second path request per
+// crop (two per harvest+replant cycle) without changing the outcome.
+const WORK_REACH = 4;
+
 /**
  * Crop and animal farming.
  *
@@ -172,8 +178,10 @@ class FarmingController {
       const fruit = this._findStemFruit(pos, def);
       if (!fruit) return { ok: false, skipped: true, mature: true, crop: block.name, error: `mature ${block.name} has no fruit yet` };
       const before = this._inventory();
-      const move = await this.bot.goTo(fruit, { range: 4 });
-      if (move && move.ok === false) return { ok: false, error: move.error };
+      if (distance(this.bot.position, fruit) > WORK_REACH) {
+        const move = await this.bot.goTo(fruit, { range: WORK_REACH });
+        if (move && move.ok === false) return { ok: false, error: move.error };
+      }
       const dig = await this.bot.digBlock(fruit, {});
       if (!dig.ok) return { ok: false, error: dig.error };
       if (typeof this.bot.collectDrops === 'function') await this.bot.collectDrops(6);
@@ -193,8 +201,10 @@ class FarmingController {
     }
 
     const before = this._inventory();
-    const move = await this.bot.goTo(pos, { range: 4 });
-    if (move && move.ok === false) return { ok: false, error: move.error };
+    if (distance(this.bot.position, pos) > WORK_REACH) {
+      const move = await this.bot.goTo(pos, { range: WORK_REACH });
+      if (move && move.ok === false) return { ok: false, error: move.error };
+    }
     const dig = await this.bot.digBlock(pos, {});
     if (!dig.ok) return { ok: false, error: dig.error };
     // The server confirms a block change a tick or two after the dig packet.
@@ -271,8 +281,10 @@ class FarmingController {
       const above = this._block({ x: pos.x, y: pos.y + 1, z: pos.z });
       if (!above || !this._isReplaceable(above)) return { ok: false, error: `tall crop needs a clear second block (${above ? above.name : 'unloaded'})` };
     }
-    const move = await this.bot.goTo(pos, { range: 4 });
-    if (move && move.ok === false) return { ok: false, error: move.error };
+    if (distance(this.bot.position, pos) > WORK_REACH) {
+      const move = await this.bot.goTo(pos, { range: WORK_REACH });
+      if (move && move.ok === false) return { ok: false, error: move.error };
+    }
     const placed = await this.bot.placeBlock(pos, seed);
     if (!placed.ok) return { ...placed, error: placed.error || `could not place ${seed}` };
     // The simulator stores the held item; the live server stores the crop
@@ -300,7 +312,7 @@ class FarmingController {
     const requestedName = requested ? String(requested).toLowerCase() : null;
     const explicitAll = requestedName === 'all' || requestedName === 'harvest';
     if (requested && !explicitAll && !normalizeCrop(requested)) {
-      return { ok: false, harvested: 0, produced: 0, results: [], error: `unknown crop ${requested}` };
+      return { ok: false, code: 'UNKNOWN_CROP', scanOk: false, harvested: 0, produced: 0, results: [], error: `unknown crop ${requested}` };
     }
     const wanted = explicitAll ? null : normalizeCrop(requested);
     // The scan is indexed through the adapter's world view, so a 24-block
@@ -320,8 +332,12 @@ class FarmingController {
     }).slice(0, limit);
     const immature = scanned.filter((entry) => !entry.mature);
     if (!crops.length) {
+      // Finding nothing to harvest is not a harvest. The old `ok:true, idle:true`
+      // made `farm all` report five successes on a bare field and hid a fleet
+      // whose bots were standing in the wrong place.
+      const code = !scanned.length ? 'NO_CROPS' : (!matureCrops.length ? 'NO_MATURE_CROPS' : 'NO_HARVESTABLE_CROPS');
       return {
-        ok: true, idle: true, harvested: 0, produced: 0, standing: scanned.length,
+        ok: false, idle: true, code, scanOk: true, harvested: 0, produced: 0, standing: scanned.length,
         mature: matureCrops.length, immature: immature.length, results: [], crop: wanted,
         skipped: immature.slice(0, 20),
         reason: scanned.length
@@ -349,12 +365,17 @@ class FarmingController {
         produced += result.produced || 0;
       }
     }
+    const failures = results.filter((result) => !result.ok);
+    const idle = harvested === 0;
     return {
-      ok: true, crop: wanted, harvested, produced, immature: immature.length,
+      ok: harvested > 0, code: idle ? 'HARVEST_FAILED' : null, scanOk: true,
+      crop: wanted, harvested, produced, immature: immature.length,
       standing: scanned.length,
-      mature: matureCrops.length,
+      mature: matureCrops.length, failed: failures.length,
+      firstError: failures.length ? failures[0].error : null,
       skipped: immature.slice(0, 20), results,
-      idle: harvested === 0
+      idle,
+      reason: idle ? 'mature crops were found but none could be harvested' : null
     };
   }
 
@@ -736,7 +757,13 @@ class FarmingController {
         planted = start.planted || 0;
       }
     }
-    return { ok: harvest.harvested > 0 || planted > 0, harvest, plant: { planted } };
+    const worked = harvest.harvested > 0 || planted > 0;
+    return {
+      ok: worked, idle: !worked,
+      code: worked ? null : (harvest.code || 'NOTHING_TO_MAINTAIN'),
+      reason: worked ? null : (harvest.reason || 'no mature crops and no plantable farmland'),
+      harvest, plant: { planted }
+    };
   }
 
   async feedAnimals({ radius = this.farmRadius, max = 4 } = {}) {
@@ -777,9 +804,10 @@ class FarmingController {
   async tick(options = {}) {
     const harvest = await this.harvestAll(options);
     // If there is nothing growing and seeds are available, start a real farm
-    // instead of idling forever beside bare soil.
+    // instead of idling forever beside bare soil. `harvest.ok` is now false
+    // when nothing was harvested, so use the scan verdict instead.
     let plant = null;
-    if (harvest.ok !== false && harvest.standing === 0 && Date.now() >= this._nextPlantAttempt) {
+    if (harvest.scanOk !== false && harvest.standing === 0 && Date.now() >= this._nextPlantAttempt) {
       const seed = Object.entries(CROPS)
         .map(([crop, def]) => ({ crop, count: this.bot.countItem(def.seed) }))
         .filter((entry) => entry.count > 0)
@@ -790,9 +818,13 @@ class FarmingController {
       }
     }
     const feed = await this.feedAnimals();
+    const worked = harvest.harvested > 0 || Boolean(plant && plant.planted > 0) || feed.fed.length > 0;
     return {
-      ok: harvest.ok !== false,
-      worked: harvest.harvested > 0 || Boolean(plant && plant.planted > 0) || feed.fed.length > 0,
+      // An idle tick is a successful tick: it scanned, found nothing to do and
+      // did not claim a harvest. A partial failure inside the harvest is still
+      // reported through `harvest.ok`/`harvest.failed`, never as success.
+      ok: harvest.scanOk !== false && !(harvest.failed > 0 && !worked),
+      worked,
       harvest, plant, feed, status: this.status()
     };
   }

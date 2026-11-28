@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 
 const { classifyBlock } = require('../src/navigation/blocks');
 const { standableAt } = require('../src/navigation/standability');
-const { planRoute, planRouteAsync, planCandidates, fallTrajectorySafe } = require('../src/navigation/planner');
+const { planRoute, planRouteAsync, planCandidates, fallTrajectorySafe, PlanSession } = require('../src/navigation/planner');
 const { StuckDetector } = require('../src/navigation/stuck');
 const { recoveryGoal } = require('../src/navigation/recovery');
 const { NavigationManager } = require('../src/navigation/manager');
@@ -351,6 +351,24 @@ test('a route preview is sliced and keeps timers firing while A* searches', asyn
   assert.ok(ticks > 5, `timers must keep running during planning, saw ${ticks} ticks`);
   assert.ok(result.maxSliceMs <= 25, `a slice must stay small, saw ${result.maxSliceMs} ms`);
   assert.ok(result.yieldLatencyMaxMs <= 50, `loop latency must stay bounded, saw ${result.yieldLatencyMaxMs} ms`);
+});
+
+test('the first planner slice is capped before it has a measured expansion cost', () => {
+  const world = new MockWorld({ size: 96 });
+  const reader = { getBlock: (pos) => world.getBlock(pos) };
+  let clock = 0;
+  // Every clock read advances 1 ms, so a slice cannot finish by accident: the
+  // first step must stop at its own expansion cap, not run 64 expansions.
+  const session = new PlanSession({
+    reader, from: { x: -14, y: 67, z: 38 }, to: { x: 60, y: 66, z: 80 },
+    range: 1, maxNodes: 20000, deadline: Infinity, now: () => ++clock
+  });
+  session.step(5);
+  assert.equal(session.slices, 1);
+  assert.ok(!session.done || session.result.expanded <= 8,
+    `first slice expanded ${session.done ? session.result.expanded : 'many'} nodes before measuring cost`);
+  assert.ok((session.expansionsInLastSlice || 0) <= 8,
+    `first slice ran ${session.expansionsInLastSlice} expansions`);
 });
 
 test('planning a preview leaves the bot tick loop free to run', async () => {

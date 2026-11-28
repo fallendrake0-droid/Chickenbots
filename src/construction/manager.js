@@ -20,6 +20,9 @@ const {
 const { applyPipeline } = require('./pipeline');
 
 let projectSeq = 0;
+// Bounded per-tick construction work. Preparation phases honour maxActions
+// directly; the construction phase maps it to build iterations.
+const AUTO_ADVANCE_ACTIONS = 48;
 function nowIso() { return new Date().toISOString(); }
 function clone(value) { return JSON.parse(JSON.stringify(value)); }
 function sumValues(obj) { return Object.values(obj || {}).reduce((sum, n) => sum + Number(n || 0), 0); }
@@ -599,7 +602,12 @@ class ConstructionManager {
     // project (or ran it with confirm).
     if (!project.autonomyEnabled) return { ok: false, skipped: true, reason: 'project not armed for autonomous execution' };
     if (project.status === STATUS.PAUSED) return { ok: false, skipped: true };
-    return this.advance({ maxPhases: 1 });
+    // One bounded slice of work per autonomous tick. The previous unbounded
+    // 400-action budget let a single invocation run for 1.9-4.2 seconds while
+    // holding constructionBusy and competing with the Minecraft client loops.
+    const startedAt = this.now();
+    const result = await this.advance({ maxPhases: 1, maxActions: AUTO_ADVANCE_ACTIONS });
+    return { ...result, durationMs: Math.max(0, this.now() - startedAt), actionBudget: AUTO_ADVANCE_ACTIONS };
   }
 
   setAutonomy(enabled) {

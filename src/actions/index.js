@@ -1088,6 +1088,9 @@ class BotActions {
           ? (planted > 0 ? planted : (after >= target ? target : 0))
           : (result.produced || 0);
         result.worked = (result.harvested || 0) > 0 || planted > 0;
+        // harvestAll now reports ok:false when nothing was harvested. That must
+        // not turn a successful planting step into a failed task.
+        if (result.worked) result.ok = true;
         result.verified = establish ? (planted > 0 || after >= target) : result.quantity > 0;
         if (result.quantity === 0 && !result.worked) {
           result.ok = true;

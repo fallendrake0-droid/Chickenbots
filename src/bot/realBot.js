@@ -3625,11 +3625,21 @@ class RealBot extends BotAdapter {
     });
     const approached = [];
     for (const entity of items) {
-      const move = await this.goTo(entity.position, { range: 1, timeoutMs: 6000 });
-      approached.push({ id: entity.id, ok: move.ok !== false, error: move.error });
+      // A crop drop lands on the block the bot just broke. Asking the
+      // pathfinder to walk one block to an item already inside pickup range
+      // added a full navigation attempt per harvested crop.
+      const near = distance(entity.position, this.position) <= 0.75;
+      let reached = true;
+      let error = null;
+      if (!near) {
+        const move = await this.goTo(entity.position, { range: 1, timeoutMs: 6000 });
+        reached = move.ok !== false;
+        error = move.error;
+      }
+      approached.push({ id: entity.id, ok: reached, error });
       // Reaching the item is not the same as owning it. Wait briefly for the
       // pickup packet so the inventory delta below is meaningful.
-      if (move.ok !== false) await sleep(80);
+      if (reached) await sleep(near ? 40 : 80);
     }
     this._syncInventory();
     const gained = this._inventoryDelta(beforeInventory);

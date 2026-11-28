@@ -853,29 +853,42 @@ class TeamRuntime {
     this.lastSyncMs = this.monoNow() - snapshotStarted;
   }
 
-  _scheduleStatusRefreshes() {
+  _scheduleStatusRefreshes({ schedule = setImmediate } = {}) {
     if (this._statusRefreshBusy) return;
     if (!this.actions || typeof this.actions.list !== 'function') return;
     const list = this.actions.list().filter((actions) => actions.bot && actions.bot.connected && actions.bot.spawned);
     if (!list.length) return;
     this._statusRefreshBusy = true;
-    setImmediate(() => {
-      const started = this.monoNow();
+    const started = this.monoNow();
+    let index = 0;
+    // One bot per event-loop turn. The old loop refreshed every bot back to
+    // back inside a single setImmediate; one expensive live status (a bed or
+    // ore scan on a cold chunk) held the loop for up to 2.6s and delayed the
+    // Minecraft client tickers. The measured total is still logged.
+    const step = () => {
       try {
-        for (const actions of list) {
-          if (typeof actions.refreshStatus !== 'function') continue;
+        if (index >= list.length) {
+          const total = this.monoNow() - started;
+          if (total >= 500) this.logger.warn(`fleet status cache refresh took ${total}ms (off the state-sync path)`);
+          this._statusRefreshBusy = false;
+          return;
+        }
+        const actions = list[index++];
+        if (typeof actions.refreshStatus === 'function') {
           const one = this.monoNow();
           try { actions.refreshStatus({ limit: 1 }); }
           catch (err) { this.logger.warn(`[${actions.bot.name}] status cache refresh failed: ${err.message}`); }
           const ms = this.monoNow() - one;
           if (ms >= 250) this.logger.warn(`[${actions.bot.name}] cached status refresh took ${ms}ms for one controller`);
         }
-      } finally {
-        const total = this.monoNow() - started;
-        if (total >= 500) this.logger.warn(`fleet status cache refresh took ${total}ms (off the state-sync path)`);
+      } catch (err) {
+        this.logger.warn(`status cache refresh failed: ${err.message}`);
         this._statusRefreshBusy = false;
+        return;
       }
-    });
+      schedule(step);
+    };
+    schedule(step);
   }
 
   async _tick() {
@@ -975,10 +988,18 @@ class TeamRuntime {
       // Dispatch, do not await. A rescue path used to keep the whole autonomy
       // tick (and its phase label, launch-actions) busy for up to 20 seconds.
       if (this.combatTeam && this.ticks % 8 === 0) {
-        this._dispatchTeamWork('rescue', () => this.combatTeam.autoRescue({ timeBudgetMs: 8000 }));
+        this._dispatchTeamWork('rescue', () => this.combatTeam.autoRescue({
+          timeBudgetMs: 8000,
+          // A bot running an operator command already owns movement. Sending it
+          // on a rescue made the two owners supersede each other.
+          exclude: (name) => this.commandLocks.has(name)
+        }));
       }
       if (this.combatTeam && this.ticks % 16 === 0) {
-        this._dispatchTeamWork('healing', () => this.combatTeam.assistHealing({ timeBudgetMs: 5000 }));
+        this._dispatchTeamWork('healing', () => this.combatTeam.assistHealing({
+          timeBudgetMs: 5000,
+          exclude: (name) => this.commandLocks.has(name)
+        }));
       }
       const home = this.memory.getHome();
       if (home && home.position) this.home = home.position;

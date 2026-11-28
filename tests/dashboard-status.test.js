@@ -147,6 +147,10 @@ test('dashboard state and bot actions reflect connection truth immediately', asy
     // from a cached /api/settings or a client-side default roster.
     assert.deepEqual(state.body.state.diagnostics.config.roster, NAMES);
     assert.ok(state.body.state.diagnostics.config.server.joinIntervalMs > 0);
+    const view = state.body.state.diagnostics.config.server;
+    assert.ok(Number.isInteger(view.viewDistance) && view.viewDistance >= 2);
+    assert.ok(Number.isInteger(view.viewDistanceMax) && view.viewDistanceMax >= 2);
+    assert.ok(view.requestedViewDistance !== undefined, 'the requested chunk distance is reported separately');
     assert.match(String(state.headers['cache-control']), /no-store/);
     // /api/settings used to call runtime.state() twice (enabled + paused),
     // doubling a full controller walk on every page load.

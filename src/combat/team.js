@@ -192,7 +192,7 @@ class TeamCombatCoordinator {
   }
 
   /** Automatic rescue pass, rate-limited so one victim is not swarmed twice. */
-  async autoRescue({ cooldownMs = 8000, minRescuerHealth = 10, timeBudgetMs = 8000 } = {}) {
+  async autoRescue({ cooldownMs = 8000, minRescuerHealth = 10, timeBudgetMs = 8000, exclude = null } = {}) {
     if (!this.enabled) return { ok: false, idle: true, reason: 'team combat is disabled' };
     const danger = this.teammateInDanger();
     if (!danger) return { ok: true, idle: true, reason: 'no teammate in danger' };
@@ -200,7 +200,9 @@ class TeamCombatCoordinator {
       return { ok: true, idle: true, reason: 'rescue cooldown', victim: danger.controller.bot.name };
     }
     const victim = danger.controller;
-    const candidates = this.list().filter((entry) => entry !== victim && Number(this._statusOf(entry).health || 0) >= minRescuerHealth);
+    const candidates = this.list().filter((entry) => entry !== victim
+      && Number(this._statusOf(entry).health || 0) >= minRescuerHealth
+      && !(typeof exclude === 'function' && exclude(entry.bot.name)));
     if (!candidates.length) return { ok: false, error: 'no healthy rescuer available', victim: victim.bot.name };
     candidates.sort((a, b) => {
       const av = a.bot.position ? Math.hypot(a.bot.position.x - victim.bot.position.x, a.bot.position.z - victim.bot.position.z) : 999;
@@ -208,16 +210,17 @@ class TeamCombatCoordinator {
       return av - bv;
     });
     this.lastRescueAt = this.now();
-    return this.rescue(victim, { deadlineAt: this.now() + Math.max(1000, Number(timeBudgetMs) || 8000) });
+    return this.rescue(victim, { deadlineAt: this.now() + Math.max(1000, Number(timeBudgetMs) || 8000), exclude });
   }
 
   /** Physically hand a spare golden apple to an injured teammate. */
-  async assistHealing({ cooldownMs = 12000, maxHealth = 14, timeBudgetMs = 5000 } = {}) {
+  async assistHealing({ cooldownMs = 12000, maxHealth = 14, timeBudgetMs = 5000, exclude = null } = {}) {
     if (!this.enabled) return { ok: false, idle: true, reason: 'team combat is disabled' };
     if (this.lastHealAt && this.now() - this.lastHealAt < cooldownMs) return { ok: true, idle: true, reason: 'healing cooldown' };
     const candidates = this.list()
       .map((controller) => ({ controller, status: this._statusOf(controller) }))
       .filter((entry) => Number(entry.status.health || 0) > 0 && Number(entry.status.health || 0) <= maxHealth)
+      .filter((entry) => !(typeof exclude === 'function' && exclude(entry.controller.bot.name)))
       .sort((a, b) => Number(a.status.health) - Number(b.status.health));
     const victimEntry = candidates[0];
     if (!victimEntry) return { ok: true, idle: true, reason: 'no injured teammate' };
@@ -225,6 +228,7 @@ class TeamCombatCoordinator {
     if (Number(this._statusOf(victim).goldenApples || 0) > 0) return { ok: true, idle: true, reason: 'victim already carries a golden apple', victim: victim.bot.name };
     const donors = this.list()
       .filter((entry) => entry !== victim && Number(entry.bot.countItem('golden_apple') || 0) > 1)
+      .filter((entry) => !(typeof exclude === 'function' && exclude(entry.bot.name)))
       .sort((a, b) => {
         const av = a.bot.position ? Math.hypot(a.bot.position.x - victim.bot.position.x, a.bot.position.z - victim.bot.position.z) : 999;
         const bv = b.bot.position ? Math.hypot(b.bot.position.x - victim.bot.position.x, b.bot.position.z - victim.bot.position.z) : 999;
@@ -257,11 +261,12 @@ class TeamCombatCoordinator {
     return { ok: true, donor: donor.bot.name, victim: victim.bot.name, item: 'golden_apple', goldenApples: Number(victim.bot.countItem('golden_apple') || 0) };
   }
 
-  async rescue(controller = null, { deadlineAt = 0 } = {}) {
+  async rescue(controller = null, { deadlineAt = 0, exclude = null } = {}) {
     if (!this.enabled) return { ok: false, error: 'team combat is disabled' };
     const victim = controller || (this.teammateInDanger() && this.teammateInDanger().controller);
     if (!victim) return { ok: true, idle: true, reason: 'no teammate in danger' };
-    const candidates = this.list().filter((entry) => entry !== victim);
+    const candidates = this.list().filter((entry) => entry !== victim
+      && !(typeof exclude === 'function' && exclude(entry.bot.name)));
     if (!candidates.length) return { ok: false, error: 'no rescuer available' };
     candidates.sort((a, b) => {
       const av = a.bot.position ? Math.hypot(a.bot.position.x - victim.bot.position.x, a.bot.position.z - victim.bot.position.z) : 999;

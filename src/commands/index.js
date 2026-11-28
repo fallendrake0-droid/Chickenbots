@@ -308,12 +308,23 @@ async function runFleetActions(services, target, run, { concurrency = config.com
   };
   await Promise.all(Array.from({ length: workers }, worker));
   const completed = results.filter((result) => result.ok).length;
+  // An honest "nothing to do" is not the same as a failed action. Keep it out
+  // of the failure count (and expose the count) so `farm all` on a bare field
+  // can be read as idle rather than as five broken bots, while still not
+  // reporting success.
+  const idle = results.filter((result) => result.ok === false && result.idle === true).length;
+  // `skipped` is a boolean flag for a bot that was not attempted. Several
+  // harvest results also carry a `skipped` array of immature crops; testing the
+  // array's truthiness counted every farm row as skipped and hid real failures.
+  const skippedRows = results.filter((result) => result.skipped === true).length;
+  const failed = results.filter((result) => !result.ok && result.skipped !== true && result.idle !== true).length;
   return {
     target: 'all',
     bots: results.length,
     completed,
-    failed: results.filter((result) => !result.ok && !result.skipped).length,
-    skipped: results.filter((result) => result.skipped).length,
+    failed,
+    idle,
+    skipped: skippedRows,
     partial: completed > 0 && completed < results.length,
     ok: results.length > 0 && results.every((result) => result.ok),
     results
@@ -1409,10 +1420,22 @@ function registerAll(services, registry) {
         const targets = !targetToken || isFleetTarget(String(targetToken).toLowerCase())
           ? allActions(services)
           : [actionsFor(services, pickBot(services, targetToken).name)];
-        const results = await Promise.all(targets.map(async (actions) => ({
-          bot: actions.bot.name,
-          ...(await withBotExclusive(services, actions.bot, () => actions.sleep.ensureSpawnPoint()))
-        })));
+        const results = await Promise.all(targets.map(async (actions) => {
+          const health = connectionStatus(actions.bot);
+          if (!health.gameplayReady) {
+            // A bot that is still authenticating or stalled cannot reach a bed.
+            // Reporting UNREACHABLE here hid the real connection state.
+            return {
+              bot: actions.bot.name, ok: false, skipped: true, code: 'BOT_NOT_READY',
+              status: health.status, statusLabel: health.statusLabel,
+              error: `not gameplay-ready (${health.statusLabel}): ${health.statusDetail}`
+            };
+          }
+          return {
+            bot: actions.bot.name,
+            ...(await withBotExclusive(services, actions.bot, () => actions.sleep.ensureSpawnPoint()))
+          };
+        }));
         return { ok: results.every((result) => result.ok !== false), results };
       }
       if (first === 'auto') {

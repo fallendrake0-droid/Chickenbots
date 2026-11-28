@@ -424,6 +424,8 @@ test('dangerous commands keep their confirmation contract in the manifest and th
 test('website surfaces are generated from the manifest, not hand-written command strings', () => {
   const form = fs.readFileSync(path.join(FRONTEND, 'commandForm.js'), 'utf8');
   assert.match(form, /data-command-form/, 'the renderer must be schema-driven');
+  assert.match(form, /Nothing to do/, 'an idle harvest is rendered as idle, not as a failure');
+  assert.match(form, /idle \? 'info'/, 'idle per-bot rows use the info tone');
   assert.doesNotMatch(form, /command\.name\s*===\s*'[a-z]+'/, 'the renderer must not special-case a command');
   const navigation = fs.readFileSync(path.join(FRONTEND, 'pages', 'navigation.js'), 'utf8');
   assert.match(navigation, /mountCommandForm\(previewForm, pathCommand/, 'preview uses the generated path interface');

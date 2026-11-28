@@ -207,11 +207,14 @@ function costProfile(mode, override = {}) {
 class PlanSession {
   constructor(options = {}) {
     this.options = options;
-    this.startedAt = Date.now();
+    // Injectable clock so tests can prove the deadline bound without sleeping.
+    this.now = typeof options.now === 'function' ? options.now : Date.now;
+    this.startedAt = this.now();
     this.result = null;
     this.state = null;
     this.slices = 0;
     this.maxSliceMs = 0;
+    this.sliceOverruns = 0;
     this._begin();
   }
 
@@ -220,9 +223,10 @@ class PlanSession {
   _finish(result) {
     const out = {
       ...result,
-      ms: Date.now() - this.startedAt,
+      ms: this.now() - this.startedAt,
       slices: this.slices,
-      maxSliceMs: Number(this.maxSliceMs.toFixed(3))
+      maxSliceMs: Number(this.maxSliceMs.toFixed(3)),
+      sliceOverruns: this.sliceOverruns
     };
     this.result = out;
     this.state = null;
@@ -242,24 +246,33 @@ class PlanSession {
   step(sliceMs = 8) {
     if (this.result) return this.result;
     const budget = sliceMs === Infinity ? Infinity : Math.max(1, Number(sliceMs) || 1);
-    const until = budget === Infinity ? Infinity : Date.now() + budget;
+    const until = budget === Infinity ? Infinity : this.now() + budget;
     const perExpansion = this.avgExpandMs > 0 ? this.avgExpandMs : 0;
-    const maxExpansions = budget === Infinity
+    // The first slice had no average yet and allowed 64 expansions. On a live
+    // world one expansion can cost a couple of milliseconds, so a 6 ms slice
+    // ran 94-168 ms and starved the five client tick loops. Start with a small
+    // guess, then replace it with the measured cost after the first expansion.
+    let maxExpansions = budget === Infinity
       ? Infinity
-      : Math.max(1, Math.min(4096, perExpansion > 0 ? Math.floor(budget / perExpansion) : 64));
-    const before = Date.now();
+      : Math.max(1, Math.min(64, perExpansion > 0 ? Math.floor(budget / perExpansion) : 8));
+    const before = this.now();
     this.slices++;
     let count = 0;
     while (!this.result) {
-      const t0 = Date.now();
+      const t0 = this.now();
       this._expand();
-      const cost = Math.max(0, Date.now() - t0);
+      const cost = Math.max(0, this.now() - t0);
       this.avgExpandMs = this.avgExpandMs > 0 ? this.avgExpandMs * 0.9 + cost * 0.1 : Math.max(cost, 0.05);
       count++;
-      if (this.result || count >= maxExpansions || Date.now() >= until) break;
+      if (count === 1 && budget !== Infinity) {
+        maxExpansions = Math.min(maxExpansions, Math.max(1, Math.floor(budget / Math.max(this.avgExpandMs, 0.05))));
+      }
+      if (this.result || count >= maxExpansions || this.now() >= until) break;
     }
-    const elapsed = Date.now() - before;
+    const elapsed = this.now() - before;
     if (elapsed > this.maxSliceMs) this.maxSliceMs = elapsed;
+    // Count only real overruns, not the last slice that finished the route.
+    if (budget !== Infinity && !this.result && elapsed > budget + 2) this.sliceOverruns++;
     this.expansionsInLastSlice = count;
     return this.result;
   }
@@ -367,7 +380,9 @@ class PlanSession {
     if (!st) return;
     if (st.heap.size === 0) return this._finishNoPath();
     if (st.expanded >= st.maxNodes) { st.truncated = true; return this._finishNoPath(); }
-    if ((st.expanded & 63) === 0 && Date.now() >= st.deadline) { st.timedOut = true; return this._finishNoPath(); }
+    // Check the deadline on every expansion. The old `& 63` gate let a 6 ms
+    // slice run dozens of expansions before noticing its own deadline.
+    if (this.now() >= st.deadline) { st.timedOut = true; return this._finishNoPath(); }
     const node = st.heap.pop();
     const k = key(node.pos);
     if (st.open.has(k) && st.open.get(k) < node.g) return;

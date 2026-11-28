@@ -36,7 +36,7 @@ function applyPipeline(proto) {
         case 'GATHERING': return await this._runGathering(project, phase);
         case 'WAREHOUSE_STORAGE': return await this._runWarehouseStorage(project, phase);
         case 'BUILD_PLAN': return this._runBuildPlan(project, phase);
-        case 'CONSTRUCTION': return await this._runConstruction(project, phase);
+        case 'CONSTRUCTION': return await this._runConstruction(project, phase, maxActions);
         case 'INTERIOR': return this._runInterior(project, phase);
         case 'SECURITY_AUDIT': return this._runSecurityAudit(project, phase);
         case 'QUALITY_VERIFICATION': return this._runQualityPhase(project, phase);
@@ -401,7 +401,7 @@ function applyPipeline(proto) {
     return { ok: true, phase: phase.id, builderId: builder.id, tasks: start.tasks, analysis };
   };
 
-  P._runConstruction = async function runConstruction(project, phase) {
+  P._runConstruction = async function runConstruction(project, phase, maxActions = 400) {
     let builder = project.builderId ? this.builders.get(project.builderId) : null;
     if (!builder) {
       const plan = this._runBuildPlan(project, this._phase(project, 'BUILD_PLAN'));
@@ -414,7 +414,11 @@ function applyPipeline(proto) {
       return { ok: true, phase: phase.id, builder: 'COMPLETE' };
     }
     if (builder.state === 'PAUSED') builder.resume();
-    const run = await builder.run({ maxIterations: 80 });
+    // Honour the caller's action budget. autoAdvance used to pass 400 here and
+    // this method then always ran 80 build iterations, so one autonomous tick
+    // could occupy the event loop for seconds regardless of the budget.
+    const iterations = Math.max(1, Math.min(80, Number(maxActions) || 80));
+    const run = await builder.run({ maxIterations: iterations });
     const status = run.status;
     project.buildMilestones = BUILD_PHASES.map((milestone) => {
       if (!milestone.schematic) return { name: milestone.name, status: PHASE_STATUS.PENDING, progress: 0 };

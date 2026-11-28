@@ -110,3 +110,52 @@ test('sleep spawn <bot> is an explicit, verified bed claim command', async () =>
     await runtime.shutdown('bed spawn command test');
   }
 });
+
+test('a carried bed is placed when no bed exists, instead of returning NO_BED', async () => {
+  const world = new MockWorld({ flat: true });
+  const y = world.surfaceY(0, 0) + 1;
+  const bot = new MockBot({ name: '00110000', world, inventory: { red_bed: 1 }, position: { x: 0, y, z: 0 } });
+  const sleep = new SleepController({ bot });
+  assert.equal(sleep.findBeds({ radius: 16 }).length, 0, 'the fixture starts without a bed');
+  assert.equal(bot.hasBed(), 'red_bed', 'the bot is carrying a bed item');
+
+  const result = await sleep.ensureSpawnPoint({ radius: 16, budgetMs: 3000 });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.placed, true, 'the fallback placed the carried bed');
+  assert.ok(result.bed, 'the claimed bed is reported');
+  assert.equal(sleep.stats.bedsPlaced, 1);
+  assert.equal(sleep.findBeds({ radius: 16 }).length, 1);
+  assert.equal(sleep.status().spawnSet, true, 'the dashboard sees a verified spawn bed');
+});
+
+test('sleep spawn reports BOT_NOT_READY instead of a misleading UNREACHABLE', async () => {
+  const { createRuntime } = require('../src/runtime');
+  const runtime = await createRuntime({ simulate: true, dashboard: false });
+  runtime.start();
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    runtime.pause();
+    const bot = runtime.bots.get('00110000');
+    bot.spawned = false;
+    const result = await runtime.executeCommand('sleep spawn 00110000', { source: 'test' });
+    assert.equal(result.ok, false);
+    const entry = result.result.results.find((row) => row.bot === '00110000');
+    assert.equal(entry.code, 'BOT_NOT_READY', JSON.stringify(entry));
+    assert.equal(entry.skipped, true);
+    assert.match(entry.error, /not gameplay-ready/);
+  } finally {
+    await runtime.shutdown('sleep spawn readiness test');
+  }
+});
+
+test('a daytime sleep tick without a bed does not claim spawn success', async () => {
+  const world = new MockWorld({ flat: true });
+  const y = world.surfaceY(0, 0) + 1;
+  const bot = new MockBot({ name: '00110000', world, inventory: {}, position: { x: 0, y, z: 0 } });
+  const sleep = new SleepController({ bot });
+  const result = await sleep.tick();
+  assert.equal(result.spawn.ok, false);
+  assert.equal(result.spawn.code, 'NO_BED');
+  assert.equal(result.ok, false, 'the tick did not set a spawn point');
+  assert.match(result.reason, /no bed/i);
+});

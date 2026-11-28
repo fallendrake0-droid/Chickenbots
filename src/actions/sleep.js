@@ -220,15 +220,41 @@ class SleepController {
   }
 
   /** Detect a nearby bed and make it the respawn point. */
-  async ensureSpawnPoint({ radius = 16 } = {}) {
-    const beds = this.findBeds({ radius, limit: 5 });
-    if (!beds.length) return { ok: false, code: 'NO_BED', error: `no bed detected within ${radius} blocks` };
+  async ensureSpawnPoint({ radius = 16, placeBed = true, budgetMs = 6000 } = {}) {
+    let beds = this.findBeds({ radius, limit: 5 });
+    let placement = null;
+    if (!beds.length && placeBed) {
+      // The operator path and the daytime tick used to stop at "no bed" even
+      // when the bot was carrying a bed item; only sleep() ever called
+      // ensureBed(). Place one, then re-scan so the claim below uses the same
+      // live evidence as the normal path.
+      placement = await this.ensureBed({ budgetMs }).catch((err) => ({ ok: false, error: err.message }));
+      if (placement.ok) beds = this.findBeds({ radius: Math.max(radius, 12), limit: 5 });
+    }
+    if (!beds.length) {
+      const hasBedItem = Boolean(this.bot.hasBed && this.bot.hasBed());
+      return {
+        ok: false, code: 'NO_BED',
+        error: placement && placement.error
+          ? `no bed within ${radius} blocks and one could not be placed: ${placement.error}`
+          : `no bed detected within ${radius} blocks${hasBedItem ? ' (a bed item is carried)' : ''}`,
+        hasBedItem,
+        placed: Boolean(placement && placement.placed)
+      };
+    }
+    const placed = Boolean(placement && placement.placed);
     const current = beds.find((bed) => this._spawnMatches(bed));
-    if (current) return { ok: true, already: true, bed: current, spawnPoint: this.spawnPoint || this._adapterSpawnPoint() };
+    if (current) {
+      return {
+        ok: true, already: true, bed: current,
+        spawnPoint: this.spawnPoint || this._adapterSpawnPoint(),
+        ...(placed ? { placed: true } : {})
+      };
+    }
     let last = null;
     for (const bed of beds) {
       last = await this.claimSpawn(bed);
-      if (last.ok) return last;
+      if (last.ok) return placed ? { ...last, placed: true } : last;
     }
     return last || { ok: false, code: 'NO_BED', error: 'no usable bed' };
   }
@@ -375,7 +401,14 @@ class SleepController {
       // Sleeping is impossible before nightfall, so the old code returned
       // "daytime" and never set a spawn point at all.
       const spawn = await this.ensureSpawnPoint().catch((err) => ({ ok: false, error: err.message }));
-      return { ok: true, idle: !spawn.ok, reason: spawn.ok ? 'spawn point set' : (spawn.error || 'daytime'), time: tod, spawn };
+      // A daytime tick whose only job is spawn maintenance did not succeed just
+      // because it ran. Report NO_BED/UNREACHABLE as a failure; the dashboard
+      // and terminal must not paint a bot with no respawn anchor green.
+      return {
+        ok: spawn.ok !== false,
+        reason: spawn.ok ? 'spawn point set' : (spawn.error || 'daytime spawn maintenance failed'),
+        time: tod, spawn
+      };
     }
     const result = await this.sleep();
     return { ...result, night: true };

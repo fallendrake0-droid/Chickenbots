@@ -428,3 +428,25 @@ test('a timed-out safety pass does not start a task beside the stuck await', asy
   assert.equal(steps, 0, 'no task may own movement until the next safety pass');
   assert.equal(runtime.botSteps.has(bot.name), false);
 });
+
+test('status cache refreshes yield between bots instead of blocking one turn', () => {
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const calls = [];
+  const bots = ['________', '10101000', '01010100'].map((name) => ({
+    bot: { name, connected: true, spawned: true },
+    refreshStatus: () => calls.push(name)
+  }));
+  runtime.actions = { list: () => bots };
+  runtime._statusRefreshBusy = false;
+  const chunks = [];
+  runtime._scheduleStatusRefreshes({ schedule: (fn) => chunks.push(fn) });
+  assert.deepEqual(calls, [], 'the first refresh is deferred, not run inline');
+  assert.equal(chunks.length, 1);
+  while (chunks.length) {
+    const before = calls.length;
+    chunks.shift()();
+    assert.ok(calls.length - before <= 1, 'at most one bot refreshes per event-loop turn');
+  }
+  assert.deepEqual(calls, ['________', '10101000', '01010100']);
+  assert.equal(runtime._statusRefreshBusy, false, 'the busy flag is released after the last bot');
+});

@@ -328,3 +328,63 @@ test('the farm soil scan is time-bounded instead of walking the whole cube', () 
   assert.ok(lookups < 1000, `budgeted soil scan visited ${lookups} positions`);
   assert.ok(elapsed < 500, `budgeted soil scan took ${elapsed}ms`);
 });
+
+test('a harvest with nothing to harvest reports failure, not a successful harvest', async () => {
+  const { bot } = worldBot({ inventory: { wheat_seeds: 3 } });
+  const farming = new FarmingController({ bot });
+
+  const empty = await farming.harvestAll({ radius: 8 });
+  assert.equal(empty.harvested, 0);
+  assert.equal(empty.ok, false, 'zero harvested crops is not a success');
+  assert.equal(empty.idle, true);
+  assert.equal(empty.scanOk, true);
+  assert.equal(empty.code, 'NO_CROPS');
+  assert.match(empty.reason, /no crops/i);
+
+  const { world, bot: immatureBot, y } = worldBot({ inventory: { wheat_seeds: 3 } });
+  world.setBlock({ x: 1, y: y - 1, z: 1 }, 'farmland');
+  world.setBlock({ x: 1, y, z: 1 }, 'wheat', { age: 2 });
+  const immatureFarming = new FarmingController({ bot: immatureBot });
+  const none = await immatureFarming.harvestAll({ radius: 8 });
+  assert.equal(none.ok, false);
+  assert.equal(none.idle, true);
+  assert.equal(none.code, 'NO_MATURE_CROPS', JSON.stringify(none));
+  assert.equal(none.mature, 0);
+  assert.equal(none.standing, 1);
+});
+
+test('a crop already inside work reach is harvested without a redundant path request', async () => {
+  const { world, bot, y } = worldBot({ inventory: { wheat_seeds: 3 } });
+  world.setBlock({ x: 1, y: y - 1, z: 1 }, 'farmland');
+  world.setBlock({ x: 1, y, z: 1 }, 'wheat', { age: 7 });
+  let moves = 0;
+  const originalGoTo = bot.goTo.bind(bot);
+  bot.goTo = (...args) => { moves++; return originalGoTo(...args); };
+
+  const farming = new FarmingController({ bot });
+  const result = await farming.harvest({ x: 1, y, z: 1 });
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.harvested, 1);
+  assert.equal(moves, 0, 'harvest and replant must not path to a block within reach');
+});
+
+test('farm all reports an empty field as idle, not as skipped or failed bots', async () => {
+  const { createRuntime } = require('../src/runtime');
+  const runtime = await createRuntime({ simulate: true, dashboard: false });
+  runtime.start();
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    runtime.pause();
+    const result = await runtime.executeCommand('farm all', { source: 'test' });
+    const payload = result.result;
+    assert.equal(payload.ok, false, 'zero harvested crops is not success');
+    assert.equal(payload.completed, 0);
+    assert.equal(payload.failed, 0, 'idle is not a failure');
+    assert.equal(payload.skipped, 0, 'the immature-crop array must not be counted as a skipped bot');
+    assert.equal(payload.idle, payload.bots);
+    assert.ok(payload.results.every((row) => row.idle === true && row.ok === false));
+    assert.ok(payload.results.every((row) => row.code === 'NO_CROPS'));
+  } finally {
+    await runtime.shutdown('farm idle test');
+  }
+});

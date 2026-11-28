@@ -617,3 +617,28 @@ test('combat engagement honours an explicit deadline and a bounded move timeout'
   assert.ok(Date.now() - moveStarted < 1500);
   assert.ok(seen && seen.timeoutMs > 0 && seen.timeoutMs <= 900, `move timeout must be bounded by the budget: ${JSON.stringify(seen)}`);
 });
+
+test('team rescue and healing skip bots that hold an operator command lock', async () => {
+  const world = new MockWorld({ flat: true, seed: 105 });
+  const bots = NAMES.map((name, index) => new MockBot({ name, world, inventory: { iron_sword: 1 }, position: { x: index, y: 64, z: 0 } }));
+  const controllers = bots.map((bot) => new CombatController({ bot }));
+  const coordinator = new TeamCombatCoordinator({ controllers });
+  controllers.forEach((controller) => controller.attachTeam(coordinator));
+
+  bots[3].health = 6;
+  const locked = new Set([NAMES[2]]);
+  const rescue = await coordinator.autoRescue({ cooldownMs: 0, exclude: (name) => locked.has(name) });
+  assert.equal(rescue.victim, NAMES[3]);
+  assert.notEqual(rescue.rescuer, NAMES[2], 'the locked bot must not be sent on a rescue');
+  assert.equal(rescue.ok, true, JSON.stringify(rescue));
+
+  bots[3].health = 20;
+  bots[0].inventory.golden_apple = 3;
+  bots[1].inventory.golden_apple = 3;
+  bots[4].health = 7;
+  const heal = await coordinator.assistHealing({ cooldownMs: 0, exclude: (name) => name === NAMES[0] });
+  assert.equal(heal.ok, true, JSON.stringify(heal));
+  assert.equal(heal.victim, NAMES[4]);
+  assert.equal(heal.donor, NAMES[1], 'the locked donor must not be used');
+  assert.equal(bots[0].countItem('golden_apple'), 3);
+});

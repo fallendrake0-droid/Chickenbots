@@ -204,8 +204,20 @@ test('full construction pipeline runs ten bots from survey to verified handover'
   const gated = await manager.autoAdvance();
   assert.equal(gated.skipped, true, 'autonomy must stay disarmed until an operator confirms');
   manager.setAutonomy(true);
+  let autoOptions = null;
+  const originalAdvance = manager.advance.bind(manager);
+  manager.advance = async (options = {}) => {
+    autoOptions = options;
+    return originalAdvance(options);
+  };
   const armed = await manager.autoAdvance();
+  manager.advance = originalAdvance;
   assert.equal(armed.ok, true);
+  assert.equal(autoOptions.maxPhases, 1);
+  assert.ok(autoOptions.maxActions > 0 && autoOptions.maxActions <= 64,
+    `auto-advance must pass a bounded action budget, saw ${autoOptions.maxActions}`);
+  assert.equal(armed.actionBudget, autoOptions.maxActions);
+  assert.ok(armed.durationMs >= 0);
 
   for (let i = 0; i < 45; i++) {
     const step = await manager.advance({ maxPhases: 1, maxActions: 500 });
