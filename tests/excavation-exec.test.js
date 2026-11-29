@@ -77,7 +77,7 @@ test('protected blocks block a start until authorised', () => {
   assert.equal(okay.excavation.confirmations.authorized, true);
 });
 
-test('ten bots cooperatively excavate a planned volume and verification passes on real blocks', async () => {
+test('five bots cooperatively excavate a planned volume and verification passes on real blocks', async () => {
   const { world, bots, coordinator, manager } = setup();
   const res = manager.start({
     mode: 'AT', origin: { x: 0, y: 58, z: 0 }, width: 8, length: 8, depth: 4,
@@ -460,4 +460,116 @@ test('a completion whose ownership changed is rejected, not reported as success'
   assert.equal(after.claimedBy, other, 'the preempting owner keeps the task');
   assert.notEqual(after.status, 'COMPLETED', 'a stale executor cannot complete another bot task');
   assert.equal(coordinator.assignments.has(owner), false, 'the stale assignment is cleared');
+});
+
+test('a second active excavation is refused instead of overwriting bot assignments', () => {
+  const { world, coordinator, manager } = setup();
+  const first = manager.start({
+    mode: 'AT', origin: { x: 0, y: 58, z: 0 }, width: 8, length: 8, depth: 2,
+    blockAt: (p) => world.getBlock(p), confirm: true
+  });
+  assert.equal(first.ok, true);
+  const owners = [...coordinator.assignments.entries()].map(([bot, assignment]) => [bot, assignment.taskId]);
+  const second = manager.start({
+    mode: 'AT', origin: { x: 40, y: 58, z: 40 }, width: 4, length: 4, depth: 2,
+    blockAt: (p) => world.getBlock(p), confirm: true
+  });
+  assert.equal(second.ok, false);
+  assert.equal(second.code, 'EXCAVATION_ACTIVE');
+  assert.match(second.error, /stop it before starting another/);
+  assert.deepEqual([...coordinator.assignments.entries()].map(([bot, assignment]) => [bot, assignment.taskId]), owners);
+  for (const entry of first.excavation.tasks) {
+    assert.equal(coordinator.board.getTask(entry.taskId).status, 'ACTIVE');
+  }
+  assert.equal(manager.get().id, first.excavation.id);
+});
+
+test('a plan records its dimension and refuses a worker standing in another world', async () => {
+  const { world, bots, coordinator, manager } = setup();
+  const started = manager.start({
+    mode: 'AT', origin: { x: 0, y: 58, z: 0 }, width: 8, length: 8, depth: 2,
+    blockAt: (p) => world.getBlock(p), confirm: true
+  });
+  assert.equal(started.ok, true);
+  assert.equal(started.excavation.dimension, 'overworld');
+  assert.ok(started.excavation.sourceBot);
+  const entry = started.excavation.tasks[0];
+  const bot = bots.get(entry.assignedTo);
+  bot.dimension = 'nether';
+  const task = coordinator.board.getTask(entry.taskId);
+  const result = await manager.executeTask(entry.assignedTo, task);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /is in nether, excavation is in overworld/);
+  assert.equal(manager.executors.size, 0);
+  assert.equal(coordinator.board.getTask(entry.taskId).status, 'ACTIVE');
+});
+
+test('whole-site verification prefers a bot in the excavation dimension', () => {
+  const { world, coordinator, manager } = setup();
+  const started = manager.start({
+    mode: 'AT', origin: { x: 0, y: 58, z: 0 }, width: 4, length: 4, depth: 2,
+    blockAt: (p) => world.getBlock(p), confirm: true
+  });
+  assert.equal(started.ok, true);
+  for (const entry of started.excavation.tasks) {
+    const task = coordinator.board.getTask(entry.taskId);
+    coordinator.board.updateProgress(task.id, { current: task.units.target, target: task.units.target });
+    const completed = coordinator.board.complete(task.id, { by: task.claimedBy, verified: true });
+    assert.equal(completed.ok, true, JSON.stringify(completed));
+  }
+  manager.adapters.clear();
+  manager.attachBot('wrong-dimension', {
+    dimension: 'nether',
+    getBlock: () => { throw new Error('verification read the wrong dimension'); }
+  });
+  manager.attachBot('right-dimension', {
+    dimension: 'overworld',
+    getBlock: () => ({ name: 'air', boundingBox: 'empty' })
+  });
+  const exc = manager.get(started.excavation.id);
+  manager._maybeFinish(exc);
+  assert.equal(exc.status, 'COMPLETED');
+  assert.equal(exc.verification.complete, true);
+  assert.equal(exc.report.complete, true);
+});
+
+test('manual verification refuses to read through a bot in the wrong dimension', () => {
+  const { world, manager } = setup();
+  const started = manager.start({
+    mode: 'AT', origin: { x: 0, y: 58, z: 0 }, width: 4, length: 4, depth: 2,
+    blockAt: (p) => world.getBlock(p), confirm: true
+  });
+  assert.equal(started.ok, true);
+  manager.adapters.clear();
+  manager.attachBot('nether-only', { dimension: 'nether', getBlock: () => ({ name: 'air' }) });
+  const result = manager.verify(started.excavation.id);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /no attached bot in overworld/);
+});
+
+test('an INCOMPLETE site does not wedge every future excavation start', () => {
+  const { world, coordinator, manager } = setup();
+  const first = manager.start({
+    mode: 'AT', origin: { x: 0, y: 58, z: 0 }, width: 4, length: 4, depth: 2,
+    blockAt: (p) => world.getBlock(p), confirm: true
+  });
+  assert.equal(first.ok, true);
+  for (const entry of first.excavation.tasks) {
+    const task = coordinator.board.getTask(entry.taskId);
+    coordinator.board.updateProgress(task.id, { current: task.units.target, target: task.units.target });
+    const completed = coordinator.board.complete(task.id, { by: task.claimedBy, verified: true });
+    assert.equal(completed.ok, true, JSON.stringify(completed));
+    coordinator.clearAssignment(task.claimedBy);
+  }
+  manager.adapters.clear();
+  const exc = manager.get(first.excavation.id);
+  manager._maybeFinish(exc);
+  assert.equal(exc.status, 'INCOMPLETE');
+  const second = manager.start({
+    mode: 'AT', origin: { x: 20, y: 58, z: 20 }, width: 4, length: 4, depth: 2,
+    blockAt: (p) => world.getBlock(p), confirm: true
+  });
+  assert.equal(second.ok, true, JSON.stringify(second));
+  assert.notEqual(second.excavation.id, first.excavation.id);
+  assert.equal(manager.get().id, second.excavation.id);
 });

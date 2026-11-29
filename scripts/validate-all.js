@@ -42,6 +42,21 @@ function consistency() {
   };
   check('roster is exactly five fixed usernames', () => ({ ok: JSON.stringify(config.team.names) === JSON.stringify(['________', '10101000', '01010100', '11001100', '00110000']) && config.team.names.length === 5, detail: config.team.names.join(', ') }));
   check('default server preserved', () => ({ ok: config.server.host === 'EmpiSMP.aternos.me' && config.server.port === 32990 && config.server.version === 'auto', detail: `${config.server.host}:${config.server.port}` }));
+  check('release version agrees across package, README, changelog and notes', () => {
+    const pkg = require('../package.json');
+    const lock = require('../package-lock.json');
+    const minor = pkg.version.split('.').slice(0, 2).join('.');
+    const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+    const changelog = fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
+    const notes = fs.readFileSync(path.join(ROOT, 'V6_1_RELEASE_NOTES.md'), 'utf8');
+    const ok = lock.version === pkg.version
+      && lock.packages[''].version === pkg.version
+      && readme.startsWith(`# Chickenbots V${minor}`)
+      && readme.includes(`Current release: V${minor}`)
+      && changelog.includes(`## [${pkg.version}]`)
+      && notes.includes(`\`${pkg.version}\``);
+    return { ok, detail: pkg.version };
+  });
   check('configuration validates', () => {
     const { validateConfig } = require('../src/config');
     const result = validateConfig(config);

@@ -61,6 +61,14 @@ class ExcavationManager {
     });
     if (!result.ok) return result;
     const plan = result.plan;
+    // Remember which world/dimension the plan was measured in. Completion
+    // verification must not read the region through a bot standing in the
+    // Nether (or another world) just because it happens to be first in the map.
+    const source = opts.bot && this.adapters.has(opts.bot)
+      ? [opts.bot, this.adapters.get(opts.bot)]
+      : [...this.adapters.entries()][0];
+    plan.sourceBot = source ? source[0] : (opts.bot || null);
+    plan.dimension = (source && source[1].dimension) || opts.dimension || null;
     const previewId = `preview-${++this.seq}`;
     plan.previewId = previewId;
     this.previews.set(previewId, plan);
@@ -109,6 +117,22 @@ class ExcavationManager {
 
   /** Start an excavation. Destructive operations require explicit confirmation. */
   start(opts = {}) {
+    // The team coordinator keeps one assignment slot per bot, so two live
+    // excavations would fight over the same workers while both board tasks
+    // stayed claimed. Refuse the second start instead of corrupting ownership.
+    // INCOMPLETE is a finished site whose evidence failed; it owns no live
+    // work, so it must not wedge every future start behind a stop command.
+    const active = [...this.excavations.values()]
+      .filter((e) => ['ACTIVE', 'PAUSED', 'VERIFYING'].includes(e.status))
+      .sort((a, b) => b.createdAt - a.createdAt)[0] || null;
+    if (active) {
+      return {
+        ok: false,
+        code: 'EXCAVATION_ACTIVE',
+        error: `excavation ${active.id} is ${active.status.toLowerCase()}; stop it before starting another`,
+        active: this._summary(active)
+      };
+    }
     const preview = opts.previewId ? this.previews.get(opts.previewId) : null;
     let plan = preview || opts.plan;
     if (!plan) {
@@ -139,6 +163,8 @@ class ExcavationManager {
       id: `excavation-${++this.seq}-${crypto.randomBytes(2).toString('hex')}`,
       planId: plan.id,
       plan,
+      dimension: plan.dimension || opts.dimension || null,
+      sourceBot: plan.sourceBot || opts.bot || null,
       status: 'ACTIVE',
       paused: false,
       createdAt: this.now(),
@@ -269,6 +295,8 @@ class ExcavationManager {
       mode: exc.plan.mode,
       dimensions: exc.plan.description.dimensions,
       origin: exc.plan.description.origin,
+      dimension: exc.dimension || null,
+      sourceBot: exc.sourceBot || null,
       volume: exc.plan.volume,
       dug,
       progressRatio: totalVolume ? Number(Math.min(1, dug / totalVolume).toFixed(4)) : 0,
@@ -356,8 +384,8 @@ class ExcavationManager {
   }
 
   /** Manually assign a bot to a region (and release the previous owner). */
-  assign(botName, regionId = null) {
-    const exc = this.get();
+  assign(botName, regionId = null, excavationId = null) {
+    const exc = excavationId ? this.get(excavationId) : this.get();
     if (!exc) return { ok: false, error: 'no active excavation' };
     const entry = regionId ? exc.tasks.find((t) => t.regionId === regionId) : exc.tasks.find((t) => !t.assignedTo || t.assignedTo === botName);
     if (!entry) return { ok: false, error: 'region not found' };
@@ -402,7 +430,7 @@ class ExcavationManager {
         const activeBots = this.coordinator ? this.coordinator.activeBots().map((b) => b.name) : [];
         for (const assignment of result.assignments.filter((a) => a.reassignedFrom === botName)) {
           if (!activeBots.includes(assignment.bot)) continue;
-          this.assign(assignment.bot, assignment.regionId);
+          this.assign(assignment.bot, assignment.regionId, exc.id);
         }
         updates.push({ excavation: exc.id, moved: result.moved });
         this._event('reassigned', { excavation: exc.id, from: botName });
@@ -424,6 +452,9 @@ class ExcavationManager {
     if (!exc) return { ok: false, error: 'unknown excavation' };
     if (['STOPPED', 'COMPLETED', 'CANCELLED', 'FAILED', 'UNDONE'].includes(exc.status)) {
       return { ok: false, error: `excavation is ${exc.status.toLowerCase()}` };
+    }
+    if (exc.dimension && adapter.dimension && adapter.dimension !== exc.dimension) {
+      return { ok: false, error: `bot ${botName} is in ${adapter.dimension}, excavation is in ${exc.dimension}` };
     }
     const region = exc.plan.regions.find((r) => r.id === regionId);
     if (!region) return { ok: false, error: 'unknown region' };
@@ -537,6 +568,29 @@ class ExcavationManager {
     return { ok: complete, executor: summary, verification };
   }
 
+  /**
+   * Pick an adapter that can actually read the excavation's world.
+   *
+   * The previous choices used the first entry in the adapter map. A bot in the
+   * Nether would then verify an Overworld site (or throw), producing a false
+   * completion or an unverifiable report. Prefer the source/worker/supervisor,
+   * but only when its dimension matches the plan.
+   */
+  _adapterForExcavation(exc) {
+    const candidates = [];
+    const addCandidate = (name) => {
+      const candidate = name ? this.adapters.get(name) : null;
+      if (candidate && !candidates.includes(candidate)) candidates.push(candidate);
+    };
+    addCandidate(exc.sourceBot);
+    for (const task of exc.tasks) addCandidate(task.assignedTo);
+    addCandidate(exc.supervisor);
+    for (const candidate of this.adapters.values()) {
+      if (!candidates.includes(candidate)) candidates.push(candidate);
+    }
+    return candidates.find((candidate) => !exc.dimension || !candidate.dimension || candidate.dimension === exc.dimension) || null;
+  }
+
   _maybeFinish(exc) {
     if (!this.coordinator) return;
     const tasks = exc.tasks.map((t) => this.coordinator.board.getTask(t.taskId)).filter(Boolean);
@@ -544,11 +598,15 @@ class ExcavationManager {
     const done = tasks.every((t) => t.status === 'COMPLETED');
     if (!done) return;
     exc.status = 'VERIFYING';
-    const adapter = this.adapters.values().next().value;
+    const adapter = this._adapterForExcavation(exc);
     if (!adapter) {
       exc.status = 'INCOMPLETE';
-      exc.report = { excavationId: exc.id, complete: false, error: 'no attached bot could read the finished region', generatedAt: this.now() };
-      this.coordinator.comms.send('TEAM_WARNING', 'system', { excavationId: exc.id, warning: 'excavation verification incomplete', error: 'no attached bot' });
+      const reason = exc.dimension
+        ? `no attached bot in ${exc.dimension} could read the finished region`
+        : 'no attached bot could read the finished region';
+      exc.report = { excavationId: exc.id, complete: false, error: reason, generatedAt: this.now() };
+      this.coordinator.comms.send('TEAM_WARNING', 'system', { excavationId: exc.id, warning: 'excavation verification incomplete', error: reason });
+      this._event('verification_error', { excavation: exc.id, error: reason });
       return;
     }
     const verifier = new ExcavationVerifier(exc.plan, { getBlock: (pos) => adapter.getBlock(pos), options: exc.plan.options, mask: exc.plan._mask || null });
@@ -580,6 +638,8 @@ class ExcavationManager {
       mode: exc.plan.mode,
       dimensions: exc.plan.description.dimensions,
       origin: exc.plan.description.origin,
+      dimension: exc.dimension || null,
+      sourceBot: exc.sourceBot || null,
       volume: exc.plan.volume,
       checked: verification.checked,
       remaining: verification.remaining,
@@ -597,9 +657,11 @@ class ExcavationManager {
   verify(id = null) {
     const exc = this.get(id);
     if (!exc) return { ok: false, error: 'no excavation to verify' };
-    const adapters = [...this.adapters.values()];
-    if (!adapters.length) return { ok: false, error: 'no attached bot to read blocks from' };
-    const verifier = new ExcavationVerifier(exc.plan, { getBlock: (pos) => adapters[0].getBlock(pos), options: exc.plan.options, mask: exc.plan._mask || null });
+    const adapter = this._adapterForExcavation(exc);
+    if (!adapter) {
+      return { ok: false, error: exc.dimension ? `no attached bot in ${exc.dimension} to read blocks from` : 'no attached bot to read blocks from' };
+    }
+    const verifier = new ExcavationVerifier(exc.plan, { getBlock: (pos) => adapter.getBlock(pos), options: exc.plan.options, mask: exc.plan._mask || null });
     const verification = verifier.verify();
     exc.verification = verification;
     exc.report = this._report(exc, verification);

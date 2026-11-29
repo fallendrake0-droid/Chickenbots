@@ -39,7 +39,18 @@ class MotionArbiter {
     const now = this.now();
     const wanted = movePriority(priority);
     const active = this.current;
-    if (active && active.generation === (generation === null ? this.generation() : generation) && now < active.expiresAt && wanted < active.priority) {
+    const wantedOwner = owner || String(priority);
+    // A task may refresh its own path (follow/escort re-targets every tick),
+    // but another task at the same priority must not silently steal movement.
+    // Operator and emergency claims keep the existing equal-priority
+    // supersede behaviour so an operator can correct a recovery move.
+    const samePriorityTaskCollision = Boolean(
+      active
+      && wanted === active.priority
+      && wanted <= MOVE_PRIORITY.task
+      && active.owner !== wantedOwner
+    );
+    if (active && active.generation === (generation === null ? this.generation() : generation) && now < active.expiresAt && (wanted < active.priority || samePriorityTaskCollision)) {
       return {
         ok: false,
         superseded: true,

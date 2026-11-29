@@ -304,6 +304,19 @@ test('a lower-priority task cannot replace an emergency retreat', async () => {
   assert.equal(first.ok, true);
 });
 
+test('a second independent task cannot replace an active task path', async () => {
+  const { real, calls } = movementBot();
+  const first = real.goTo({ x: 20, y: 64, z: 20 }, { priority: 'task', owner: 'mining', timeoutMs: 200 });
+  const blocked = await real.goTo({ x: 30, y: 64, z: 30 }, { priority: 'task', owner: 'woodcutting', timeoutMs: 100 });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.superseded, true);
+  assert.match(blocked.error, /owned by mining/);
+  assert.equal(calls.length, 1, 'the second task never reaches the pathfinder');
+  const firstResult = await first;
+  assert.equal(firstResult.ok, true);
+  assert.equal(real.summary().movement.active, false);
+});
+
 test('a higher-priority retreat pre-empts a task path', async () => {
   const { real } = movementBot();
   const task = real.goTo({ x: 20, y: 64, z: 20 }, { priority: 'task', owner: 'mining', timeoutMs: 300 });

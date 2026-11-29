@@ -1,4 +1,6 @@
-# Chickenbots V6
+# Chickenbots V6.1
+
+**Current release: V6.1 — bug-fix release.**
 
 Five autonomous Minecraft bots that survive, prepare a real site, run materials and warehouse
 logistics, light and secure the ground, then build a validated schematic on a vanilla **Overworld**

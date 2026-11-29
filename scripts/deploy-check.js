@@ -177,9 +177,12 @@ async function main() {
     return 'relative URLs only';
   });
 
-  check('package metadata is V6', () => {
+  check('package metadata is V6.1', () => {
     const pkg = JSON.parse(read('package.json'));
-    assert(/^6\./.test(pkg.version), `version is ${pkg.version}`);
+    assert(/^6\.1\./.test(pkg.version), `version is ${pkg.version}`);
+    const minor = pkg.version.split('.').slice(0, 2).join('.');
+    assert(read('README.md').startsWith(`# Chickenbots V${minor}`), 'README title does not match package version');
+    assert(read('README.md').includes(`Current release: V${minor}`), 'README current release does not match');
     assert(Boolean(pkg.scripts['deploy:check']), 'deploy:check script missing');
     assert(Boolean(pkg.scripts['test:construction']), 'test:construction script missing');
     assert(Boolean(pkg.scripts['test:combat']), 'test:combat script missing');

@@ -133,3 +133,24 @@ test('a deterministic no-path result is not re-planned', async () => {
   assert.equal(calls, 1, 'the same map must not be searched three times');
   assert.equal(result.timings.totalMs, 120);
 });
+
+test('a second task cannot steal an equal-priority movement claim, but the owner may refresh it', () => {
+  const { MotionArbiter } = require('../src/navigation/arbiter');
+  let now = 1000;
+  const arbiter = new MotionArbiter({ now: () => now, generation: () => 7 });
+  const first = arbiter.claim({ priority: 'task', owner: 'mining', timeoutMs: 5000, generation: 7 });
+  assert.equal(first.ok, true);
+  const blocked = arbiter.claim({ priority: 'task', owner: 'woodcutting', timeoutMs: 5000, generation: 7 });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.superseded, true);
+  assert.match(blocked.reason, /owned by mining/);
+  assert.equal(arbiter.isCurrent(first.token), true);
+  const refresh = arbiter.claim({ priority: 'task', owner: 'mining', timeoutMs: 5000, generation: 7 });
+  assert.equal(refresh.ok, true, 'the same owner may refresh its own path');
+  assert.equal(refresh.superseded.owner, 'mining');
+  assert.equal(arbiter.isCurrent(refresh.token), true);
+  const operator = arbiter.claim({ priority: 'operator', owner: 'operator-goto', timeoutMs: 5000, generation: 7 });
+  assert.equal(operator.ok, true, 'operator priority still pre-empts task movement');
+  now += 11000;
+  assert.equal(arbiter.snapshot(), null);
+});

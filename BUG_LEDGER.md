@@ -518,3 +518,29 @@ These rows are `FIXED (unit/sim)` unless stated otherwise.
 Remaining observations: multi-excavation operation still shares one coordinator
 assignment slot per bot (only one active task per bot is normal), and the live
 Paper server remains unverified from this environment.
+
+## Round 61 — V6.1 release gate: multiple excavations and equal-priority movement
+
+**Starting head:** `8f8b6df`
+**Version:** `6.1.0`
+**Evidence boundary:** no live Paper server and no browser engine were reachable
+from this sandbox. These rows are `FIXED (unit/sim)`; the release notes label
+local HTTP separately and do not claim live acceptance.
+
+| # | Sev | Component | Symptom / reproduction | Root cause | Fix | Regression |
+|---|-----|-----------|------------------------|------------|-----|------------|
+| 61.1 | P1 | Excavation manager | Calling `start()` for a second site while the first was active created a second objective and overwrote the coordinator's one assignment per bot; the first site's tasks stayed `ACTIVE` but had no working owner. | The manager had no single-active-site guard, and the team coordinator supports one assignment per bot. | Refuse a second active start with `EXCAVATION_ACTIVE`, return the active summary and do not mutate the preview or the first assignment. Multi-site execution is deferred to V7.0 after per-bot multi-assignment exists. | `tests/excavation-exec.test.js` — second start refused; first assignment task ids and all four `ACTIVE` tasks unchanged. |
+| 61.2 | P1 | Navigation movement owner | A second independent task at `task` priority could silently replace an active task path; the first task then received `MOVEMENT_SUPERSEDED` although it had done nothing wrong. | `MotionArbiter.claim()` only rejected strictly lower priority and allowed every equal-priority claim, including a different owner. | Reject an equal-priority claim at `routine`/`task` level when the owner differs. The same owner may refresh (follow/escort), and `recovery`/`operator`/`emergency` keep equal-priority pre-emption. | `tests/navigation-path.test.js` — different task blocked, same-owner refresh allowed, operator pre-empts; `tests/connection-lifecycle.test.js` — the second task never reaches pathfinder. |
+| 61.3 | P1 | Excavation verification dimension | Whole-site verification and the manual `verify` action read every block through the first attached adapter, even if that bot was in the Nether while the plan was measured in the Overworld. A wrong-dimension read could pass or throw, and the report never named the world. | `_maybeFinish()` and `verify()` used `this.adapters.values().next().value`; work execution had no dimension guard. | Record `plan.dimension`/`sourceBot` from the measuring adapter; prefer source, worker or supervisor in that dimension; refuse work when a bot's known dimension differs; refuse verification when no matching bot is attached. Expose `dimension`/`sourceBot` in status. | `tests/excavation-exec.test.js` — wrong-dimension worker refused before digging; verification skips a first Nether adapter; manual verify reports `no attached bot in overworld`. |
+| 61.4 | P2 | Disconnect reassignment scope | `handleBotDisconnected()` moved each reassigned region through `assign()` without an excavation id, so `assign()` re-resolved “the active excavation” rather than the one being repaired. One active site hides the defect; it becomes wrong as soon as multi-site execution exists. | `assign()` had no excavation parameter and its internal `this.get()` chose by creation time. | Accept an optional excavation id and pass `exc.id` from disconnect reassignment; the CLI path keeps the existing default. | `tests/excavation-exec.test.js` multi-site guard plus the reassignment path; full suite regression. |
+| 61.5 | P2 | Excavation restart after incomplete verification | A completed site whose whole-site verification returned `INCOMPLETE` (for example no bot in the right dimension) still counted as the active site. The new single-site guard would then refuse every later start and the operator had to know to stop a finished site first. | The guard used `get()`, which deliberately includes `INCOMPLETE` for reporting. | Refuse only live statuses (`ACTIVE`, `PAUSED`, `VERIFYING`); a finished `INCOMPLETE` report no longer owns live work. | `tests/excavation-exec.test.js` — an INCOMPLETE site can be followed by a new start; live statuses are still refused. |
+
+Release metadata: `package.json`, `package-lock.json`, terminal banner, README,
+`CHANGELOG.md`, `V6_1_RELEASE_NOTES.md` and the runtime build identity now agree
+on `6.1.0`. `tests/version-consistency.test.js` and the consistency step of
+`npm run validate` pin that agreement.
+
+Remaining observations: one assignment per bot remains the coordinator limit;
+multi-excavation is refused by design. Fleet-wide combat-target leasing,
+container serialisation and live/browser evidence remain V7.0 backlog items, not
+V6.1 fixes.
