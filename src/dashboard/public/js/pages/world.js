@@ -164,6 +164,8 @@ export const worldPage = {
     // the route key is unchanged. Dispose the old canvas loop before replacing it.
     if (view.timer) clearInterval(view.timer);
     view.timer = null;
+    if (view.visibilityHandler) document.removeEventListener('visibilitychange', view.visibilityHandler);
+    view.visibilityHandler = null;
     if (view.viewer) view.viewer.dispose();
     view.viewer = null;
     view.active = true;
@@ -272,8 +274,8 @@ async function fetchWorld(force) {
   toggleLoading(true);
   try {
     const payload = await api.world({ bot: requestedBot, radius: requestedRadius });
-    if (!view.active || generation !== view.fetchGeneration) { view.pendingFetch = true; return; }
-    if (requestedBot !== view.selected || requestedRadius !== view.radius) { view.pendingFetch = true; return; }
+    if (!view.active) return;
+    if (generation !== view.fetchGeneration || requestedBot !== view.selected || requestedRadius !== view.radius) { view.pendingFetch = true; return; }
     if (!payload || payload.ok !== true) {
       const error = new Error((payload && payload.error) || 'world endpoint returned no data');
       error.code = payload && payload.code;
@@ -292,8 +294,8 @@ async function fetchWorld(force) {
     if (!view.selected && payload.bot) view.selected = payload.bot;
     updateHud(payload);
   } catch (err) {
-    if (!view.active || generation !== view.fetchGeneration) { view.pendingFetch = true; return; }
-    if (requestedBot !== view.selected || requestedRadius !== view.radius) { view.pendingFetch = true; return; }
+    if (!view.active) return;
+    if (generation !== view.fetchGeneration || requestedBot !== view.selected || requestedRadius !== view.radius) { view.pendingFetch = true; return; }
     view.error = err.message || 'world request failed';
     view.lastFetch = Date.now();
     const unavailable = ['BOT_OFFLINE', 'BOT_NOT_READY', 'BOT_NOT_FOUND', 'NO_BOT', 'NO_POSITION', 'BOT_MISMATCH'];
