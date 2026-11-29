@@ -160,6 +160,12 @@ export const worldPage = {
       </div>`;
   },
   mount(root) {
+    // A forced SPA refresh can remount this page without calling unmount when
+    // the route key is unchanged. Dispose the old canvas loop before replacing it.
+    if (view.timer) clearInterval(view.timer);
+    view.timer = null;
+    if (view.viewer) view.viewer.dispose();
+    view.viewer = null;
     view.active = true;
     view.fetchGeneration++;
     view.root = root;
