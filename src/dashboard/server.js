@@ -448,23 +448,19 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     }
   });
 
-  app.get('/api/world', (req, res) => {
+  app.get('/api/world', async (req, res) => {
     try {
-      const result = worldSnapshot(services, {
-        bot: req.query.bot,
-        x: req.query.x,
-        y: req.query.y,
-        z: req.query.z,
-        radius: req.query.radius,
-        height: req.query.height
+      const result = await worldSnapshot(services, {
+        bot: req.query.bot, x: req.query.x, y: req.query.y, z: req.query.z,
+        radius: req.query.radius, height: req.query.height
       });
+      res.setHeader('Cache-Control', 'no-store');
       res.json(result);
     } catch (err) {
       services.logger?.warn(`world view failed: ${err.message}`);
-      res.status(500).json({ ok: false, error: err.message });
+      res.status(500).json({ ok: false, code: 'WORLD_VIEW_FAILED', error: err.message });
     }
   });
-
   app.get('/api/commands', (req, res) => {
     if (!services.commands) return res.status(503).json({ ok: false, error: 'commands unavailable' });
     const commands = services.commands.list();
