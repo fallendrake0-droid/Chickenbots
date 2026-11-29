@@ -16,6 +16,31 @@ function rgb(hex) {
   return [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
 }
 
+function hashParts(parts) {
+  let hash = 2166136261;
+  for (const part of parts) {
+    const value = String(part === undefined || part === null ? '' : part);
+    for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
+    hash = Math.imul(hash ^ 31, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+function terrainSignature(snapshot) {
+  const center = snapshot.center || {};
+  const parts = [snapshot.bot, center.x, center.y, center.z, snapshot.radius, snapshot.height, snapshot.baseY];
+  for (const column of snapshot.columns || []) for (const value of column) parts.push(value);
+  for (const entry of snapshot.palette || []) parts.push(entry.name, entry.color, entry.index);
+  return hashParts(parts);
+}
+
+function entitySignature(snapshot) {
+  const parts = [];
+  for (const bot of snapshot.bots || []) parts.push(bot.name, ...(bot.position || []), bot.color, bot.selected);
+  for (const entity of snapshot.entities || []) parts.push(entity.id, entity.name, ...(entity.position || []), entity.username, entity.hostile);
+  return hashParts(parts);
+}
+
 function shade(color, factor) {
   return [Math.min(1, color[0] * factor), Math.min(1, color[1] * factor), Math.min(1, color[2] * factor)];
 }
@@ -94,6 +119,9 @@ export function createWorldViewer({ canvas, overlay, onSelect = null, onStats = 
   let lastFrame = 0;
   let fps = 0;
   let frameMs = 0;
+  let lastStatsAt = 0;
+  let terrainKey = '';
+  let entityKey = '';
   let lastProjection = mat4Identity();
   let lastViewport = { width: 1, height: 1 };
   let contextLost = false;
@@ -183,7 +211,7 @@ export function createWorldViewer({ canvas, overlay, onSelect = null, onStats = 
   }
 
   function resize() {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
     const rect = canvas.getBoundingClientRect();
     const width = Math.max(1, Math.round(rect.width * dpr));
     const height = Math.max(1, Math.round(rect.height * dpr));
@@ -213,7 +241,7 @@ export function createWorldViewer({ canvas, overlay, onSelect = null, onStats = 
     const palette = new Map((data.palette || []).map((entry) => [entry.index, rgb(entry.color)]));
     const heights = new Map();
     for (const column of columns) heights.set(`${column[0]},${column[1]}`, column);
-    const baseY = Number(data.baseY) || 60;
+    const baseY = Number.isFinite(Number(data.baseY)) ? Number(data.baseY) : 60;
     const verts = [];
     const pushQuad = (a, b, c, d, normal, color) => {
       for (const p of [a, b, c, a, c, d]) {
@@ -327,7 +355,7 @@ export function createWorldViewer({ canvas, overlay, onSelect = null, onStats = 
     if (!data || !data.columns.length) {
       ctx.fillStyle = '#ffffff';
       ctx.font = '14px system-ui, sans-serif';
-      ctx.fillText('Waiting for world data…', 18, 28);
+      ctx.fillText(data ? 'No loaded terrain in this view yet.' : 'Waiting for live world data…', 18, 28);
       return;
     }
     const radius = data.radius || 20;
@@ -374,6 +402,17 @@ export function createWorldViewer({ canvas, overlay, onSelect = null, onStats = 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
     if (!data) return;
+    if (!(data.columns || []).length) {
+      const message = 'No loaded terrain around this bot yet';
+      ctx.font = '600 13px system-ui, sans-serif';
+      const w = ctx.measureText(message).width + 28;
+      const x = Math.max(12, (width - w) / 2);
+      const y = Math.max(16, height * 0.58);
+      ctx.fillStyle = 'rgba(15,23,42,0.82)';
+      ctx.fillRect(x, y, Math.min(w, width - 24), 34);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(message, x + 14, y + 22);
+    }
     const projectedBots = [];
     for (const bot of data.bots || []) {
       const p = project(viewProj, [bot.position[0], bot.position[1] + 2.1, bot.position[2]]);
@@ -435,7 +474,7 @@ export function createWorldViewer({ canvas, overlay, onSelect = null, onStats = 
     resize();
     if (!data) {
       drawFallback();
-      if (onStats) onStats({ fps, frames: terrainVertices / 6, mode, columns: 0, entities: 0, frameMs, drawCalls: 0, triangles: 0 });
+      if (onStats && now - lastStatsAt >= 250) { lastStatsAt = now; onStats({ fps, frames: terrainVertices / 6, mode, columns: 0, entities: 0, frameMs, drawCalls: 0, triangles: 0 }); }
       return;
     }
     let viewProj = mat4Identity();
@@ -457,7 +496,8 @@ export function createWorldViewer({ canvas, overlay, onSelect = null, onStats = 
     frameMs = (frameMs * 0.8) + ((performance.now() - started) * 0.2);
     fps = fps ? (fps * 0.85 + (1000 / Math.max(1, now - (frame.last || now - 16))) * 0.15) : 60;
     frame.last = now;
-    if (onStats) {
+    if (onStats && now - lastStatsAt >= 250) {
+      lastStatsAt = now;
       onStats({
         fps: Math.round(fps),
         mode,
@@ -535,6 +575,9 @@ export function createWorldViewer({ canvas, overlay, onSelect = null, onStats = 
     pointer.panning = false;
   }
 
+  function onPointerCancel() { pointer.dragging = false; pointer.panning = false; }
+  function onContextMenu(event) { event.preventDefault(); }
+
   function onWheel(event) {
     event.preventDefault();
     camera.distance = Math.max(8, Math.min(220, camera.distance * (1 + Math.sign(event.deltaY) * 0.1)));
@@ -544,9 +587,9 @@ export function createWorldViewer({ canvas, overlay, onSelect = null, onStats = 
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
-    canvas.addEventListener('pointercancel', () => { pointer.dragging = false; });
+    canvas.addEventListener('pointercancel', onPointerCancel);
     canvas.addEventListener('wheel', onWheel, { passive: false });
-    canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+    canvas.addEventListener('contextmenu', onContextMenu);
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => resize());
       resizeObserver.observe(canvas);
@@ -558,26 +601,39 @@ export function createWorldViewer({ canvas, overlay, onSelect = null, onStats = 
 
   let centreKey = null;
   function setData(next) {
+    const center = next && next.center;
+    const valid = Boolean(next && next.ok === true && center
+      && [center.x, center.y, center.z].every((value) => value !== null && value !== undefined && Number.isFinite(Number(value)))
+      && Array.isArray(next.columns) && Array.isArray(next.palette)
+      && Array.isArray(next.bots) && Array.isArray(next.entities));
     const previousRadius = data ? data.radius : null;
-    data = next && next.ok ? next : null;
-    if (data) {
-      const nextKey = `${data.bot}:${data.center.x},${data.center.z}:${data.radius}`;
-      const centreChanged = nextKey !== centreKey;
-      centreKey = nextKey;
-      if (centreChanged) {
-        const current = selected ? (data.bots || []).find((bot) => bot.name === selected) : null;
-        if (current && follow) camera.target = [current.position[0], current.position[1] + 1.5, current.position[2]];
-        else camera.target = [0, (Number(data.center && data.center.y) || 64), 0];
-      } else if (selected && follow) {
-        const current = (data.bots || []).find((bot) => bot.name === selected);
-        if (current) camera.target = [current.position[0], current.position[1] + 1.5, current.position[2]];
-      }
-      if (previousRadius !== data.radius) {
-        camera.distance = Math.max(20, Math.min(180, (Number(data.radius) || 20) * 2.4));
-      }
-      buildTerrain();
-      buildEntities();
+    data = valid ? next : null;
+    if (!data) {
+      terrainVertices = 0;
+      entityVertices = 0;
+      terrainKey = '';
+      entityKey = '';
+      centreKey = null;
+      if (gl && terrainBuffer) { gl.bindBuffer(gl.ARRAY_BUFFER, terrainBuffer); gl.bufferData(gl.ARRAY_BUFFER, 0, gl.DYNAMIC_DRAW); }
+      if (gl && entityBuffer) { gl.bindBuffer(gl.ARRAY_BUFFER, entityBuffer); gl.bufferData(gl.ARRAY_BUFFER, 0, gl.DYNAMIC_DRAW); }
+      return null;
     }
+    const nextKey = `${data.bot}:${data.center.x},${data.center.y},${data.center.z}:${data.radius}`;
+    const centreChanged = nextKey !== centreKey;
+    centreKey = nextKey;
+    if (centreChanged) {
+      const current = selected ? (data.bots || []).find((bot) => bot.name === selected) : null;
+      if (current && follow) camera.target = [current.position[0], current.position[1] + 1.5, current.position[2]];
+      else { const y = Number(data.center.y); camera.target = [0, Number.isFinite(y) ? y : 64, 0]; }
+    } else if (selected && follow) {
+      const current = (data.bots || []).find((bot) => bot.name === selected);
+      if (current) camera.target = [current.position[0], current.position[1] + 1.5, current.position[2]];
+    }
+    if (previousRadius !== data.radius) camera.distance = Math.max(20, Math.min(180, (Number(data.radius) || 20) * 2.4));
+    const nextTerrainKey = terrainSignature(data);
+    if (nextTerrainKey !== terrainKey) { buildTerrain(); terrainKey = nextTerrainKey; }
+    const nextEntityKey = entitySignature(data);
+    if (nextEntityKey !== entityKey) { buildEntities(); entityKey = nextEntityKey; }
     return data;
   }
 
@@ -589,7 +645,8 @@ export function createWorldViewer({ canvas, overlay, onSelect = null, onStats = 
         const current = (data.bots || []).find((bot) => bot.name === selected);
         if (current) camera.target = [current.position[0], current.position[1] + 1.5, current.position[2]];
       }
-      buildEntities();
+      const nextEntityKey = entitySignature(data);
+      if (nextEntityKey !== entityKey) { buildEntities(); entityKey = nextEntityKey; }
     }
     return selected;
   }
@@ -600,7 +657,7 @@ export function createWorldViewer({ canvas, overlay, onSelect = null, onStats = 
     camera.yaw = -0.7;
     camera.pitch = 0.62;
     camera.distance = Math.max(24, (Number(data && data.radius) || 20) * 2.4);
-    if (data) camera.target = [0, (Number(data.center && data.center.y) || 64), 0];
+    if (data) { const y = Number(data.center && data.center.y); camera.target = [0, Number.isFinite(y) ? y : 64, 0]; }
     return camera;
   }
 
@@ -611,7 +668,9 @@ export function createWorldViewer({ canvas, overlay, onSelect = null, onStats = 
     canvas.removeEventListener('pointerdown', onPointerDown);
     canvas.removeEventListener('pointermove', onPointerMove);
     canvas.removeEventListener('pointerup', onPointerUp);
+    canvas.removeEventListener('pointercancel', onPointerCancel);
     canvas.removeEventListener('wheel', onWheel);
+    canvas.removeEventListener('contextmenu', onContextMenu);
     if (glListenersBound) {
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
