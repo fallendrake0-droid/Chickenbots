@@ -14,8 +14,13 @@ const MAX_RADIUS = 32;
 const MIN_RADIUS = 4;
 const MAX_HEIGHT = 64;
 const MAX_ENTITIES = 80;
+// World inspection is diagnostic UI work. Bound reads and yield between
+// batches so live Mineflayer packet and movement loops keep getting time.
+const MAX_BLOCK_LOOKUPS = 65_536;
+const YIELD_EVERY_COLUMNS = 32;
 
 const cache = new WeakMap();
+const inFlight = new WeakMap();
 
 const COLORS = {
   air: 0x9ecbff,
@@ -174,202 +179,136 @@ function botColor(name) {
   return palette[Math.abs(hash) % palette.length];
 }
 
-function resolveBot(services, requested) {
-  const bots = services.bots instanceof Map ? [...services.bots.values()] : [];
-  if (!bots.length) return null;
-  if (requested) {
-    const named = bots.find((bot) => bot.name === requested);
-    if (named) return named;
-  }
-  const online = bots.filter((bot) => bot && bot.ready !== false && bot.connected !== false && bot.spawned !== false);
-  return online[0] || bots[0] || null;
-}
-
-function resolveCenter(services, query, bot) {
-  const x = Number(query.x);
-  const y = Number(query.y);
-  const z = Number(query.z);
-  if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)
-    && Math.abs(x) <= 32_000_000 && Math.abs(z) <= 32_000_000 && y >= -2048 && y <= 2048) {
-    return { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z), source: 'explicit' };
-  }
-  if (bot && bot.position) {
-    return {
-      x: Math.floor(bot.position.x),
-      y: Math.floor(bot.position.y),
-      z: Math.floor(bot.position.z),
-      source: bot.name
-    };
-  }
+function botAvailabilityError(bot) {
+  if (!bot || bot.connected === false || bot.spawned === false) return { code: 'BOT_OFFLINE', error: 'the selected bot is not connected and spawned' };
+  if (bot.ready === false) return { code: 'BOT_NOT_READY', error: 'the selected bot is connected but not ready for world inspection' };
+  const pos = bot.position;
+  if (!pos || ![pos.x, pos.y, pos.z].every((value) => value !== null && value !== undefined && Number.isFinite(Number(value)))) return { code: 'NO_POSITION', error: 'the selected bot has no current position' };
   return null;
 }
 
-function readBlock(bot, x, y, z) {
-  try {
-    // A live bot's getBlock() builds properties and a state id for every
-    // position. The viewer only needs the name, and 2,000+ columns scanned
-    // top-down through that path blocked the event loop for seconds.
-    if (bot.world && typeof bot.world.blockNameAt === 'function') {
-      const name = bot.world.blockNameAt(x, y, z);
-      return name ? { name } : null;
-    }
-    const block = typeof bot.getBlock === 'function' ? bot.getBlock({ x, y, z }) : null;
-    return block || null;
-  } catch (_) {
-    return null;
-  }
+function resolveBot(services) {
+  const bots = services && services.bots instanceof Map ? [...services.bots.values()] : [];
+  return bots.find((bot) => !botAvailabilityError(bot)) || null;
 }
 
-function surfaceAt(bot, x, z, topY, bottomY) {
-  let highest = null;
-  for (let y = topY; y >= bottomY; y--) {
-    const block = readBlock(bot, x, y, z);
-    const name = nameOf(block);
-    if (!isVisible(name)) continue;
-    highest = { y, name, solid: !isFluid(name), fluid: isFluid(name) };
-    break;
-  }
-  return highest;
-}
+function yieldToEventLoop() { return new Promise((resolve) => setImmediate(resolve)); }
 
-/**
- * Build the snapshot. `query` is untrusted HTTP input; every number is clamped
- * and the bot must belong to the configured roster.
- */
-function worldSnapshot(services, query = {}) {
+/** Bounded, cooperative live-world snapshot. A requested offline bot never falls back to stale data. */
+async function worldSnapshot(services, query = {}) {
   const started = Date.now();
-  const bot = resolveBot(services, query.bot ? String(query.bot) : null);
-  if (!bot) {
-    return { ok: false, code: 'NO_BOT', error: 'no bot is available for the world view', generatedAt: new Date().toISOString() };
+  const bots = services && services.bots instanceof Map ? [...services.bots.values()] : [];
+  const requested = query.bot === undefined || query.bot === null ? '' : String(query.bot).trim();
+  let bot = null;
+  if (requested) {
+    bot = bots.find((entry) => entry && entry.name === requested) || null;
+    if (!bot) return { ok: false, code: 'BOT_NOT_FOUND', error: 'bot "' + requested + '" is not in the configured roster', generatedAt: new Date().toISOString() };
+    const problem = botAvailabilityError(bot);
+    if (problem) return { ok: false, ...problem, bot: bot.name, generatedAt: new Date().toISOString() };
+  } else {
+    bot = resolveBot(services);
+    if (!bot) return { ok: false, code: 'NO_BOT', error: 'no connected, spawned bot has a current position', generatedAt: new Date().toISOString() };
   }
   const center = resolveCenter(services, query, bot);
-  if (!center) {
-    return { ok: false, code: 'NO_POSITION', error: `${bot.name} has no known position yet`, bot: bot.name, generatedAt: new Date().toISOString() };
-  }
+  if (!center) return { ok: false, code: 'NO_POSITION', error: bot.name + ' has no known position yet', bot: bot.name, generatedAt: new Date().toISOString() };
   const radius = clampInt(query.radius, MIN_RADIUS, MAX_RADIUS, 20);
-  const height = clampInt(query.height, 8, MAX_HEIGHT, 32);
-  const key = `${bot.name}:${center.x}:${center.y}:${center.z}:${radius}:${height}`;
+  const requestedHeight = clampInt(query.height, 8, MAX_HEIGHT, 32);
+  const side = radius * 2 + 1;
+  const area = side * side;
+  // Preserve horizontal radius and reduce vertical samples for large requests.
+  const height = Math.min(requestedHeight, Math.max(8, Math.floor(MAX_BLOCK_LOOKUPS / area)));
+  const maxBlockLookups = area * height;
+  const key = [bot.name, center.x, center.y, center.z, radius, height].join(':');
   let entry = cache.get(services);
-  if (!entry) {
-    entry = new Map();
-    cache.set(services, entry);
-  }
+  if (!entry) { entry = new Map(); cache.set(services, entry); }
   const cached = entry.get(key);
   if (cached && Date.now() - cached.at < CACHE_MS) return { ...cached.value, cached: true, ms: Date.now() - started };
   if (entry.size > 24) entry.clear();
-
-  const topY = Math.min(318, center.y + Math.ceil(height / 2));
-  const bottomY = Math.max(-63, topY - height);
-  const columns = [];
-  const chunks = new Map();
-  const palette = new Map();
-  let minHeight = Infinity;
-  for (let x = center.x - radius; x <= center.x + radius; x++) {
-    for (let z = center.z - radius; z <= center.z + radius; z++) {
-      const surface = surfaceAt(bot, x, z, topY, bottomY);
-      if (!surface) continue;
-      const color = colorFor(surface.name);
-      columns.push([x - center.x, z - center.z, surface.y, color, paletteKey(palette, surface.name)]);
-      if (surface.y < minHeight) minHeight = surface.y;
-      const chunkKey = `${Math.floor(x / 16)},${Math.floor(z / 16)}`;
-      chunks.set(chunkKey, (chunks.get(chunkKey) || 0) + 1);
-    }
+  let pending = inFlight.get(services);
+  if (!pending) { pending = new Map(); inFlight.set(services, pending); }
+  if (pending.has(key)) {
+    const shared = await pending.get(key);
+    return { ...shared, coalesced: true, ms: Date.now() - started };
   }
-  const baseY = Number.isFinite(minHeight) ? Math.max(bottomY, minHeight - 4) : Math.max(bottomY, center.y - 8);
-
-  const entities = [];
-  if (typeof bot.entitiesNear === 'function') {
-    for (const entity of bot.entitiesNear(radius + 10)) {
-      if (!entity || !entity.position) continue;
-      // Teammates have their own richer entry in `bots`; do not draw them twice.
-      if (services.bots instanceof Map && (services.bots.has(entity.username) || services.bots.has(entity.name))) continue;
-      const { x: ex, y: ey, z: ez } = entity.position;
-      if (![ex, ey, ez].every(Number.isFinite)) continue;
-      const dx = ex - center.x;
-      const dy = ey;
-      const dz = ez - center.z;
-      if (Math.abs(dx) > radius + 10 || Math.abs(dz) > radius + 10) continue;
-      entities.push({
-        id: entity.id,
-        name: entity.name || entity.username || entity.type || 'entity',
-        type: entity.type || null,
-        username: entity.username || null,
-        hostile: Boolean(entity.hostile),
-        health: entity.health ?? null,
-        position: [Number(dx.toFixed(2)), Number(dy.toFixed(2)), Number(dz.toFixed(2))]
-      });
-      if (entities.length >= MAX_ENTITIES) break;
+  const scanPromise = Promise.resolve().then(async () => {
+    const topY = Math.min(318, center.y + Math.ceil(height / 2));
+    const bottomY = Math.max(-63, topY - height + 1);
+    const columns = [];
+    const chunks = new Map();
+    const palette = new Map();
+    let minHeight = Infinity;
+    let blockLookups = 0;
+    let columnsVisited = 0;
+    let yields = 0;
+    for (let x = center.x - radius; x <= center.x + radius; x++) {
+      for (let z = center.z - radius; z <= center.z + radius; z++) {
+        const sampled = surfaceAt(bot, x, z, topY, bottomY);
+        blockLookups += sampled.lookups;
+        columnsVisited++;
+        const surface = sampled.surface;
+        if (surface) {
+          const color = colorFor(surface.name);
+          columns.push([x - center.x, z - center.z, surface.y, color, paletteKey(palette, surface.name)]);
+          if (surface.y < minHeight) minHeight = surface.y;
+          const chunkKey = Math.floor(x / 16) + ',' + Math.floor(z / 16);
+          chunks.set(chunkKey, (chunks.get(chunkKey) || 0) + 1);
+        }
+        if (columnsVisited % YIELD_EVERY_COLUMNS === 0) {
+          await yieldToEventLoop();
+          yields++;
+          const currentProblem = botAvailabilityError(bot);
+          if (currentProblem) return { ok: false, ...currentProblem, bot: bot.name, generatedAt: new Date().toISOString() };
+        }
+      }
     }
-  }
-
-  const bots = [];
-  if (services.bots instanceof Map) {
-    for (const other of services.bots.values()) {
-      if (!other || !other.position) continue;
-      const { x: ox, y: oy, z: oz } = other.position;
-      if (![ox, oy, oz].every(Number.isFinite)) continue;
-      const dx = ox - center.x;
-      const dy = oy;
-      const dz = oz - center.z;
-      if (Math.abs(dx) > radius + 16 || Math.abs(dz) > radius + 16) continue;
-      const assignment = services.coordinator && typeof services.coordinator.getAssignment === 'function'
-        ? services.coordinator.getAssignment(other.name)
-        : null;
-      bots.push({
-        name: other.name,
-        position: [Number(dx.toFixed(2)), Number(dy.toFixed(2)), Number(dz.toFixed(2))],
-        health: other.health,
-        food: other.food,
-        online: other.ready === true && other.connected !== false && other.spawned !== false && Number(other.health) > 0,
-        color: botColor(other.name),
-        selected: other.name === bot.name,
-        task: assignment ? { id: assignment.taskId, type: assignment.type, label: assignment.label } : null
-      });
+    const finalProblem = botAvailabilityError(bot);
+    if (finalProblem) return { ok: false, ...finalProblem, bot: bot.name, generatedAt: new Date().toISOString() };
+    const baseY = Number.isFinite(minHeight) ? Math.max(bottomY, minHeight - 4) : Math.max(bottomY, center.y - 8);
+    const entities = [];
+    if (typeof bot.entitiesNear === 'function') {
+      for (const entity of bot.entitiesNear(radius + 10)) {
+        if (!entity || !entity.position) continue;
+        if (services.bots instanceof Map && (services.bots.has(entity.username) || services.bots.has(entity.name))) continue;
+        const { x: ex, y: ey, z: ez } = entity.position;
+        if (![ex, ey, ez].every(Number.isFinite)) continue;
+        const dx = ex - center.x, dy = ey, dz = ez - center.z;
+        if (Math.abs(dx) > radius + 10 || Math.abs(dz) > radius + 10) continue;
+        entities.push({ id: entity.id, name: entity.name || entity.username || entity.type || 'entity', type: entity.type || null, username: entity.username || null, hostile: Boolean(entity.hostile), health: entity.health ?? null, position: [Number(dx.toFixed(2)), Number(dy.toFixed(2)), Number(dz.toFixed(2))] });
+        if (entities.length >= MAX_ENTITIES) break;
+      }
     }
-  }
-
-  const value = {
-    ok: true,
-    source: services.mode || (services.runtime && services.runtime.simulate ? 'simulation' : 'live'),
-    generatedAt: new Date().toISOString(),
-    bot: bot.name,
-    dimension: bot.dimension || 'overworld',
-    center,
-    radius,
-    height,
-    bounds: {
-      minY: baseY,
-      maxY: topY,
-      minX: center.x - radius,
-      maxX: center.x + radius,
-      minZ: center.z - radius,
-      maxZ: center.z + radius
-    },
-    baseY,
-    columns,
-    palette: [...palette.values()],
-    chunks: [...chunks.entries()].map(([key, count]) => {
-      const [cx, cz] = key.split(',').map(Number);
-      return { x: cx, z: cz, columns: count };
-    }),
-    bots,
-    entities,
-    time: typeof bot.time === 'object' ? bot.time : { timeOfDay: 0, day: 1 },
-    counts: {
-      columns: columns.length,
-      chunks: chunks.size,
-      bots: bots.length,
-      entities: entities.length,
-      triangles: columns.length * 2
+    const fleet = [];
+    if (services.bots instanceof Map) {
+      for (const other of services.bots.values()) {
+        if (!other || !other.position || botAvailabilityError(other)) continue;
+        const { x: ox, y: oy, z: oz } = other.position;
+        if (![ox, oy, oz].every((value) => value !== null && value !== undefined && Number.isFinite(Number(value)))) continue;
+        const dx = Number(ox) - center.x, dy = Number(oy), dz = Number(oz) - center.z;
+        if (Math.abs(dx) > radius + 16 || Math.abs(dz) > radius + 16) continue;
+        const assignment = services.coordinator && typeof services.coordinator.getAssignment === 'function' ? services.coordinator.getAssignment(other.name) : null;
+        fleet.push({ name: other.name, position: [Number(dx.toFixed(2)), Number(dy.toFixed(2)), Number(dz.toFixed(2))], health: other.health, food: other.food, online: Number(other.health) > 0, color: botColor(other.name), selected: other.name === bot.name, task: assignment ? { id: assignment.taskId, type: assignment.type, label: assignment.label } : null });
+      }
     }
-  };
-  entry.set(key, { at: Date.now(), value });
-  return { ...value, cached: false, ms: Date.now() - started };
+    const value = {
+      ok: true, source: services.mode || (services.runtime && services.runtime.simulate ? 'simulation' : 'live'), generatedAt: new Date().toISOString(),
+      bot: bot.name, dimension: bot.dimension || 'overworld', center, radius, height, requestedHeight,
+      bounds: { minY: baseY, maxY: topY, minX: center.x - radius, maxX: center.x + radius, minZ: center.z - radius, maxZ: center.z + radius },
+      baseY, columns, palette: [...palette.values()],
+      chunks: [...chunks.entries()].map(([chunkKey, count]) => { const [cx, cz] = chunkKey.split(',').map(Number); return { x: cx, z: cz, columns: count }; }),
+      bots: fleet, entities, time: bot.time && typeof bot.time === 'object' ? bot.time : { timeOfDay: 0, day: 1 },
+      scan: { blockLookups, maxBlockLookups, columnsVisited, totalColumns: area, yielded: yields, truncated: height < requestedHeight },
+      counts: { columns: columns.length, chunks: chunks.size, bots: fleet.length, entities: entities.length, triangles: columns.length * 2 }
+    };
+    entry.set(key, { at: Date.now(), value });
+    return { ...value, cached: false, ms: Date.now() - started };
+  });
+  pending.set(key, scanPromise);
+  try { return await scanPromise; }
+  finally { if (pending.get(key) === scanPromise) pending.delete(key); }
 }
-
 function paletteKey(palette, name) {
   if (!palette.has(name)) palette.set(name, { name, color: colorFor(name), index: palette.size });
   return palette.get(name).index;
 }
 
-module.exports = { worldSnapshot, colorFor, dashboardConstants: { MIN_RADIUS, MAX_RADIUS, MAX_HEIGHT } };
+module.exports = { worldSnapshot, colorFor, dashboardConstants: { MIN_RADIUS, MAX_RADIUS, MAX_HEIGHT, MAX_BLOCK_LOOKUPS, YIELD_EVERY_COLUMNS } };
