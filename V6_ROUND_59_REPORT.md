@@ -4,10 +4,10 @@
 result at every reachable level, and report what is fixed, what is not, and what
 was actually executed.
 
-**Branch:** `arena/de11bd2d-chickenbots`  
-**Round baseline:** `4fa0809`  
-**Implementation commit:** `f166f0f`  
-**Live-simulator build:** `6.0.0+f166f0f.fd5d0bcf4738.2bca53ab9e96`  
+- **Branch:** `arena/de11bd2d-chickenbots`
+- **Round baseline:** `4fa0809`
+- **Implementation commit:** `f166f0f`
+- **Live-simulator build:** `6.0.0+f166f0f.fd5d0bcf4738.2bca53ab9e96`
 **Live Paper server:** **UNVERIFIED** — the operator's Aternos server is not
 reachable from this sandbox. Nothing below claims live Paper acceptance.
 
