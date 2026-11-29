@@ -12,7 +12,7 @@ const { ClientTickScheduler, MOVEMENT_PACKETS } = require('./clientTicker');
 const { installAsyncDecompression } = require('../protocol/asyncDecompress');
 const { Logger } = require('../logger');
 const { distance } = require('../util/vec');
-const { FOODS, BED_NAMES, toolTier } = require('../world/items');
+const { FOODS, BED_NAMES, toolTier, armorPoints } = require('../world/items');
 const { TILLABLE } = require('../world/crops');
 const { NavigationManager } = require('../navigation/manager');
 const { resolveStandableY } = require('../navigation/standability');
@@ -2549,18 +2549,36 @@ class RealBot extends BotAdapter {
     return slot ? slot.name : null;
   }
 
+  /**
+   * Armour score must mean "worn", not "owned". _syncInventory deliberately
+   * includes slots 5-8 so countItem() can see equipped gear, but feeding that
+   * merged inventory to armorPoints() also counted carried spares as if the bot
+   * were wearing them, inflating combat and dashboard defence.
+   */
+  armorPoints() {
+    const slots = this.bot && this.bot.inventory && this.bot.inventory.slots;
+    if (!slots) return 0;
+    const worn = {};
+    for (const index of [5, 6, 7, 8]) {
+      const item = slots[index];
+      if (item && item.name) worn[item.name] = 1;
+    }
+    return armorPoints(worn);
+  }
+
   async equipArmor(pieces = []) {
     const check = this._assertReady();
     if (check) return check;
     this._syncInventory();
     const equipped = [];
+    const already = [];
     const failed = [];
     const destinations = { head: 'head', torso: 'torso', legs: 'legs', feet: 'feet' };
     const armorSlot = { head: 5, torso: 6, legs: 7, feet: 8 };
     for (const piece of pieces || []) {
       if (!piece || !piece.name) continue;
       const currentlyWorn = this.bot.inventory.slots && this.bot.inventory.slots[armorSlot[piece.slot]];
-      if (currentlyWorn && currentlyWorn.name === piece.name) { equipped.push(piece.name); continue; }
+      if (currentlyWorn && currentlyWorn.name === piece.name) { equipped.push(piece.name); already.push(piece.name); continue; }
       const item = this._findItem(piece.name, { includeEquipped: true });
       if (!item) { failed.push({ item: piece.name, error: 'not in inventory' }); continue; }
       try {
@@ -2576,6 +2594,7 @@ class RealBot extends BotAdapter {
     return {
       ok: equipped.length > 0,
       pieces: equipped,
+      already,
       failed,
       ...(equipped.length || !failed.length ? {} : { error: failed.map((entry) => `${entry.item}: ${entry.error}`).join('; ') })
     };

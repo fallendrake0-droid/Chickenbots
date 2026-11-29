@@ -834,6 +834,10 @@ class TeamRuntime {
         this.logger.warn(`[${bot.name}] state sync failed: ${err.message}`);
         if (!this.disconnectedNotified.has(bot.name)) {
           this.coordinator.setDisconnected(bot.name, `state sync failed: ${err.message}`);
+          // setDisconnected drops the bot's tasks; leaving its tree/ore and
+          // bed leases behind would let another bot claim the task and then
+          // discover the resource still locked until the lease TTL.
+          this._releaseBotLeases(bot.name);
           this.disconnectedNotified.add(bot.name);
         }
       }
@@ -1552,6 +1556,25 @@ class TeamRuntime {
     if (actions && actions.sleep && typeof actions.sleep.release === 'function') {
       actions.sleep.release();
     }
+  }
+
+  /**
+   * Clear the fleet-wide join pause from the dashboard/queue command. The
+   * scheduler owns the authoritative cooldown, so resetting only the runtime
+   * mirrors left the next failure resurrecting the old pause.
+   */
+  resetJoinCooldown() {
+    const previous = {
+      cooldownUntil: this.joinCooldownUntil || null,
+      strikes: this.throttleStrikes || 0,
+      nextJoinAt: this.nextJoinAt || null,
+      scheduler: this.joinScheduler.snapshot()
+    };
+    this.joinCooldownUntil = 0;
+    this.throttleStrikes = 0;
+    this.nextJoinAt = 0;
+    const reset = this.joinScheduler.reset();
+    return { ok: true, cleared: previous, scheduler: reset.snapshot };
   }
 
   /** Disconnect one bot; the rest of the team keeps running. */

@@ -284,3 +284,22 @@ test('mining status caches the expensive nearby-ore scan', () => {
   mining.status();
   assert.equal(scans, 2, 'moving far enough must refresh the cached scan');
 });
+
+test('survival equips armour into real slots and does not re-equip it every tick', async () => {
+  const { bot } = flatBot('________', { iron_helmet: 1, iron_chestplate: 1, iron_leggings: 1, iron_boots: 1 });
+  bot.health = 20;
+  bot.food = 20;
+  const survival = new SurvivalController({ bot });
+  assert.equal(bot.armorPoints(), 0, 'carrying armour is not the same as wearing it');
+  assert.equal(survival.status().armour, 0);
+
+  const first = await survival.tick();
+  assert.equal(first.actions.filter((action) => action.action === 'equip-armour').length, 4);
+  assert.deepEqual([...bot.equipment.armorPieces].sort(), ['iron_boots', 'iron_chestplate', 'iron_helmet', 'iron_leggings']);
+  assert.ok(survival.status().armour > 0, 'the worn set contributes real armour points');
+  assert.equal(survival.stats.armourEquipped, 4);
+
+  const second = await survival.tick();
+  assert.equal(second.actions.filter((action) => action.action === 'equip-armour').length, 0, 'worn gear is left in place');
+  assert.equal(survival.stats.armourEquipped, 4);
+});

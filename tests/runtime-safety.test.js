@@ -464,3 +464,53 @@ test('disconnecting a bot releases its resource and bed leases', async () => {
   assert.deepEqual(released, ['resources:________', 'bed'], 'both lease owners are released');
   if (runtime.eventLoopDelay) runtime.eventLoopDelay.disable();
 });
+
+test('a failed state sync releases the bot leases along with its tasks', () => {
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const world = new MockWorld({ flat: true });
+  const bot = new MockBot({ name: '________', world, inventory: {} });
+  bot.position = { x: 0, y: 64, z: 0 };
+  bot.summary = () => { throw new Error('snapshot exploded'); };
+  runtime.bots = new Map([[bot.name, bot]]);
+  runtime.coordinator.updateBot(bot.name, {
+    online: true, ready: true, spawned: true, connected: true, authenticated: true,
+    health: 20, food: 20, position: bot.position, inventory: {}
+  });
+  assert.equal(runtime.reservations.claim('tree:4,4', bot.name, { ttlMs: 180000 }).ok, true);
+  assert.equal(runtime.reservations.holder('tree:4,4').owner, bot.name);
+
+  runtime._syncBots();
+
+  assert.equal(runtime.reservations.holder('tree:4,4'), null, 'a disconnected bot must not pin its resource lease');
+  const team = runtime.coordinator.getState();
+  assert.equal(team.bots.find((entry) => entry.name === bot.name).online, false);
+  runtime.eventLoopDelay.disable();
+});
+
+test('queue cooldown reset clears the authoritative join scheduler, not only its mirrors', () => {
+  let now = 100000;
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, now: () => now });
+  runtime.joinScheduler.now = () => now;
+  runtime._registerJoinBackoff('throttled', 'slow down');
+  assert.ok(runtime.joinCooldownUntil > now, 'the strike paused joins');
+  assert.equal(runtime.joinScheduler.waitMs(), runtime.joinCooldownUntil - now);
+
+  const reset = runtime.resetJoinCooldown();
+
+  assert.equal(reset.ok, true);
+  assert.equal(runtime.joinCooldownUntil, 0);
+  assert.equal(runtime.throttleStrikes, 0);
+  assert.equal(runtime.joinScheduler.waitMs(), 0, 'the scheduler cooldown is cleared');
+  assert.equal(runtime.joinScheduler.snapshot().strikes, 0, 'the scheduler strike level is cleared');
+  assert.equal(runtime.joinScheduler.snapshot().episodeOpen, false);
+
+  // A later failure must start a fresh first-strike pause, not resurrect the
+  // cleared one. The old bug copied the scheduler's retained cooldown back
+  // into joinCooldownUntil on the next strike.
+  now += 1000;
+  runtime._registerJoinBackoff('throttled', 'still blocked');
+  const pause = runtime.joinCooldownUntil - now;
+  assert.ok(pause >= 85000 && pause <= 91000, `expected a fresh base pause, got ${pause}ms`);
+  assert.equal(runtime.throttleStrikes, 1);
+  runtime.eventLoopDelay.disable();
+});

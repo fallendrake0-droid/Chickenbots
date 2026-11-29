@@ -410,7 +410,8 @@ class ExcavationManager {
     });
     const verification = verifier.verifyRegion(region);
     const board = this.coordinator ? this.coordinator.board : null;
-    if (summary.status === 'completed' && verification.complete) {
+    const complete = summary.status === 'completed' && verification.complete;
+    if (complete) {
       // The region verifier is the evidence: every target block is absent, so
       // the unit target is met even when some cells were already empty. Record
       // that evidence before completing instead of letting complete() invent it.
@@ -425,14 +426,24 @@ class ExcavationManager {
     } else {
       if (board) {
         board.updateProgress(task.id, { current: Math.min(task.units.target, summary.stats.dug) });
-        if (summary.status === 'stopped' || summary.status === 'error') {
-          board.fail(task.id, summary.stats.lastError || summary.status, { by: botName, retry: true });
+        // "completed" from the executor only means its loop ended. If the
+        // independent region verifier still sees target blocks, the task is
+        // not done and must be retried rather than left ACTIVE forever.
+        const retryable = summary.status === 'stopped'
+          || summary.status === 'error'
+          || summary.status === 'inventory-full'
+          || (summary.status === 'completed' && !verification.complete);
+        if (retryable) {
+          const reason = summary.status === 'completed'
+            ? `region ${regionId} verification found ${Number(verification.remaining) || 0} remaining block(s)`
+            : (summary.stats.lastError || summary.status);
+          board.fail(task.id, reason, { by: botName, retry: true });
           if (this.coordinator) this.coordinator.clearAssignment(botName);
         }
       }
     }
     this._maybeFinish(exc);
-    return { ok: true, executor: summary, verification };
+    return { ok: complete, executor: summary, verification };
   }
 
   _maybeFinish(exc) {

@@ -230,3 +230,35 @@ test('excavation torches are placed on the floor of a cleared cell, not floating
   assert.equal(world.getBlock({ x: 0, y: 62, z: 0 }).name, 'torch');
   assert.notEqual(world.getBlock({ x: 0, y: 63, z: 0 }).name, 'torch');
 });
+
+test('a completed executor with an incomplete region verification fails the task for retry', async () => {
+  const { coordinator, manager } = setup();
+  const started = manager.start({
+    mode: 'AT', origin: { x: 40, y: 58, z: 40 }, width: 4, length: 4, depth: 2,
+    blockAt: () => ({ name: 'stone' }), confirm: true
+  });
+  assert.equal(started.ok, true);
+  const entry = started.excavation.tasks[0];
+  const task = coordinator.board.getTask(entry.taskId);
+  const originalRun = ExcavationExecutor.prototype.run;
+  // Simulate the real failure mode: the loop calls itself complete after
+  // consecutive dig failures, but the independent verifier still sees blocks.
+  ExcavationExecutor.prototype.run = async function fakeCompletedRun() {
+    this.status = 'completed';
+    return {
+      bot: this.botName, region: this.region.id, status: 'completed',
+      stats: { dug: 0, attempted: 0, failed: 1, lastError: 'block not removed' }
+    };
+  };
+  try {
+    const result = await manager.executeTask(entry.assignedTo || entry.bot, task);
+    assert.equal(result.ok, false, 'an unverified region is not a completed excavation');
+    assert.equal(result.verification.complete, false);
+    const after = coordinator.board.getTask(task.id);
+    assert.equal(after.status, 'PENDING', 'the task is released for a retry instead of staying ACTIVE');
+    assert.equal(after.claimedBy, null);
+    assert.match(after.lastError, /verification found/i);
+  } finally {
+    ExcavationExecutor.prototype.run = originalRun;
+  }
+});

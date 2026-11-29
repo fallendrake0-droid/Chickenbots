@@ -4,7 +4,7 @@ const { BotAdapter } = require('./adapter');
 const { MockWorld, DROPS } = require('./mockWorld');
 const { delay, CancelledError } = require('../util/async');
 const { distance, key } = require('../util/vec');
-const { BED_NAMES, FOODS, inventorySlotUsage } = require('../world/items');
+const { BED_NAMES, FOODS, inventorySlotUsage, armorPoints } = require('../world/items');
 const { CROPS, TILLABLE, isMatureCrop } = require('../world/crops');
 const { config } = require('../config');
 const { NavigationManager } = require('../navigation/manager');
@@ -218,21 +218,44 @@ class MockBot extends BotAdapter {
     if (destination === 'off-hand') {
       this.equipment.offhand = name;
       this.equipment.shield = name === 'shield';
+    } else if (['head', 'torso', 'legs', 'feet'].includes(destination)) {
+      const pieces = Array.isArray(this.equipment.armorPieces) ? this.equipment.armorPieces.slice() : [];
+      if (!pieces.includes(name)) pieces.push(name);
+      this.equipment.armorPieces = pieces;
     } else {
       this.heldItem = name;
       this.equipment.heldItem = name;
     }
     this._updateEquipment();
-    return { ok: true, name, destination, verified: destination === 'off-hand' ? this.getOffhand() === name : this.heldItem === name };
+    const verified = destination === 'off-hand'
+      ? this.getOffhand() === name
+      : destination === 'hand'
+        ? this.heldItem === name
+        : Array.isArray(this.equipment.armorPieces) && this.equipment.armorPieces.includes(name);
+    return { ok: true, name, destination, verified };
+  }
+
+  /** Only worn pieces count, matching RealBot's slot-based armour score. */
+  armorPoints() {
+    const pieces = Array.isArray(this.equipment.armorPieces) ? this.equipment.armorPieces : [];
+    return armorPoints(Object.fromEntries(pieces.filter((name) => this.countItem(name) > 0).map((name) => [name, 1])));
   }
 
   getOffhand() { return this.equipment?.offhand || null; }
 
   async equipArmor(pieces = []) {
+    const before = new Set(Array.isArray(this.equipment.armorPieces) ? this.equipment.armorPieces : []);
     const available = pieces.filter((piece) => piece && this.countItem(piece.name));
-    this.equipment.armorPieces = available.map((piece) => piece.name);
-    this.equipment.armor = available.reduce((sum, piece) => sum + (piece.points || 0), 0);
-    return { ok: available.length > 0, pieces: available.map((piece) => piece.name), points: this.equipment.armor };
+    const names = available.map((piece) => piece.name);
+    this.equipment.armorPieces = names;
+    this.equipment.armor = this.armorPoints();
+    this._updateEquipment();
+    return {
+      ok: available.length > 0,
+      pieces: names,
+      already: names.filter((name) => before.has(name)),
+      points: this.equipment.armor
+    };
   }
 
   recordCombatEvent(event) {

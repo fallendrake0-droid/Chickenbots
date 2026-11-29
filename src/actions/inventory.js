@@ -486,7 +486,11 @@ class InventoryManager {
     if (!crafted.ok) return { ok: false, error: `cannot craft a crafting table: ${crafted.error}` };
     const site = this._freeChestSites(home, 3).find((pos) => !reserved.some((r) => r.x === pos.x && r.y === pos.y && r.z === pos.z));
     if (!site) return { ok: false, error: 'no free site for a crafting table' };
-    await this.bot.goTo(site, { range: 4, timeoutMs: 12000 });
+    const move = await this.bot.goTo(site, { range: 4, timeoutMs: 12000 });
+    // A failed route must stop here. Calling placeBlock from an unknown
+    // position either fails with a misleading "space occupied" or, worse,
+    // relies on server reach from somewhere the bot never reached.
+    if (move && move.ok === false) return { ok: false, error: `cannot reach the crafting-table site: ${move.error}` };
     const placed = await this.bot.placeBlock(site, 'crafting_table');
     if (!placed.ok) return placed;
     if (this._blockName(site) !== 'crafting_table') return { ok: false, error: 'crafting table placement was not visible' };

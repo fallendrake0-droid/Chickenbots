@@ -153,11 +153,34 @@ class SurvivalController {
 
   async equipArmour({ deadlineAt = 0 } = {}) {
     const actions = [];
+    const selected = [];
     for (const { slot, names } of ARMOUR_SLOTS) {
       if (deadlineAt && Date.now() >= deadlineAt - 200) break;
       const name = names.find((n) => this.bot.countItem(n) > 0);
-      if (!name) continue;
-      if (typeof this.bot.equipItem !== 'function') break;
+      if (name) selected.push({ name, slot });
+    }
+    if (!selected.length) return actions;
+
+    // Prefer the slot-aware adapter API. Equipping through equipItem(name, slot)
+    // bypassed the armour slot model used by combat: MockBot never recorded the
+    // piece as worn, and a real server was asked to re-equip the same gear on
+    // every survival tick instead of leaving it in place.
+    if (typeof this.bot.equipArmor === 'function') {
+      const result = await this.bot.equipArmor(selected);
+      if (!result || !result.ok) return actions;
+      const already = new Set(result.already || []);
+      for (const piece of result.pieces || []) {
+        if (already.has(piece)) continue;
+        const slot = (selected.find((entry) => entry.name === piece) || {}).slot || null;
+        this.stats.armourEquipped++;
+        actions.push({ action: 'equip-armour', slot, item: piece });
+      }
+      return actions;
+    }
+
+    if (typeof this.bot.equipItem !== 'function') return actions;
+    for (const { slot, name } of selected) {
+      if (deadlineAt && Date.now() >= deadlineAt - 200) break;
       const result = await this.bot.equipItem(name, slot);
       if (result.ok) {
         this.stats.armourEquipped++;

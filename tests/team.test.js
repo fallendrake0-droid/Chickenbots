@@ -465,3 +465,29 @@ test('a degraded collect plan labels its real quota count, never a zero denomina
   assert.match(tasks[0].label, /1\/1/);
   assert.doesNotMatch(tasks[0].label, /\/0/);
 });
+
+test('reopening an objective releases the old owner locks and region', () => {
+  const c = clock();
+  const board = new TaskBoard({ now: c.now, lockTtlMs: 30000 });
+  const obj = board.createObjective({ title: 'Reopen retry' });
+  const { task } = board.addTask({
+    objectiveId: obj.id,
+    type: 'EXCAVATE',
+    lockKeys: ['ore:10,20,30'],
+    region: { min: { x: 0, y: 60, z: 0 }, max: { x: 4, y: 64, z: 4 } }
+  });
+  assert.equal(board.claim(task.id, '10101000').ok, true);
+  assert.equal(board.locksHeldBy('10101000').length, 1);
+  assert.equal(board.regionsFor('10101000').length, 1);
+
+  const reopened = board.reopenObjective(obj.id, { reason: 'planner retry' });
+  assert.equal(reopened.ok, true);
+  assert.equal(board.getTask(task.id).status, 'PENDING');
+  assert.equal(board.getTask(task.id).claimedBy, null);
+  assert.equal(board.locksHeldBy('10101000').length, 0, 'the old task/resource locks are released');
+  assert.equal(board.regionsFor('10101000').length, 0, 'the old excavation region is released');
+
+  const other = board.claim(task.id, '01010100');
+  assert.equal(other.ok, true, other.error);
+  assert.equal(board.getTask(task.id).claimedBy, '01010100');
+});

@@ -167,9 +167,13 @@ test('dashboard state and bot actions reflect connection truth immediately', asy
     assert.equal(queue.body.ok, true);
     assert.ok(Array.isArray(queue.body.joinQueue.waiting));
     assert.equal(queue.body.bots.length, 5);
+    runtime._registerJoinBackoff('throttled', 'integration test throttle');
+    assert.ok(runtime.joinScheduler.waitMs() > 0, 'the test starts with a real scheduler cooldown');
     const reset = await request(port, '/api/queue/reset-cooldown', 'POST', {});
     assert.equal(reset.body.ok, true);
     assert.equal(reset.body.joinQueue.cooldownUntil, null);
+    assert.equal(reset.body.joinQueue.scheduler.strikes, 0, 'the scheduler strike level is cleared, not just the mirror');
+    assert.equal(runtime.joinScheduler.waitMs(), 0, 'the authoritative scheduler cooldown is cleared');
 
     const kicked = await request(port, '/api/bot/________/disconnect', 'POST', {});
     assert.equal(kicked.body.ok, true);

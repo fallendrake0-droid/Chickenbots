@@ -112,6 +112,27 @@ class JoinScheduler {
     return this.snapshot(when, { counted: false, reason: 'ready' });
   }
 
+  /**
+   * Operator reset. Clearing only the runtime mirrors used to leave the
+   * scheduler's own cooldown and strike level intact: the next failure copied
+   * the old pause straight back into joinCooldownUntil, so `queue cooldown
+   * reset` did not actually reset anything. Historical counters are retained
+   * for diagnostics; the episode/backoff state is not.
+   */
+  reset({ at = null } = {}) {
+    const when = at === null ? this._now() : at;
+    const previous = this.snapshot(when);
+    this.strikes = 0;
+    this.episodeOpen = false;
+    this.episodeStartedAt = 0;
+    this.lastStrikeAt = 0;
+    this.cooldownUntil = 0;
+    this.lastWaitMs = 0;
+    this.resetAt = when;
+    this.resets = (this.resets || 0) + 1;
+    return { previous, snapshot: this.snapshot(when, { reason: 'operator reset' }) };
+  }
+
   /** Remaining pause in milliseconds; 0 when joins may proceed. */
   waitMs(at = null) {
     const when = at === null ? this._now() : at;

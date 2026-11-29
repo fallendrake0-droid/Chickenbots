@@ -243,3 +243,14 @@ test('water buckets verify the fluid they actually create', async () => {
   assert.equal(result.block, 'water');
   assert.equal(result.verified, true);
 });
+
+test('armour score counts worn slots, never carried spares', () => {
+  const { real, fake } = makeReal({ inventory: { diamond_helmet: 1, diamond_chestplate: 1 } });
+  assert.equal(real.armorPoints(), 0, 'carried armour is not worn armour');
+  fake.inventory.slots[5] = { name: 'diamond_helmet', count: 1 };
+  real._syncInventory();
+  assert.equal(real.armorPoints(), 3, 'the worn helmet contributes its three points');
+  assert.equal(fake.inventory.slots[6] || null, null, 'the chestplate is still only carried');
+  assert.ok(real.countItem('diamond_chestplate') === 1);
+  assert.equal(real.armorPoints(), 3, 'the carried chestplate does not inflate the worn score');
+});

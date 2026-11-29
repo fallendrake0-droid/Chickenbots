@@ -79,3 +79,21 @@ test('a container inside Minecraft reach still accepts a deposit after a short a
   assert.equal(window.items().cobblestone, 5);
   await window.close();
 });
+
+test('a failed route to a crafting-table site never reports a placement attempt', async () => {
+  const world = new MockWorld({ flat: true, seed: 91 });
+  const surface = world.surfaceY(0, 0) + 1;
+  const bot = new MockBot({ name: '________', world, inventory: { oak_planks: 4 }, position: { x: 0, y: surface, z: 0 } });
+  let placements = 0;
+  const placeBlock = bot.placeBlock.bind(bot);
+  bot.placeBlock = async (...args) => { placements++; return placeBlock(...args); };
+  bot.goTo = async () => ({ ok: false, error: 'no route' });
+  const inventory = new InventoryManager({ bot, home: { x: 0, y: surface, z: 0 } });
+
+  const result = await inventory.ensureCraftingTable();
+
+  assert.equal(result.ok, false);
+  assert.match(result.error, /cannot reach the crafting-table site/);
+  assert.equal(placements, 0, 'placeBlock is not called after an unreachable route');
+  assert.equal(bot.countItem('crafting_table'), 1, 'the crafted table stays in the inventory for a later attempt');
+});

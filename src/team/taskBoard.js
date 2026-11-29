@@ -450,6 +450,11 @@ class TaskBoard {
     for (const taskId of obj.tasks || []) {
       const task = this.tasks.get(taskId);
       if (!task || task.status === TASK_STATUS.COMPLETED) continue;
+      // A reopened task must not keep the old owner's task lock, resource
+      // locks or spatial region. Clearing claimedBy without releasing them
+      // left a PENDING row that only the previous bot could re-claim (or nobody,
+      // after a region conflict) until the TTL expired.
+      if (task.claimedBy) this._releaseTaskResources(task, task.claimedBy);
       task.status = TASK_STATUS.PENDING;
       task.claimedBy = null;
       task.claimedAt = null;

@@ -1752,6 +1752,7 @@ function registerAll(services, registry) {
         return { ok: results.every((result) => result.ok !== false), results };
       }
       if (action === 'cooldown' && args[1] === 'reset') {
+        if (typeof services.runtime.resetJoinCooldown === 'function') return services.runtime.resetJoinCooldown();
         const previous = { cooldownUntil: services.runtime.joinCooldownUntil || null, strikes: services.runtime.throttleStrikes || 0 };
         services.runtime.joinCooldownUntil = 0;
         services.runtime.throttleStrikes = 0;

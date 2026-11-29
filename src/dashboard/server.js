@@ -398,13 +398,21 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     const action = req.params.action;
     try {
       if (action === 'reset-cooldown') {
-        const cleared = { cooldownUntil: services.runtime.joinCooldownUntil || null, strikes: services.runtime.throttleStrikes || 0 };
-        services.runtime.joinCooldownUntil = 0;
-        services.runtime.throttleStrikes = 0;
-        services.runtime.nextJoinAt = 0;
+        // The join scheduler owns the authoritative cooldown. Clear it through
+        // the runtime method; resetting only the mirrors let the next failure
+        // copy the old pause and strike level back into the queue.
+        const reset = typeof services.runtime.resetJoinCooldown === 'function'
+          ? services.runtime.resetJoinCooldown()
+          : null;
+        const cleared = reset ? reset.cleared : { cooldownUntil: services.runtime.joinCooldownUntil || null, strikes: services.runtime.throttleStrikes || 0 };
+        if (!reset) {
+          services.runtime.joinCooldownUntil = 0;
+          services.runtime.throttleStrikes = 0;
+          services.runtime.nextJoinAt = 0;
+        }
         if (services.logger) services.logger.warn(`join queue cooldown cleared from dashboard (was ${cleared.cooldownUntil ? new Date(cleared.cooldownUntil).toISOString() : 'none'}, ${cleared.strikes} strike(s))`);
         invalidate();
-        return res.json({ ok: true, cleared, joinQueue: services.runtime.state().joinQueue });
+        return res.json({ ok: true, cleared, scheduler: reset ? reset.scheduler : null, joinQueue: services.runtime.state().joinQueue });
       }
       if (action === 'retry-all') {
         const results = [];
