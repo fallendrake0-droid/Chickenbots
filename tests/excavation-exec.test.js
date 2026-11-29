@@ -8,6 +8,7 @@ const { MockBot } = require('../src/bot/mockBot');
 const { TeamCoordinator } = require('../src/team/teamCoordinator');
 const { ExcavationManager } = require('../src/excavate/manager');
 const { ExcavationExecutor } = require('../src/excavate/executor');
+const { ExcavationVerifier } = require('../src/excavate/verifier');
 const { BOT_NAMES } = require('../src/config');
 
 function setup({ flat = true } = {}) {
@@ -261,4 +262,202 @@ test('a completed executor with an incomplete region verification fails the task
   } finally {
     ExcavationExecutor.prototype.run = originalRun;
   }
+});
+
+
+test('stopping an excavation cancels every region and releases fleet ownership', () => {
+  const { world, coordinator, manager } = setup();
+  const res = manager.start({
+    mode: 'AT', origin: { x: 0, y: 58, z: 0 }, width: 16, length: 16, depth: 4,
+    blockAt: (p) => world.getBlock(p), confirm: true
+  });
+  assert.equal(res.ok, true);
+  const exc = res.excavation;
+  assert.equal(exc.tasks.length, 4);
+  assert.equal(coordinator.board.stats().locks, 4);
+  assert.equal(coordinator.board.stats().regions, 4);
+  assert.equal(coordinator.board.stats().claims, 4);
+  const owners = exc.assignments.map((a) => a.bot);
+  for (const owner of owners) assert.ok(coordinator.assignments.has(owner), `${owner} should be assigned`);
+  coordinator.memory.setFact('activeExcavation', { id: exc.id, bounds: res.plan.bounds });
+
+  const stopped = manager.stop(exc.id, 'regression stop');
+  assert.equal(stopped.ok, true);
+  for (const entry of exc.tasks) {
+    const task = coordinator.board.getTask(entry.taskId);
+    assert.equal(task.status, 'CANCELLED', `task ${entry.taskId} must be cancelled`);
+    assert.equal(task.claimedBy, null);
+  }
+  const after = coordinator.board.stats();
+  assert.equal(after.locks, 0, 'no task lock may survive a stop');
+  assert.equal(after.regions, 0, 'no region may survive a stop');
+  assert.equal(after.claims, 0, 'no bot may still hold a stopped region');
+  for (const owner of owners) {
+    assert.equal(coordinator.assignments.has(owner), false, `${owner} assignment must be cleared`);
+    assert.equal(coordinator.roles.get(owner), 'IDLE');
+  }
+  assert.equal(coordinator.memory.getFact('activeExcavation'), null);
+  assert.equal(coordinator.board.getObjective(exc.objectiveId).status, 'CANCELLED');
+});
+
+test('pause, resume and stop only control executors owned by that excavation', () => {
+  const { world, manager } = setup();
+  const res = manager.start({
+    mode: 'AT', origin: { x: 0, y: 58, z: 0 }, width: 4, length: 4, depth: 2,
+    blockAt: (p) => world.getBlock(p), confirm: true
+  });
+  assert.equal(res.ok, true);
+  const exc = res.excavation;
+  const ownTask = exc.tasks[0].taskId;
+  const calls = [];
+  const fake = (name) => ({
+    pause: () => calls.push(`${name}:pause`),
+    resume: () => calls.push(`${name}:resume`),
+    stop: () => calls.push(`${name}:stop`),
+    summary: () => ({ bot: name, region: name, status: 'idle', stats: {} })
+  });
+  manager.executors.set(ownTask, fake('own'));
+  manager.executors.set('task-from-another-excavation', fake('foreign'));
+
+  assert.equal(manager.pause(exc.id).ok, true);
+  assert.equal(manager.resume(exc.id).ok, true);
+  assert.equal(manager.stop(exc.id, 'scoped stop').ok, true);
+  assert.deepEqual(calls, ['own:pause', 'own:resume', 'own:stop']);
+  assert.ok(manager.executors.has('task-from-another-excavation'), 'foreign executor is left alone');
+});
+
+test('executeTask refuses a task owned by another bot or already terminal', async () => {
+  const { world, bots, coordinator, manager } = setup();
+  const res = manager.start({
+    mode: 'AT', origin: { x: 0, y: 58, z: 0 }, width: 4, length: 4, depth: 2,
+    blockAt: (p) => world.getBlock(p), confirm: true
+  });
+  const entry = res.excavation.tasks[0];
+  const owner = entry.assignedTo;
+  const other = BOT_NAMES.find((name) => name !== owner && name !== '________');
+  const task = coordinator.board.getTask(entry.taskId);
+  const target = { x: entry.region.min.x, y: entry.region.min.y, z: entry.region.min.z };
+  assert.notEqual(world.getBlock(target).name, 'air');
+
+  const claimed = coordinator.board.claim(entry.taskId, other, { force: true });
+  assert.equal(claimed.ok, true);
+  const refusedOwner = await manager.executeTask(owner, task);
+  assert.equal(refusedOwner.ok, false);
+  assert.match(refusedOwner.error, /owned by/);
+  assert.equal(manager.executors.has(entry.taskId), false);
+  assert.notEqual(world.getBlock(target).name, 'air', 'the stale owner must not dig');
+
+  coordinator.board.cancel(entry.taskId, 'test terminal');
+  const refusedTerminal = await manager.executeTask(other, task);
+  assert.equal(refusedTerminal.ok, false);
+  assert.match(refusedTerminal.error, /task is cancelled/);
+  assert.notEqual(world.getBlock(target).name, 'air');
+
+  const sibling = res.excavation.tasks[1];
+  assert.equal(coordinator.board.release(sibling.taskId, sibling.assignedTo, 'test release').ok, true);
+  const refusedUnclaimed = await manager.executeTask(sibling.assignedTo, coordinator.board.getTask(sibling.taskId));
+  assert.equal(refusedUnclaimed.ok, false);
+  assert.match(refusedUnclaimed.error, /not claimed/);
+  assert.equal(manager.executors.has(sibling.taskId), false);
+});
+
+test('a paused excavation does not move or dig before resume', async () => {
+  const { world, bots, coordinator, manager } = setup();
+  const res = manager.start({
+    mode: 'AT', origin: { x: 40, y: 58, z: 40 }, width: 2, length: 2, depth: 1,
+    blockAt: (p) => world.getBlock(p), confirm: true
+  });
+  const entry = res.excavation.tasks[0];
+  const botName = entry.assignedTo;
+  const bot = bots.get(botName);
+  const before = { ...bot.position };
+  assert.equal(manager.pause(res.excavation.id).ok, true);
+
+  const running = manager.executeTask(botName, coordinator.board.getTask(entry.taskId));
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  const executor = manager.executors.get(entry.taskId);
+  assert.ok(executor, 'the executor should exist while paused');
+  assert.equal(executor.summary().status, 'paused');
+  assert.equal(executor.summary().stats.moved, 0, 'paused work must not navigate');
+  assert.equal(executor.summary().stats.attempted, 0, 'paused work must not dig');
+  assert.deepEqual({ x: bot.position.x, y: bot.position.y, z: bot.position.z }, before);
+
+  manager.resume(res.excavation.id);
+  const result = await running;
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.executor.status, 'completed');
+  assert.equal(result.verification.complete, true);
+  assert.ok(result.executor.stats.moved > 0, 'resumed work navigates');
+  // The shared access staircase may clear this one-block region before the
+  // layer walk reaches it, so count the verified world change rather than
+  // insisting the dig came from the loop.
+  assert.equal(world.getBlock(entry.region.min).name, 'air');
+  assert.ok(result.executor.stats.dug + result.executor.stats.skippedAir > 0);
+});
+
+test('a thrown region verifier fails and retries instead of wedging the claim', async () => {
+  const { world, coordinator, manager } = setup();
+  const res = manager.start({
+    mode: 'AT', origin: { x: 50, y: 58, z: 50 }, width: 2, length: 2, depth: 1,
+    blockAt: (p) => world.getBlock(p), confirm: true
+  });
+  const entry = res.excavation.tasks[0];
+  const botName = entry.assignedTo;
+  const task = coordinator.board.getTask(entry.taskId);
+  const original = ExcavationVerifier.prototype.verifyRegion;
+  ExcavationVerifier.prototype.verifyRegion = () => { throw new Error('chunk unloaded'); };
+  let result;
+  try {
+    result = await manager.executeTask(botName, task);
+  } finally {
+    ExcavationVerifier.prototype.verifyRegion = original;
+  }
+  assert.equal(result.ok, false);
+  assert.match(result.error, /verification failed: chunk unloaded/);
+  assert.equal(result.verification, null);
+  const after = coordinator.board.getTask(entry.taskId);
+  assert.equal(after.status, 'PENDING');
+  assert.equal(after.claimedBy, null);
+  assert.match(after.lastError, /chunk unloaded/);
+  assert.equal(coordinator.assignments.has(botName), false);
+  // This region released its own task lock and spatial reservation; the three
+  // sibling regions of the same excavation are still legitimately claimed.
+  assert.equal(coordinator.board.stats().locks, 3);
+  assert.equal(coordinator.board.stats().regions, 3);
+});
+
+
+test('a completion whose ownership changed is rejected, not reported as success', async () => {
+  const { world, coordinator, manager } = setup();
+  const res = manager.start({
+    mode: 'AT', origin: { x: 60, y: 58, z: 60 }, width: 2, length: 2, depth: 1,
+    blockAt: (p) => world.getBlock(p), confirm: true
+  });
+  const entry = res.excavation.tasks[0];
+  const owner = entry.assignedTo;
+  const other = BOT_NAMES.find((name) => name !== owner && name !== '________');
+  const task = coordinator.board.getTask(entry.taskId);
+  const originalRun = ExcavationExecutor.prototype.run;
+  const originalVerify = ExcavationVerifier.prototype.verifyRegion;
+  ExcavationExecutor.prototype.run = async function fakeRunWithLostClaim() {
+    // Simulate a long dig during which the claim is preempted and the region
+    // nevertheless reads as empty when this executor finishes.
+    this.taskBoard.claim(this.plan.taskId, other, { force: true });
+    this.status = 'completed';
+    return { bot: this.botName, region: this.region.id, status: 'completed', stats: { dug: 1, attempted: 1, failed: 0 } };
+  };
+  ExcavationVerifier.prototype.verifyRegion = () => ({ complete: true, remaining: 0, checked: 1, sampled: false });
+  let result;
+  try {
+    result = await manager.executeTask(owner, task);
+  } finally {
+    ExcavationExecutor.prototype.run = originalRun;
+    ExcavationVerifier.prototype.verifyRegion = originalVerify;
+  }
+  assert.equal(result.ok, false);
+  assert.match(result.error, /completion rejected: not owner/);
+  const after = coordinator.board.getTask(entry.taskId);
+  assert.equal(after.claimedBy, other, 'the preempting owner keeps the task');
+  assert.notEqual(after.status, 'COMPLETED', 'a stale executor cannot complete another bot task');
+  assert.equal(coordinator.assignments.has(owner), false, 'the stale assignment is cleared');
 });

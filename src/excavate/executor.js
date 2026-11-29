@@ -399,8 +399,14 @@ class ExcavationExecutor {
     let consecutiveFailures = 0;
     let sinceTorch = 0;
     try {
+      // A paused excavation may still have claimed tasks in the scheduler.
+      // Waiting before access carving/navigation keeps a paused site from
+      // moving a bot or digging its staircase while the operator expects it to
+      // be idle.
+      await this._waitIfPaused();
       await this._carveAccess();
       await this._positionAtRegionTop();
+      await this._waitIfPaused();
       for (const pos of iterateRegionLayers(box, { order: 'top-down', serpentine: true })) {
         this.token.throwIfCancelled();
         await this._waitIfPaused();

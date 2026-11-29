@@ -224,6 +224,29 @@ class ExcavationManager {
 
   list() { return [...this.excavations.values()].map((e) => this._summary(e)); }
 
+  _taskIdsFor(exc) {
+    return new Set(((exc && exc.tasks) || []).map((entry) => entry.taskId));
+  }
+
+  /**
+   * Pause/resume/stop are scoped to one excavation. The executor map is shared
+   * by every active excavation, so iterating it directly paused or stopped
+   * another site's workers as a side effect.
+   */
+  _executorsFor(exc) {
+    const ids = this._taskIdsFor(exc);
+    return [...this.executors.entries()].filter(([taskId]) => ids.has(taskId));
+  }
+
+  /** Clear a bot assignment only while it still points at this task. */
+  _clearAssignmentForTask(botName, taskId, { completed = false } = {}) {
+    if (!this.coordinator) return false;
+    const current = this.coordinator.assignments.get(botName);
+    if (!current || current.taskId !== taskId) return false;
+    this.coordinator.clearAssignment(botName, { completed });
+    return true;
+  }
+
   _summary(exc) {
     const tasks = exc.tasks.map((t) => {
       const boardTask = this.coordinator ? this.coordinator.board.getTask(t.taskId) : null;
@@ -277,7 +300,7 @@ class ExcavationManager {
     if (exc.status !== 'ACTIVE') return { ok: false, error: `cannot pause a ${exc.status} excavation` };
     exc.paused = true;
     exc.status = 'PAUSED';
-    for (const executor of this.executors.values()) executor.pause('excavation paused');
+    for (const [, executor] of this._executorsFor(exc)) executor.pause('excavation paused');
     this._event('paused', exc);
     return { ok: true, excavation: this._summary(exc) };
   }
@@ -288,7 +311,7 @@ class ExcavationManager {
     if (exc.status !== 'PAUSED') return { ok: false, error: `cannot resume a ${exc.status} excavation` };
     exc.paused = false;
     exc.status = 'ACTIVE';
-    for (const executor of this.executors.values()) executor.resume();
+    for (const [, executor] of this._executorsFor(exc)) executor.resume();
     this._event('resumed', exc);
     return { ok: true, excavation: this._summary(exc) };
   }
@@ -302,13 +325,31 @@ class ExcavationManager {
     exc.status = 'STOPPED';
     exc.stoppedAt = this.now();
     exc.stopReason = reason;
-    for (const [taskId, executor] of this.executors) {
-      executor.stop(reason);
-      if (this.coordinator) this.coordinator.board.release(taskId, exc.assignments.find((a) => a.taskId === taskId)?.bot || null, reason);
-    }
-    if (this.coordinator && exc.objectiveId) {
-      const objective = this.coordinator.board.getObjective(exc.objectiveId);
-      if (objective) this.coordinator.board.updateObjective(exc.objectiveId, { status: 'CANCELLED' });
+    for (const [, executor] of this._executorsFor(exc)) executor.stop(reason);
+    if (this.coordinator) {
+      const board = this.coordinator.board;
+      const taskIds = this._taskIdsFor(exc);
+      // Every region belongs to this excavation, not only the ones that happen
+      // to have a live executor object. Regions claimed before a worker started
+      // used to stay ACTIVE with their task lock and spatial region held until
+      // the claim TTL, blocking the fleet after a normal stop.
+      for (const entry of exc.tasks) {
+        const boardTask = board.getTask(entry.taskId);
+        if (!boardTask) continue;
+        if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(boardTask.status)) continue;
+        board.cancel(entry.taskId, reason);
+      }
+      for (const [botName, assignment] of [...this.coordinator.assignments]) {
+        if (assignment && taskIds.has(assignment.taskId)) this.coordinator.clearAssignment(botName);
+      }
+      const activeFact = this.coordinator.memory.getFact('activeExcavation');
+      if (!activeFact || !activeFact.id || activeFact.id === exc.id) {
+        this.coordinator.memory.setFact('activeExcavation', null);
+      }
+      if (exc.objectiveId) {
+        const objective = board.getObjective(exc.objectiveId);
+        if (objective) board.updateObjective(exc.objectiveId, { status: 'CANCELLED' });
+      }
     }
     this._event('stopped', exc);
     return { ok: true, excavation: this._summary(exc) };
@@ -381,9 +422,27 @@ class ExcavationManager {
     const regionId = task.params && task.params.regionId;
     const exc = this.excavations.get(excavationId);
     if (!exc) return { ok: false, error: 'unknown excavation' };
-    if (exc.status === 'STOPPED') return { ok: false, error: 'excavation stopped' };
+    if (['STOPPED', 'COMPLETED', 'CANCELLED', 'FAILED', 'UNDONE'].includes(exc.status)) {
+      return { ok: false, error: `excavation is ${exc.status.toLowerCase()}` };
+    }
     const region = exc.plan.regions.find((r) => r.id === regionId);
     if (!region) return { ok: false, error: 'unknown region' };
+    const board = this.coordinator ? this.coordinator.board : null;
+    const boardTask = board ? board.getTask(task.id) : null;
+    if (boardTask) {
+      // A stale scheduler assignment must never dig on behalf of another bot or
+      // after the task reached a terminal state. Ownership is checked against
+      // the board, not the caller's copy of the task.
+      if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(boardTask.status)) {
+        return { ok: false, error: `task is ${boardTask.status.toLowerCase()}` };
+      }
+      if (!boardTask.claimedBy) {
+        return { ok: false, error: 'task is not claimed' };
+      }
+      if (boardTask.claimedBy !== botName) {
+        return { ok: false, error: `task is owned by ${boardTask.claimedBy}` };
+      }
+    }
 
     const executor = new ExcavationExecutor({
       botName,
@@ -408,20 +467,52 @@ class ExcavationManager {
       options: exc.plan.options,
       mask: exc.plan._mask || null
     });
-    const verification = verifier.verifyRegion(region);
-    const board = this.coordinator ? this.coordinator.board : null;
+    let verification;
+    try {
+      verification = verifier.verifyRegion(region);
+    } catch (err) {
+      // Reading a block can fail when the bot disconnects or its chunk unloads.
+      // Leaving the task CLAIMED after a thrown verifier wedged it forever;
+      // convert that failure into the ordinary retry path.
+      const reason = `excavation verification failed: ${err.message}`;
+      if (board) board.fail(task.id, reason, { by: botName, retry: true });
+      this._clearAssignmentForTask(botName, task.id);
+      if (this.logger) this.logger.error(`${reason} (${excavationId}/${regionId})`);
+      this._event('verification_error', { excavation: excavationId, region: regionId, bot: botName, error: err.message });
+      return { ok: false, error: reason, executor: summary, verification: null };
+    }
     const complete = summary.status === 'completed' && verification.complete;
     if (complete) {
       // The region verifier is the evidence: every target block is absent, so
       // the unit target is met even when some cells were already empty. Record
       // that evidence before completing instead of letting complete() invent it.
       if (board) {
+        const live = board.getTask(task.id);
+        const terminal = live && ['COMPLETED', 'CANCELLED', 'FAILED'].includes(live.status);
+        if (!live || terminal || live.claimedBy !== botName) {
+          // The blocks are gone, but this bot no longer owns the task (a claim
+          // was preempted or a stop cancelled it while the executor ran). Do
+          // not update another owner's units, report success or clear its
+          // assignment.
+          const why = !live ? 'unknown task' : terminal ? `task is ${live.status.toLowerCase()}` : 'not owner';
+          const reason = `task completion rejected: ${why}`;
+          this._clearAssignmentForTask(botName, task.id);
+          this._event('completion_rejected', { excavation: excavationId, region: regionId, bot: botName, error: reason });
+          return { ok: false, error: reason, executor: summary, verification };
+        }
         board.updateProgress(task.id, { current: task.units.target, target: task.units.target });
-        board.complete(task.id, { by: botName, verified: true, notes: `region ${regionId} verified empty` });
+        const completed = board.complete(task.id, { by: botName, verified: true, notes: `region ${regionId} verified empty` });
+        if (!completed || completed.ok === false) {
+          // Defensive: complete() can still refuse malformed unit progress.
+          const reason = `task completion rejected: ${(completed && completed.error) || 'unknown reason'}`;
+          this._clearAssignmentForTask(botName, task.id);
+          this._event('completion_rejected', { excavation: excavationId, region: regionId, bot: botName, error: reason });
+          return { ok: false, error: reason, executor: summary, verification };
+        }
       }
       if (this.coordinator) {
         this.coordinator.comms.send('EXCAVATION_PHASE_COMPLETE', botName, { excavationId, regionId, verified: true });
-        this.coordinator.clearAssignment(botName, { completed: true });
+        this._clearAssignmentForTask(botName, task.id, { completed: true });
       }
     } else {
       if (board) {
@@ -438,7 +529,7 @@ class ExcavationManager {
             ? `region ${regionId} verification found ${Number(verification.remaining) || 0} remaining block(s)`
             : (summary.stats.lastError || summary.status);
           board.fail(task.id, reason, { by: botName, retry: true });
-          if (this.coordinator) this.coordinator.clearAssignment(botName);
+          this._clearAssignmentForTask(botName, task.id);
         }
       }
     }
@@ -454,9 +545,23 @@ class ExcavationManager {
     if (!done) return;
     exc.status = 'VERIFYING';
     const adapter = this.adapters.values().next().value;
-    if (!adapter) return;
+    if (!adapter) {
+      exc.status = 'INCOMPLETE';
+      exc.report = { excavationId: exc.id, complete: false, error: 'no attached bot could read the finished region', generatedAt: this.now() };
+      this.coordinator.comms.send('TEAM_WARNING', 'system', { excavationId: exc.id, warning: 'excavation verification incomplete', error: 'no attached bot' });
+      return;
+    }
     const verifier = new ExcavationVerifier(exc.plan, { getBlock: (pos) => adapter.getBlock(pos), options: exc.plan.options, mask: exc.plan._mask || null });
-    const verification = verifier.verify();
+    let verification;
+    try {
+      verification = verifier.verify();
+    } catch (err) {
+      exc.status = 'INCOMPLETE';
+      exc.report = { excavationId: exc.id, complete: false, error: `verification failed: ${err.message}`, generatedAt: this.now() };
+      this.coordinator.comms.send('TEAM_WARNING', 'system', { excavationId: exc.id, warning: 'excavation verification failed', error: err.message });
+      this._event('verification_error', { excavation: exc.id, error: err.message });
+      return;
+    }
     exc.verification = verification;
     exc.report = this._report(exc, verification);
     exc.status = verification.complete ? 'COMPLETED' : 'INCOMPLETE';

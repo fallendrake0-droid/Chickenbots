@@ -498,3 +498,23 @@ on an already-full farm retains plot leases until their 10-minute TTL (bounded,
 but visible as 18→87 leases over five synthetic rounds); there is still no
 fleet-wide combat-target lease; container opens are server-authoritative but not
 serialised by a fleet lock.
+
+## Round 60 — excavation stop/ownership boundaries and the five-bot documentation truth
+
+**Starting head:** `34ac827`
+**Evidence boundary:** no live Paper server was reachable from this sandbox.
+These rows are `FIXED (unit/sim)` unless stated otherwise.
+
+| # | Sev | Component | Symptom / reproduction | Root cause | Fix | Regression |
+|---|-----|-----------|------------------------|------------|-----|------------|
+| 60.1 | P1 | Excavation stop | Start an excavation, then stop it before any worker begins. All four board tasks stayed `ACTIVE`, with 4 task locks, 4 spatial regions, 4 claims and the old bot assignments; the fleet stayed blocked until TTL/restart. | `stop()` only released executors present in the executor map and used `release()` (PENDING) rather than cancelling the objective's work. | Cancel every non-terminal region task, release its locks/region, clear matching bot assignments and the `activeExcavation` fact. | `tests/excavation-exec.test.js` — stop leaves 0 locks/regions/claims and all owners `IDLE`. |
+| 60.2 | P2 | Excavation control scope | `pause()`, `resume()` and `stop()` iterated the manager-wide executor map, so controlling one excavation also paused/stopped workers belonging to another site. | The map is keyed by task id without filtering by excavation. | Scope every control to the task ids owned by the requested excavation. | `tests/excavation-exec.test.js` — only the own executor receives pause/resume/stop. |
+| 60.3 | P1 | Excavation ownership | `executeTask()` accepted a stale task object after its claim had expired, been preempted or been cancelled; it could dig a region for a bot that no longer owned it. | Ownership was checked in the scheduler, not at the execution boundary. | Refuse terminal, unclaimed or foreign-owned board tasks before creating an executor. | `tests/excavation-exec.test.js` — foreign, cancelled and unclaimed tasks are refused without touching the world. |
+| 60.4 | P1 | False excavation success | If ownership changed while a long executor ran, `board.complete()` rejected the completion but `executeTask()` still returned `ok: true` and broadcast phase completion. | The return value of `complete()` was ignored. | Re-check live ownership before updating units; reject the result, keep the new owner's task and clear only the stale assignment. | `tests/excavation-exec.test.js` — a preempted completion returns `completion rejected`, task stays owned by the other bot. |
+| 60.5 | P2 | Paused excavation | A paused excavation with a claimed task still moved the bot to the region and carved the access staircase before waiting, because setup ran before the first pause check. | `ExcavationExecutor.run()` checked pause state only in the layer/dispatch loops. | Wait before access carving, again before the layer walk, and continue through the existing pause checks. | `tests/excavation-exec.test.js` — no movement/dig while paused; resume completes and the world changes. |
+| 60.6 | P2 | Verifier exception | A block read that threw during `verifyRegion()` rejected `executeTask()` and left the board task `ACTIVE`/`CLAIMED` forever. | The verifier call was outside the error path. | Convert the throw into the normal retry failure, clear the stale assignment and record `verification_error`; the whole-site verifier also ends `INCOMPLETE` instead of `VERIFYING`. | `tests/excavation-exec.test.js` — thrown verifier leaves `PENDING`, no claim, reason recorded, one fewer lock/region. |
+| 60.7 | P2 | Documentation truth | README opened with “Ten autonomous Minecraft bots”, listed five retired usernames in the fixed roster, rotated “ten accounts”, and `.mc-auth.example.json` contained all ten old names while `config.BOT_NAMES` is five. | Documentation/example credentials outlived the roster reduction. | Publish exactly the five configured names in README and the credential example; mark the ten-bot chunk measurements as historical. | `tests/readme-consistency.test.js` — README roster equals `BOT_NAMES`; example credential keys equal `BOT_NAMES`. |
+
+Remaining observations: multi-excavation operation still shares one coordinator
+assignment slot per bot (only one active task per bot is normal), and the live
+Paper server remains unverified from this environment.

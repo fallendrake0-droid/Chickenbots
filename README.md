@@ -1,6 +1,6 @@
 # Chickenbots V6
 
-Ten autonomous Minecraft bots that survive, prepare a real site, run materials and warehouse
+Five autonomous Minecraft bots that survive, prepare a real site, run materials and warehouse
 logistics, light and secure the ground, then build a validated schematic on a vanilla **Overworld**
 server. V6 adds a complete five-bot combat engine — PvE threat profiles, explicit-only PvP,
 weapon/armour evaluation, offhand totems, consumables, team roles, focus fire, rescue and retreat —
@@ -10,7 +10,6 @@ runtime; the optional AI hook exists as a disabled flag.
 
 ```
 roster (fixed):  ________   10101000   01010100   11001100   00110000
-                 11101000   11101010   10001000   11001010   11101001
 server:          EmpiSMP.aternos.me:32990   (MC_VERSION=auto, ViaVersion/ViaBackwards friendly)
 dashboard:       http://127.0.0.1:3000      (loopback by default; preview opts into 0.0.0.0)
 ```
@@ -457,7 +456,7 @@ All values can be set in `.env` or the environment. Defaults matter and are pres
 | `MC_RECONNECT_JITTER_MS` | `4000` | jitter added to reconnect attempts so five bots do not retry together |
 | `MC_DNS_TIMEOUT_MS` | `10000` | DNS preflight budget, timed separately from TCP and reported as its own stage |
 | `MC_CONNECT_TIMEOUT_MS` | `45000` | TCP connect stage timeout, measured from the socket attempt |
-| `MC_VIEW_DISTANCE` | `2` | requested chunk radius: an integer 2–32, or `tiny` (6), `short` (8), `normal` (10), `far` (12). Ten bots at 6 kept 1,690 chunk columns in one process and froze the event loop for 26s, so an old env value is logged and capped by `MC_VIEW_DISTANCE_MAX` |
+| `MC_VIEW_DISTANCE` | `2` | requested chunk radius: an integer 2–32, or `tiny` (6), `short` (8), `normal` (10), `far` (12). Ten clients in an earlier ten-bot build at 6 kept 1,690 chunk columns in one process and froze the event loop for 26s, so an old env value is logged and capped by `MC_VIEW_DISTANCE_MAX` |
 | `MC_VIEW_DISTANCE_MAX` | `2` | hard cap for the effective radius. Raise it only after the Connections page shows the host can absorb the chunk burst; a five-bot process is the constraint, not one bot |
 | `AUTONOMY_WARMUP_MS` | `20000` | live delay after every configured bot (`config.team.names`) is ready before any pathfinder starts, so the spawn chunk burst finishes first. Simulation and unit tests skip it |
 | `AUTONOMY_AUTO_PLAN` | `false` | create the survival-base objective automatically. Off by default so a fresh launch has an empty task board and idle bots; enable at runtime with `team plan on` or set `true` to plan from the first tick |
@@ -506,7 +505,7 @@ All values can be set in `.env` or the environment. Defaults matter and are pres
 **Credential note.** Earlier revisions of this repository contained a literal demo password in
 `src/config.js`, `.env.example` and this README. It has been removed from the current tree; no value is
 reproduced here. Treat that historical value as compromised, rotate the Minecraft/AuthMe password for
-the ten accounts, and keep the new value only in an untracked `.env`. `npm run check:secrets` fails if
+the five accounts, and keep the new value only in an untracked `.env`. `npm run check:secrets` fails if
 a credential-shaped value or the old demo value is committed again.
 
 The five usernames are frozen in `src/config.js`. `RealBot` throws if asked to construct any other
@@ -918,7 +917,7 @@ commissioning.
   synchronous `zlib.unzipSync`; Chickenbots replaces that transform with async `zlib.unzip` as the
   library loads, and the inbound socket yields between kernel reads (`MC_INBOUND_YIELD=true`).
   Decompression is not the only cost, though: parsing a chunk column and applying its block updates
-  is still synchronous. Ten bots at `tiny` (6) held 1,690 columns and froze the loop for 26s in the
+  is still synchronous. The earlier ten-bot build at `tiny` (6) held 1,690 columns and froze the loop for 26s in the
   03:18 live run, after which the server dropped four sessions with `EPIPE` and one with
   `invalid_player_movement`. The default is therefore `MC_VIEW_DISTANCE=2` (25 columns per bot).
   An explicit `MC_VIEW_DISTANCE=tiny` from an older `.env` is capped by
