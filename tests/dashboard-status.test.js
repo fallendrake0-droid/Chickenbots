@@ -289,3 +289,27 @@ test('a failed task in a completed objective does not raise a permanent fleet al
     await runtime.shutdown('test complete');
   }
 });
+test('world-view API awaits the real bounded snapshot and refuses stale selected bots', async () => {
+  const runtime = await createRuntime({ simulate: true, dashboard: false });
+  const dash = createDashboard(runtime.services, { port: 0, host: '127.0.0.1' });
+  try {
+    const { port } = await dash.start();
+    const response = await request(port, '/api/world?bot=________&radius=4&height=8');
+    assert.equal(response.status, 200);
+    assert.equal(response.body.ok, true);
+    assert.equal(response.body.bot, '________');
+    assert.ok(response.body.scan.blockLookups <= response.body.scan.maxBlockLookups);
+    assert.match(String(response.headers['cache-control']), /no-store/);
+
+    const selected = runtime.bots.get('________');
+    selected.connected = false;
+    selected.spawned = false;
+    const offline = await request(port, '/api/world?bot=________&radius=4&height=8');
+    assert.equal(offline.status, 200);
+    assert.equal(offline.body.ok, false);
+    assert.equal(offline.body.code, 'BOT_OFFLINE');
+  } finally {
+    await dash.stop();
+    await runtime.shutdown('world-view API test');
+  }
+});
