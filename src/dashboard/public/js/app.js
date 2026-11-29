@@ -1004,6 +1004,9 @@ function start() {
     else if (kind === 'state' || kind === 'connection' || kind === 'init' || kind === 'commands' || kind === 'notifications') scheduleRender();
     else if (kind === 'manifest' || kind === 'manifest-sync') scheduleRender();
     else if (kind === 'prefs') scheduleRender();
+    // The Live World page owns its own world-triggered refetch. Other pages
+    // (Overview) still need a morph when a new world delta lands.
+    else if (kind === 'world' && (!currentRoute || currentRoute.key !== 'world')) scheduleRender();
   });
   window.addEventListener('hashchange', () => render({ routeChange: true, force: true }));
   document.addEventListener('app:rerender', () => render({ force: true }));

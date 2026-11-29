@@ -10,7 +10,7 @@ const { statusSnapshot } = require('../runtimeState');
 const { toSpongeSchematic, toJSON } = require('../schematics/format');
 const { exportSchematic } = require('../building/schematicIO');
 const logStore = require('../logStore');
-const { worldSnapshot } = require('./worldView');
+const { worldSnapshot, worldPulse } = require('./worldView');
 const { buildInfo, buildUptimeMs } = require('./buildInfo');
 const { buildManifest, availabilityFacts, commandEnvelope } = require('../commands/manifest');
 const { createJobStore } = require('../commands/jobs');
@@ -252,6 +252,7 @@ function createDashboard(services, { port = config.dashboard.port, host = config
   };
   const eventClients = new Set();
   let eventTimer = null;
+  let lastWorldPulseRevision = null;
   const startEventTimer = () => {
     if (eventTimer) return;
     // Two seconds keeps the browser close to the real connection state without
@@ -260,8 +261,14 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     eventTimer = setInterval(() => {
       if (!eventClients.size) return;
       let payload;
+      let worldPayload = null;
       try {
         payload = `event: state\ndata: ${JSON.stringify(snapshot())}\n\n`;
+        const pulse = worldPulse(services);
+        if (pulse.revision !== lastWorldPulseRevision) {
+          lastWorldPulseRevision = pulse.revision;
+          worldPayload = `event: world\ndata: ${JSON.stringify(pulse)}\n\n`;
+        }
       } catch (err) {
         // A status-assembly bug must not take down the process or leave the
         // browser showing the previous (possibly all-online) frame.
@@ -278,6 +285,7 @@ function createDashboard(services, { port = config.dashboard.port, host = config
             continue;
           }
           client.write(payload);
+          if (worldPayload) client.write(worldPayload);
         } catch (_) { eventClients.delete(client); }
       }
     }, 2000);
@@ -300,6 +308,27 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     bucket.count++;
     buckets.set(ip, bucket);
     if (bucket.count > 120) return res.status(429).json({ ok: false, error: 'rate limit exceeded; try again shortly' });
+    return next();
+  };
+  // The world scanner is the most expensive read path. Give it its own
+  // bounded bucket so a polling client cannot consume the command quota, and
+  // so a hostile loop cannot pin the scanner without an explicit 429.
+  const worldBuckets = new Map();
+  const worldRateLimit = (req, res, next) => {
+    const now = Date.now();
+    const ip = req.ip || req.socket.remoteAddress || 'local';
+    if (worldBuckets.size > 1024) {
+      for (const [key, entry] of worldBuckets) if (entry.resetAt <= now) worldBuckets.delete(key);
+      if (worldBuckets.size > 4096) worldBuckets.clear();
+    }
+    const bucket = worldBuckets.get(ip) || { count: 0, resetAt: now + 60000 };
+    if (now > bucket.resetAt) { bucket.count = 0; bucket.resetAt = now + 60000; }
+    bucket.count++;
+    worldBuckets.set(ip, bucket);
+    if (bucket.count > 120) {
+      res.setHeader('Retry-After', '60');
+      return res.status(429).json({ ok: false, code: 'WORLD_RATE_LIMITED', error: 'world view rate limit exceeded; try again shortly' });
+    }
     return next();
   };
   const sameOrigin = (req, res, next) => {
@@ -448,20 +477,34 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     }
   });
 
-  app.get('/api/world', (req, res) => {
+  app.get('/api/world', worldRateLimit, async (req, res) => {
+    // A world snapshot is dynamic observation data. It must never be cached as
+    // a static asset by a browser, CDN or preview proxy.
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    const controller = new AbortController();
+    req.on('close', () => controller.abort());
     try {
-      const result = worldSnapshot(services, {
+      const result = await worldSnapshot(services, {
         bot: req.query.bot,
         x: req.query.x,
         y: req.query.y,
         z: req.query.z,
         radius: req.query.radius,
-        height: req.query.height
+        height: req.query.height,
+        mode: req.query.mode,
+        signal: controller.signal
       });
-      res.json(result);
+      if (controller.signal.aborted) return;
+      if (result && result.ok === false && result.code === 'WORLD_BUSY') {
+        res.setHeader('Retry-After', '1');
+        return res.status(503).json(result);
+      }
+      return res.json(result);
     } catch (err) {
+      if (err.code === 'ABORTED' || controller.signal.aborted) return;
       services.logger?.warn(`world view failed: ${err.message}`);
-      res.status(500).json({ ok: false, error: err.message });
+      return res.status(500).json({ ok: false, code: 'WORLD_VIEW_FAILED', error: err.message });
     }
   });
 
@@ -920,11 +963,19 @@ function createDashboard(services, { port = config.dashboard.port, host = config
       'X-Accel-Buffering': 'no'
     });
     res.write('retry: 3000\n\n');
+    // The state and world channels are independent: a snapshot failure must
+    // not take the terrain pulse down with it (or vice versa).
     try {
       res.write(`event: state\ndata: ${JSON.stringify(snapshot())}\n\n`);
     } catch (err) {
-      res.end(`event: error\ndata: ${JSON.stringify({ error: 'state snapshot failed' })}\n\n`);
-      return;
+      res.write(`event: error\ndata: ${JSON.stringify({ error: 'state snapshot failed' })}\n\n`);
+    }
+    try {
+      const pulse = worldPulse(services);
+      lastWorldPulseRevision = pulse.revision;
+      res.write(`event: world\ndata: ${JSON.stringify(pulse)}\n\n`);
+    } catch (err) {
+      res.write(`event: error\ndata: ${JSON.stringify({ error: 'world pulse failed' })}\n\n`);
     }
     eventClients.add(res);
     startEventTimer();

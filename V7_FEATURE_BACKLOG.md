@@ -1,8 +1,10 @@
 # Chickenbots V7.0 feature backlog
 
-**Status:** planning only. Nothing in this file is implemented or claimed for
-V6.1. V6.1 is a bug-fix release; this backlog is the input to V7.0 after the V6.1
-release gate passes.
+**Status:** F1–F7 are planning only. The Live World dashboard view is
+implemented on the working branch and documented in
+`V7_LIVE_WORLD_REPORT.md`; it is not a V6.1 claim and is not released. V6.1 is a
+bug-fix release; this backlog remains the input to V7.0 after the V6.1 release
+gate passes.
 
 The backlog is deliberately separate from `BUG_LEDGER.md`. A bug fix must have a
 root cause and regression test. A feature below needs a design, explicit

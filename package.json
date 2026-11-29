@@ -11,6 +11,8 @@
     "start": "node src/index.js",
     "cli": "node src/cli.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
+    "test:world": "node --test --test-concurrency=1 tests/world-view.test.js tests/world-view-fuzz.test.js tests/dashboard-math.test.js tests/world-page.test.js",
+    "bench:world": "node scripts/bench-world-view.js --duration 600 --interval 5000",
     "lint": "node scripts/lint.js",
     "validate": "node scripts/validate-all.js",
     "deploy:check": "node scripts/deploy-check.js",

@@ -235,6 +235,12 @@ class RealBot extends BotAdapter {
     this.retryPaused = false;
     this.movementKickStrikes = 0;
     this._blockCache = new Map();
+    // Live-world bookkeeping. This is intentionally separate from _blockCache:
+    // the viewer needs a cheap monotonic terrain revision plus per-chunk load
+    // truth, not thousands of cached block objects.
+    this._worldRevision = 0;
+    this._chunkStates = new Map();
+    this._worldEvents = [];
     this._inventoryDirty = false;
     this._lastHealth = undefined;
     this._lastTotemCount = 0;
@@ -1310,6 +1316,8 @@ class RealBot extends BotAdapter {
       // A first spawn or respawn can change dimension / load a fresh set of
       // columns. Nothing cached from the previous spawn is safe to reuse.
       this._blockCache.clear();
+      this._chunkStates.clear();
+      this._recordWorldChange('spawn', { respawned, dimension: this.dimension });
       this._syncInventory();
       this.stageTimings.spawnMs = this.loginAt ? this.spawnAt - this.loginAt : this.spawnAt - this.connectStartedAt;
       this.connection.event('spawn', `position=${this.position.x},${this.position.y},${this.position.z} respawned=${respawned}`);
@@ -1328,19 +1336,30 @@ class RealBot extends BotAdapter {
       const position = (newBlock && newBlock.position) || (oldBlock && oldBlock.position);
       if (position) this._invalidateBlock(position);
       else this._blockCache.clear();
+      this._recordWorldChange('block', position ? { x: position.x, y: position.y, z: position.z } : null);
     });
     bot.on('chunkColumnLoad', (point) => {
       if (!owns()) return;
       this._invalidateColumn(point);
+      if (point) this._rememberChunk(Math.floor(Number(point.x) / 16), Math.floor(Number(point.z) / 16), true, 'load');
+      this._recordWorldChange('chunk-load', point ? { x: point.x, z: point.z } : null);
     });
     bot.on('chunkColumnUnload', (point) => {
       if (!owns()) return;
       this._invalidateColumn(point);
+      if (point) this._rememberChunk(Math.floor(Number(point.x) / 16), Math.floor(Number(point.z) / 16), false, 'unload');
+      this._recordWorldChange('chunk-unload', point ? { x: point.x, z: point.z } : null);
     });
     bot.on('game', () => {
       if (!owns()) return;
       // Dimension changes reuse the same coordinates for different terrain.
+      // Update the adapter-visible dimension before clearing chunk evidence so
+      // an in-flight viewer request cannot label nether chunks as overworld.
+      const nextDimension = this.bot && this.bot.game ? this.bot.game.dimension : null;
+      if (nextDimension) this.dimension = nextDimension;
       this._blockCache.clear();
+      this._chunkStates.clear();
+      this._recordWorldChange('dimension', nextDimension);
     });
     bot.on('forcedMove', () => {
       if (this.bot !== bot) return;
@@ -2242,6 +2261,47 @@ class RealBot extends BotAdapter {
 
   get players() { return this.bot && this.bot.players ? this.bot.players : null; }
 
+  /** Mineflayer's game/dimension facts, without exposing the socket itself. */
+  get game() { return this.bot && this.bot.game ? this.bot.game : null; }
+
+  get worldRevision() { return Number(this._worldRevision) || 0; }
+
+  _recordWorldChange(kind, detail = null) {
+    this._worldRevision += 1;
+    this._worldEvents.push({ at: this.now(), revision: this._worldRevision, kind, detail });
+    if (this._worldEvents.length > 64) this._worldEvents.shift();
+  }
+
+  _rememberChunk(cx, cz, loaded, source = 'event') {
+    const key = `${cx},${cz}`;
+    this._chunkStates.delete(key);
+    this._chunkStates.set(key, {
+      x: cx, z: cz, loaded: Boolean(loaded), source,
+      dimension: this.dimension || 'overworld', observedAt: this.now()
+    });
+    while (this._chunkStates.size > 2048) this._chunkStates.delete(this._chunkStates.keys().next().value);
+  }
+
+  /** Chunk load/unload truth for the live viewer. */
+  chunkStateAt(x, z) {
+    const cx = Math.floor(Number(x) / 16);
+    const cz = Math.floor(Number(z) / 16);
+    if (!Number.isFinite(cx) || !Number.isFinite(cz)) return { x: 0, z: 0, loaded: false, source: 'invalid', dimension: this.dimension };
+    const key = `${cx},${cz}`;
+    const remembered = this._chunkStates.get(key);
+    let column = null;
+    try {
+      if (this.bot && this.bot.world && typeof this.bot.world.getColumn === 'function') column = this.bot.world.getColumn(cx, cz);
+    } catch (_) { column = null; }
+    const loaded = Boolean(column) || Boolean(remembered && remembered.loaded);
+    return {
+      x: cx, z: cz, loaded,
+      source: remembered ? remembered.source : (column ? 'column' : 'unobserved'),
+      dimension: this.dimension || 'overworld',
+      observedAt: remembered ? remembered.observedAt : (column ? this.now() : null)
+    };
+  }
+
   get serverPlayerListed() {
     if (this.bot && this.bot.players && this.bot.players[this.name]) return true;
     return Boolean(this.bot && this.bot.entity);
@@ -2276,7 +2336,39 @@ class RealBot extends BotAdapter {
        * seconds on the live server.
        */
       blockNameAt(x, y, z) {
-        const block = self._blockAt({ x, y, z });
+        // Read the section palette directly. `blockAt` creates a Block object
+        // with properties and a state id for every coordinate; a bounded
+        // viewer scan performs tens of thousands of reads and the shared
+        // 4,000-entry block cache would thrash. This path is read-only and
+        // returns null for an unloaded chunk instead of inventing air.
+        const bx = Math.floor(Number(x));
+        const by = Math.floor(Number(y));
+        const bz = Math.floor(Number(z));
+        if (![bx, by, bz].every(Number.isFinite)) return null;
+        try {
+          const world = self.bot && self.bot.world;
+          if (world && typeof world.getColumn === 'function') {
+            const column = world.getColumn(Math.floor(bx / 16), Math.floor(bz / 16));
+            if (!column) return null;
+            if (typeof column.getBlockStateId === 'function') {
+              // A loaded column can still have an absent section (for example a
+              // height-limited world or a partially streamed 1.18 chunk).
+              // prismarine-chunk reports state 0 for that case, which is
+              // indistinguishable from air, so check the section first and
+              // return null (unknown) rather than inventing air.
+              const minY = Number.isFinite(Number(column.minY)) ? Number(column.minY) : 0;
+              const section = Array.isArray(column.sections) ? column.sections[(by - minY) >> 4] : null;
+              if (!section) return null;
+              const stateId = column.getBlockStateId({ x: bx & 15, y: by, z: bz & 15 });
+              const definition = self.bot.registry && self.bot.registry.blocksByStateId
+                ? self.bot.registry.blocksByStateId[stateId]
+                : null;
+              if (definition) return definition.name;
+              return null;
+            }
+          }
+        } catch (_) { return null; }
+        const block = self._blockAt({ x: bx, y: by, z: bz });
         return block ? block.name : null;
       },
       /**

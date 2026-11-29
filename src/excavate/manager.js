@@ -159,8 +159,10 @@ class ExcavationManager {
     const assignment = assignRegions(uses, botNames, { supervisor, includeSupervisor: Boolean(opts.team) });
     plan.assignments = assignment.assignments;
 
+    this.seq += 1;
     const excavation = {
-      id: `excavation-${++this.seq}-${crypto.randomBytes(2).toString('hex')}`,
+      id: `excavation-${this.seq}-${crypto.randomBytes(2).toString('hex')}`,
+      sequence: this.seq,
       planId: plan.id,
       plan,
       dimension: plan.dimension || opts.dimension || null,
@@ -245,7 +247,10 @@ class ExcavationManager {
   get(id = null) {
     if (id) return this.excavations.get(id) || null;
     const active = [...this.excavations.values()].filter((e) => ['ACTIVE', 'PAUSED', 'VERIFYING', 'INCOMPLETE'].includes(e.status));
-    return active.sort((a, b) => b.createdAt - a.createdAt)[0] || null;
+    // Two starts can share a millisecond. Break that tie by the monotonic
+    // sequence so `get()` always returns the newest excavation, not whichever
+    // Map insertion happened to come first.
+    return active.sort((a, b) => (b.createdAt - a.createdAt) || ((b.sequence || 0) - (a.sequence || 0)))[0] || null;
   }
 
   list() { return [...this.excavations.values()].map((e) => this._summary(e)); }

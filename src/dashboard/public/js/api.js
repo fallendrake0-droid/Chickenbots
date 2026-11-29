@@ -8,9 +8,14 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = 'GET', body = null, headers = null, timeoutMs = 25000 } = {}) {
+async function request(path, { method = 'GET', body = null, headers = null, timeoutMs = 25000, signal = null } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const abortFromCaller = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', abortFromCaller, { once: true });
+  }
   try {
     const response = await fetch(path, {
       method,
@@ -38,11 +43,15 @@ async function request(path, { method = 'GET', body = null, headers = null, time
     }
     return payload;
   } catch (err) {
-    if (err.name === 'AbortError') throw new ApiError('request timed out', { code: 'TIMEOUT' });
+    if (err.name === 'AbortError') {
+      if (signal && signal.aborted) throw new ApiError('request cancelled', { code: 'ABORTED' });
+      throw new ApiError('request timed out', { code: 'TIMEOUT' });
+    }
     if (err instanceof ApiError) throw err;
     throw new ApiError(err.message || 'network error', { code: 'NETWORK' });
   } finally {
     clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', abortFromCaller);
   }
 }
 
@@ -78,12 +87,16 @@ export const api = {
     return request(`/api/logs?${query.toString()}`, { timeoutMs: 10000 });
   },
   settings: () => request('/api/settings'),
-  world: ({ bot = null, radius = 20, height = null } = {}) => {
+  world: ({ bot = null, radius = 20, height = null, mode = null, x = null, y = null, z = null, signal = null } = {}) => {
     const query = new URLSearchParams();
     if (bot) query.set('bot', bot);
     if (radius) query.set('radius', String(radius));
     if (height) query.set('height', String(height));
-    return request(`/api/world?${query.toString()}`, { timeoutMs: 20000 });
+    if (mode) query.set('mode', mode);
+    if (x !== null && y !== null && z !== null) {
+      query.set('x', String(x)); query.set('y', String(y)); query.set('z', String(z));
+    }
+    return request(`/api/world?${query.toString()}`, { timeoutMs: 30000, signal });
   },
   schematics: (params = {}) => {
     const query = new URLSearchParams();

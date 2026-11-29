@@ -50,6 +50,7 @@ export const state = {
   logSeq: 0,
   logStats: null,
   samples: [],
+  worldEvent: null,
   connection: 'connecting',
   connectionDetail: 'Connecting to the operations service…',
   lastStateAt: 0,
@@ -237,6 +238,14 @@ function connectEvents() {
   }
   setConnection(reconnectAttempts ? 'reconnecting' : 'connecting', reconnectAttempts ? 'Reconnecting to the live state stream…' : 'Opening live state stream…');
   eventSource = new EventSource('/api/events');
+  eventSource.addEventListener('world', (event) => {
+    try {
+      state.worldEvent = JSON.parse(event.data);
+      emit('world');
+    } catch (err) {
+      console.error('bad world event', err);
+    }
+  });
   eventSource.addEventListener('state', (event) => {
     try {
       applySnapshot(JSON.parse(event.data));

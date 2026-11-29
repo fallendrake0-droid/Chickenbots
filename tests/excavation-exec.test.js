@@ -549,6 +549,9 @@ test('manual verification refuses to read through a bot in the wrong dimension',
 
 test('an INCOMPLETE site does not wedge every future excavation start', () => {
   const { world, coordinator, manager } = setup();
+  // Both starts share a timestamp: `get()` must still pick the newer one by
+  // sequence instead of relying on Map insertion order.
+  manager.now = () => 1000;
   const first = manager.start({
     mode: 'AT', origin: { x: 0, y: 58, z: 0 }, width: 4, length: 4, depth: 2,
     blockAt: (p) => world.getBlock(p), confirm: true
@@ -571,5 +574,6 @@ test('an INCOMPLETE site does not wedge every future excavation start', () => {
   });
   assert.equal(second.ok, true, JSON.stringify(second));
   assert.notEqual(second.excavation.id, first.excavation.id);
+  assert.ok(second.excavation.sequence > first.excavation.sequence);
   assert.equal(manager.get().id, second.excavation.id);
 });

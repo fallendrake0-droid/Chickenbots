@@ -86,6 +86,27 @@ class BotAdapter {
   get time() { return { timeOfDay: this.world ? this.world.time : 0, day: 1 }; }
   get entities() { return this.world ? this.world.entities : []; }
 
+  /**
+   * Monotonic terrain revision. RealBot increments it on block updates, chunk
+   * load/unload and dimension changes; MockWorld increments it on edits. A
+   * viewer cache uses this instead of rescanning identical terrain.
+   */
+  get worldRevision() {
+    if (this.world && Number.isFinite(Number(this.world.revision))) return Number(this.world.revision);
+    return Number(this._worldRevision) || 0;
+  }
+
+  /**
+   * Chunk availability for the world viewer. Adapters without a chunk API
+   * report `assumed` rather than pretending an unloaded chunk was observed.
+   */
+  chunkStateAt(x, z) {
+    const cx = Math.floor(Number(x) / 16);
+    const cz = Math.floor(Number(z) / 16);
+    if (!Number.isFinite(cx) || !Number.isFinite(cz)) return { x: 0, z: 0, loaded: false, source: 'invalid' };
+    return { x: cx, z: cz, loaded: true, source: 'assumed', dimension: this.dimension || 'overworld', observedAt: Date.now() };
+  }
+
   getBlock(pos) { throw new Error('getBlock not implemented'); }
   blockAt(pos) { return this.getBlock(pos); }
 
@@ -225,6 +246,7 @@ class BotAdapter {
       position: { ...this.position },
       yaw: this.yaw,
       dimension: this.dimension,
+      worldRevision: this.worldRevision,
       inventory: { ...this.inventory },
       equipment: { ...this.equipment },
       armor: this.armorPoints(),

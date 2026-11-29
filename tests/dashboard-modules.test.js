@@ -65,3 +65,17 @@ test('app.js is the only boot module and the shell has a mount point', () => {
   const app = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
   assert.match(app, /^start\(\);$/m);
 });
+
+test('world deltas refresh other pages while the live world page owns its own refetch', () => {
+  const app = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  assert.match(app, /kind\s*===\s*'world'\s*&&\s*\(!currentRoute\s*\|\|\s*currentRoute\.key\s*!==\s*'world'\)/, 'app.js must forward world deltas off the world route');
+  const world = fs.readFileSync(path.join(ROOT, 'pages', 'world.js'), 'utf8');
+  assert.match(world, /if \(kind === 'world'\) onWorldPulse\(\)/, 'the world page must handle its own world deltas');
+});
+
+test('the renderer imports shared geometry instead of keeping a duplicate copy', () => {
+  const viewer = fs.readFileSync(path.join(ROOT, 'viewer3d.js'), 'utf8');
+  assert.match(viewer, /from '\.\/viewerGeometry\.js'/, 'viewer3d must import viewerGeometry');
+  assert.doesNotMatch(viewer, /function pushVertex\(/, 'vertex packing must live in viewerGeometry only');
+  assert.doesNotMatch(viewer, /function rebuildTerrain\(\) \{\s*const palette = paletteMap/, 'terrain building must live in viewerGeometry only');
+});

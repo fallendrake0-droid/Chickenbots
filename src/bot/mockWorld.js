@@ -88,6 +88,9 @@ class MockWorld {
     this.time = 1000; // morning
     this.dayLength = dayLength;
     this.edits = { dug: 0, placed: 0 };
+    // Monotonic terrain revision for the live viewer and any cache that must
+    // be invalidated by a real block edit, including crop growth.
+    this.revision = 1;
     this.huts = [
       { min: { x: 8, y: 0, z: 8 }, max: { x: 15, y: 0, z: 15 } }
     ];
@@ -304,6 +307,7 @@ class MockWorld {
       if (!before || before.name === 'air') this.edits.placed++;
     }
     this._scanCache.clear();
+    this.revision++;
     return true;
   }
 
@@ -350,6 +354,7 @@ class MockWorld {
     }
     for (const addition of additions) this.setBlock(addition.pos, addition.name);
     this._scanCache.clear();
+    if (grown || fruits) this.revision++;
     return { ok: true, ticks: step, grown, fruits };
   }
 
@@ -371,6 +376,7 @@ class MockWorld {
       createdAt: this.time
     };
     this.entities.push(entity);
+    this.revision++;
     return entity;
   }
 
@@ -378,6 +384,7 @@ class MockWorld {
     const idx = this.entities.findIndex((e) => e.id === id);
     if (idx === -1) return false;
     this.entities.splice(idx, 1);
+    this.revision++;
     return true;
   }
 
