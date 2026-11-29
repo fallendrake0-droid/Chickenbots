@@ -91,9 +91,11 @@ an unexplained transient, not as a proven fix.
 
 ## Live local evidence
 
-Build served by the restarted simulator:
-
-`6.1.0+eb21f85.fd5d0bcf4738.a300e4173873`
+Build served by the restarted simulator: appVersion **6.1.0**, frontend hash
+`fd5d0bcf4738`, backend hash `a300e4173873`. The short git component reported
+during the run was `eb21f85`; committing this report changes only the short git
+component, not the frontend/backend hashes. The durable release identity is the
+version `6.1.0` and the tag `v6.1.0`.
 
 Scripted local HTTP run at `http://127.0.0.1:4180`:
 
