@@ -17,7 +17,11 @@ const view = {
   stats: null,
   root: null,
   timer: null,
-  pendingFetch: false
+  pendingFetch: false,
+  active: false,
+  stale: false,
+  fetchGeneration: 0,
+  visibilityHandler: null
 };
 
 function onlineBots() {
@@ -76,7 +80,7 @@ export const worldPage = {
               <div class="row gap-2 world-controls">
                 <label class="field-label" for="world-bot">Centre</label>
                 <select class="select select--sm" id="world-bot" data-world-bot-select>
-                  ${names.map((name) => `<option value="${esc(name)}"${name === selected ? ' selected' : ''}>${esc(name)}${onlineBots().some((bot) => bot.name === name) ? '' : ' (offline)'}</option>`).join('')}
+                  ${names.map((name) => { const online = onlineBots().some((bot) => bot.name === name); return `<option value="${esc(name)}"${name === selected ? ' selected' : ''}${online ? '' : ' disabled'}>${esc(name)}${online ? '' : ' (offline)'}</option>`; }).join('')}
                 </select>
                 <label class="field-label" for="world-radius">Radius</label>
                 <select class="select select--sm" id="world-radius" data-world-radius>
@@ -119,7 +123,7 @@ export const worldPage = {
                   const bot = bots().find((entry) => entry.name === name) || { name, online: false };
                   const rec = recoveryFor(name);
                   const task = bot.task || (bot.assignment && bot.assignment.label) || null;
-                  return `<button class="world-bot${name === selected ? ' is-active' : ''}" type="button" data-world-bot="${esc(name)}">
+                  return `<button class="world-bot${name === selected ? ' is-active' : ''}" type="button" data-world-bot="${esc(name)}"${bot.online ? '' : ' disabled aria-disabled="true"'}>
                     <span class="status-dot status-dot--${bot.online ? 'ok' : 'danger'}"></span>
                     <span class="world-bot-main"><strong>${esc(name)}</strong><span class="tiny muted">${bot.online ? `health ${num(bot.health)} · food ${num(bot.food)}` : 'offline'}</span></span>
                     ${rec && rec.state !== 'ACTIVE' ? badge(rec.state, rec.deathLoop ? 'danger' : 'warn') : ''}
@@ -129,7 +133,7 @@ export const worldPage = {
               </div>
             </section>
             <section class="card">
-              <div class="card-header"><div class="card-title">${icon('layers')} Snapshot</div><span class="badge badge--outline">${data ? 'real data' : 'no data'}</span></div>
+              <div class="card-header"><div class="card-title">${icon('layers')} Snapshot</div><span class="badge badge--outline">${view.stale ? 'stale snapshot' : data ? (data.source === 'simulation' ? 'simulation data' : 'live data') : 'waiting'}</span></div>
               <div class="card-body">
                 <div class="kv">
                   <div class="kv-row"><span class="kv-key">Dimension</span><span class="kv-value mono">${esc(data ? data.dimension : '—')}</span></div>
@@ -137,6 +141,8 @@ export const worldPage = {
                   <div class="kv-row"><span class="kv-key">Bot entities</span><span class="kv-value">${num(data ? data.counts.bots : 0)}</span></div>
                   <div class="kv-row"><span class="kv-key">Mobs / players</span><span class="kv-value">${num(data ? data.counts.entities : 0)}</span></div>
                   <div class="kv-row"><span class="kv-key">Fetch</span><span class="kv-value">${data ? `${num(data.ms || 0)} ms${data.cached ? ' (cached)' : ''}` : '—'}</span></div>
+                  <div class="kv-row"><span class="kv-key">Block reads</span><span class="kv-value">${data && data.scan ? `${num(data.scan.blockLookups)} / ${num(data.scan.maxBlockLookups)}` : '—'}</span></div>
+                  <div class="kv-row"><span class="kv-key">Vertical scan</span><span class="kv-value">${data ? `${num(data.height)} / ${num(data.requestedHeight || data.height)} blocks` : '—'}</span></div>
                 </div>
                 ${recovery && recovery.state !== 'ACTIVE' ? `<div class="callout callout--warn" style="margin-top:10px">${icon('alert')}<div><strong>Recovery ${esc(recovery.state)}.</strong> ${esc(recovery.reason)}${recovery.spawnSafety && recovery.spawnSafety.reasons && recovery.spawnSafety.reasons.length ? ` Spawn: ${esc(recovery.spawnSafety.reasons.join(', '))}.` : ''}</div></div>` : ''}
                 <div class="divider"></div>
@@ -154,7 +160,11 @@ export const worldPage = {
       </div>`;
   },
   mount(root) {
+    view.active = true;
+    view.fetchGeneration++;
     view.root = root;
+    view.visibilityHandler = () => { if (!document.hidden && view.active) fetchWorld(true); };
+    document.addEventListener('visibilitychange', view.visibilityHandler);
     const canvas = root.querySelector('#world-canvas');
     const overlay = root.querySelector('#world-overlay');
     if (canvas && !view.viewer) {
@@ -164,12 +174,7 @@ export const worldPage = {
           overlay,
           onSelect: (hit) => {
             if (hit.kind !== 'bot' || !hit.name) return;
-            view.selected = hit.name;
-            view.viewer.setSelected(hit.name);
-            for (const button of root.querySelectorAll('.world-bot[data-world-bot]')) button.classList.toggle('is-active', button.dataset.worldBot === hit.name);
-            const select = root.querySelector('[data-world-bot-select]');
-            if (select) select.value = hit.name;
-            fetchWorld(true);
+            selectBot(hit.name, root);
           },
           onStats: (stats) => updateStats(root, stats)
         });
@@ -178,9 +183,9 @@ export const worldPage = {
       }
     }
     const select = root.querySelector('[data-world-bot-select]');
-    if (select) select.addEventListener('change', () => { view.selected = select.value; view.viewer && view.viewer.setSelected(view.selected); fetchWorld(true); });
+    if (select) select.addEventListener('change', () => selectBot(select.value, root));
     const radius = root.querySelector('[data-world-radius]');
-    if (radius) radius.addEventListener('change', () => { view.radius = Number(radius.value) || 20; fetchWorld(true); });
+    if (radius) radius.addEventListener('change', () => { view.radius = Number(radius.value) || 20; view.fetchGeneration++; view.stale = Boolean(view.data); fetchWorld(true); });
     const follow = root.querySelector('[data-world-follow]');
     if (follow) follow.addEventListener('click', () => {
       view.follow = !view.follow;
@@ -200,28 +205,30 @@ export const worldPage = {
       else if (card.requestFullscreen) card.requestFullscreen().catch(() => null);
     });
     root.querySelectorAll('.world-bot[data-world-bot]').forEach((button) => button.addEventListener('click', () => {
-      view.selected = button.dataset.worldBot;
-      if (view.viewer) view.viewer.setSelected(view.selected);
-      const selectEl = root.querySelector('[data-world-bot-select]');
-      if (selectEl) selectEl.value = view.selected;
-      root.querySelectorAll('.world-bot').forEach((entry) => entry.classList.toggle('is-active', entry.dataset.worldBot === view.selected));
-      fetchWorld(true);
+      if (button.disabled) return;
+      selectBot(button.dataset.worldBot, root);
     }));
+    if (view.data && view.data.bot !== view.selected) view.data = null;
     if (view.data && view.viewer) {
       view.viewer.setData(view.data);
       view.viewer.setSelected(view.selected);
     }
     fetchWorld(true);
     if (view.timer) clearInterval(view.timer);
-    view.timer = setInterval(() => fetchWorld(false), 3000);
+    view.timer = setInterval(() => { if (!document.hidden) fetchWorld(false); }, 3500);
   },
   update(root) {
     view.root = root;
-    if (!view.viewer) return;
+    if (!view.viewer || !view.active || document.hidden) return;
     const now = Date.now();
-    if (!view.loading && now - view.lastFetch > 2200) fetchWorld(false);
+    if (!view.loading && now - view.lastFetch > 2800) fetchWorld(false);
   },
   unmount() {
+    view.active = false;
+    view.fetchGeneration++;
+    view.pendingFetch = false;
+    if (view.visibilityHandler) document.removeEventListener('visibilitychange', view.visibilityHandler);
+    view.visibilityHandler = null;
     if (view.timer) clearInterval(view.timer);
     view.timer = null;
     if (view.viewer) view.viewer.dispose();
@@ -230,36 +237,72 @@ export const worldPage = {
   }
 };
 
-async function fetchWorld(force) {
-  if (view.loading) {
-    // A click or select is an explicit request. If a background poll already
-    // owns the one in-flight request, remember it instead of dropping it.
-    if (force) view.pendingFetch = true;
-    return;
+function selectBot(name, root = view.root) {
+  if (!name || name === view.selected) return;
+  view.fetchGeneration++;
+  view.selected = name;
+  view.data = null;
+  view.stale = false;
+  view.error = null;
+  view.lastFetch = 0;
+  if (view.viewer) { view.viewer.setData(null); view.viewer.setSelected(name); }
+  if (root) {
+    const select = root.querySelector('[data-world-bot-select]');
+    if (select) select.value = name;
+    root.querySelectorAll('.world-bot[data-world-bot]').forEach((button) => button.classList.toggle('is-active', button.dataset.worldBot === name));
+    showError(null);
   }
-  if (!force && view.data && Date.now() - view.lastFetch < 2500) return;
+  fetchWorld(true);
+}
+
+async function fetchWorld(force) {
+  if (!view.active) return;
+  if (view.loading) { if (force) view.pendingFetch = true; return; }
+  if (!force && (document.hidden || (view.data && Date.now() - view.lastFetch < 2500))) return;
+  const generation = view.fetchGeneration;
+  const requestedBot = view.selected;
+  const requestedRadius = view.radius;
   view.loading = true;
   toggleLoading(true);
   try {
-    const payload = await api.world({ bot: view.selected, radius: view.radius });
+    const payload = await api.world({ bot: requestedBot, radius: requestedRadius });
+    if (!view.active || generation !== view.fetchGeneration) { view.pendingFetch = true; return; }
+    if (requestedBot !== view.selected || requestedRadius !== view.radius) { view.pendingFetch = true; return; }
+    if (!payload || payload.ok !== true) {
+      const error = new Error((payload && payload.error) || 'world endpoint returned no data');
+      error.code = payload && payload.code;
+      throw error;
+    }
+    if (requestedBot && payload.bot !== requestedBot) {
+      const error = new Error('world endpoint returned data for a different bot');
+      error.code = 'BOT_MISMATCH';
+      throw error;
+    }
     view.lastFetch = Date.now();
-    if (!payload || payload.ok !== true) throw new Error((payload && payload.error) || 'world endpoint returned no data');
     view.data = payload;
     view.error = null;
-    if (view.viewer) {
-      view.viewer.setData(payload);
-      view.viewer.setSelected(view.selected);
-    }
+    view.stale = false;
+    if (view.viewer) { view.viewer.setData(payload); view.viewer.setSelected(view.selected); }
     if (!view.selected && payload.bot) view.selected = payload.bot;
     updateHud(payload);
   } catch (err) {
+    if (!view.active || generation !== view.fetchGeneration) { view.pendingFetch = true; return; }
+    if (requestedBot !== view.selected || requestedRadius !== view.radius) { view.pendingFetch = true; return; }
     view.error = err.message || 'world request failed';
     view.lastFetch = Date.now();
+    const unavailable = ['BOT_OFFLINE', 'BOT_NOT_READY', 'BOT_NOT_FOUND', 'NO_BOT', 'NO_POSITION', 'BOT_MISMATCH'];
+    if (unavailable.includes(err.code)) {
+      view.data = null;
+      view.stale = false;
+      if (view.viewer) view.viewer.setData(null);
+    } else {
+      view.stale = Boolean(view.data);
+    }
     showError(view.error);
   } finally {
     view.loading = false;
     toggleLoading(false);
-    if (view.pendingFetch) {
+    if (view.pendingFetch && view.active) {
       view.pendingFetch = false;
       fetchWorld(true);
     }
