@@ -339,6 +339,22 @@ test('an emergency loses telemetry as UNCONFIRMED, never as confirmed safe', () 
   assert.match(em.get(emergency.id).resolution.reason, /outcome unknown/i);
 });
 
+test('a disconnected victim does not keep an emergency ACTIVE forever', () => {
+  let now = 0;
+  const em = new EmergencyManager({ now: () => now, ttlMs: 1000 });
+  em.report({ name: '10101000', connected: true, spawned: true, health: 3, food: 20, position: { x: 0, y: 64, z: 0 } });
+  const emergency = em.active()[0];
+  const disconnected = { name: '10101000', connected: false, spawned: false, health: 0, food: 0 };
+  now = 500;
+  assert.deepEqual(em.refresh([disconnected]), [], 'the TTL must still give a reconnect a chance');
+  assert.equal(em.get(emergency.id).status, 'ACTIVE');
+  now = 2000;
+  assert.deepEqual(em.refresh([disconnected]), [emergency.id]);
+  assert.equal(em.get(emergency.id).status, 'UNCONFIRMED');
+  assert.equal(em.get(emergency.id).resolution.confirmedSafe, false);
+  assert.match(em.get(emergency.id).resolution.reason, /disconnected|outcome unknown/i);
+});
+
 test('rescue plans do not send the whole team into danger', () => {
   const em = new EmergencyManager();
   const victim = { name: '10101000', health: 4, food: 10, position: { x: 0, y: 20, z: 0 } };
@@ -491,6 +507,32 @@ test('a resolved emergency releases its rescuer for allocation again', () => {
   assert.equal(third.assignments.some((row) => row.bot === rescuer && row.taskId === task.id), true);
 });
 
+
+test('a disconnected victim\'s emergency expires and frees its rescuer', () => {
+  const c = clock(1000000);
+  const coordinator = new TeamCoordinator({ autoPlan: false, now: c.now });
+  coordinator.enable();
+  const victim = '10101000';
+  BOT_NAMES.forEach((name, i) => coordinator.updateBot(name, {
+    connected: true, spawned: true, health: name === victim ? 4 : 20, food: 20,
+    position: { x: i * 3, y: 64, z: 0 }, inventory: { bread: 5, iron_sword: 1 },
+    equipment: { sword: 3, armor: 4 }, threats: 0, capabilities: ['mine']
+  }));
+  const first = coordinator.tick();
+  const dispatched = first.rescues.find((row) => row.responder);
+  assert.ok(dispatched, JSON.stringify(first));
+  const rescuer = dispatched.responder;
+
+  // The victim disappears. Its frozen state row remains in the coordinator
+  // until the ten-minute cleanup, so this must expire on the emergency TTL.
+  coordinator.setDisconnected(victim, 'test victim disconnect');
+  c.advance(91000);
+  const second = coordinator.tick();
+  assert.equal(coordinator.emergencies.active().length, 0, JSON.stringify(second));
+  assert.equal(coordinator.getRescue(rescuer), null, 'the rescuer must not stay reserved for a vanished victim');
+  assert.equal(second.rescuesCleared.some((row) => row.responder === rescuer), true);
+  assert.notEqual(coordinator.roles.get(rescuer), 'RESCUER');
+});
 
 test('a rescue is replanned when its responders become unavailable', () => {
   const c = clock(1000000);

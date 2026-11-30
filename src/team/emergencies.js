@@ -218,12 +218,20 @@ class EmergencyManager {
     const resolved = [];
     for (const emergency of this.active()) {
       const state = byName.get(emergency.bot);
-      if (!state) {
+      // A disconnected bot remains in coordinator state until the ten-minute
+      // cleanup, but its health/food snapshot is frozen at the disconnect
+      // value. Treating that stale snapshot as live telemetry kept the
+      // emergency ACTIVE indefinitely and held the rescuer out of allocation.
+      const offline = !state || state.connected === false || state.spawned === false;
+      if (offline) {
         if (this.now() - emergency.lastSeen > this.ttlMs) {
           // Losing telemetry is not evidence of safety. Keep the emergency in
           // the explicit UNCONFIRMED state so the dashboard does not report a
           // disconnected or invisible bot as rescued.
-          this.resolve(emergency.id, { confirmedSafe: false, reason: 'bot gone; outcome unknown' });
+          this.resolve(emergency.id, {
+            confirmedSafe: false,
+            reason: state ? 'bot disconnected; outcome unknown' : 'bot gone; outcome unknown'
+          });
           resolved.push(emergency.id);
         }
         continue;
