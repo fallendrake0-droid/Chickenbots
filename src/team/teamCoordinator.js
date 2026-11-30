@@ -225,6 +225,10 @@ class TeamCoordinator {
     }
     this.assignments.delete(name);
     this.rescues.delete(name);
+    // The published role must match the cleared work. Leaving MINER/RESCUER
+    // here survived a reconnect because the next tick only fills a missing
+    // role, so an idle bot kept claiming work it no longer held.
+    this.roles.set(name, 'IDLE');
     this.ledger.releaseOwner(name);
   }
 

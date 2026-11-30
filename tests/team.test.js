@@ -631,6 +631,22 @@ test('an expired claim never leaves a connected bot permanently assigned to unow
   }
 });
 
+test('a disconnected bot does not keep publishing a stale work role', () => {
+  const c = clock();
+  const board = new TaskBoard({ now: c.now });
+  const coordinator = new TeamCoordinator({ board, now: c.now });
+  coordinator.updateBot('________', {
+    connected: true, spawned: true, health: 20, food: 20,
+    position: { x: 0, y: 64, z: 0 }, inventory: {}, equipment: {}, capabilities: ['mine']
+  });
+  const task = board.addTask({ type: 'MINE_ORE' }).task;
+  assert.equal(coordinator.assignTask('________', task.id).ok, true);
+  assert.notEqual(coordinator.roles.get('________'), 'IDLE');
+  coordinator.setDisconnected('________', 'test disconnect');
+  assert.equal(coordinator.roles.get('________'), 'IDLE');
+  assert.equal(coordinator.getAssignment('________'), null);
+});
+
 test('disconnect releases live work without rewriting completed-task attribution', () => {
   const c = clock();
   const board = new TaskBoard({ now: c.now });
