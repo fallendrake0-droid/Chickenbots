@@ -246,7 +246,13 @@ class TaskBoard {
     if ([TASK_STATUS.COMPLETED, TASK_STATUS.CANCELLED, TASK_STATUS.FAILED].includes(task.status)) return { ok: false, error: `task ${task.status}` };
     // Repeated claims by the same owner are idempotent: re-acquiring the
     // resource locks would inflate their reentrancy count and leak them.
-    if (task.claimedBy === botId) return { ok: true, task, already: true };
+    // Renew the lease through heartbeat() instead. Returning `already` with an
+    // expired claimExpiresAt let the next expire() release a task the caller
+    // had just been told it still owned.
+    if (task.claimedBy === botId) {
+      this.heartbeat(taskId, botId);
+      return { ok: true, task, already: true, renewed: true };
+    }
     if (task.claimedBy && task.claimedBy !== botId) {
       if (!force) {
         this._noteWait(botId, `task:${taskId}`);
@@ -347,6 +353,10 @@ class TaskBoard {
   updateProgress(taskId, { current, target, note } = {}) {
     const task = this.tasks.get(taskId);
     if (!task) return null;
+    // A late action result must not rewrite a terminal row. Excavation already
+    // checks this before completing; BotActions and the builder did not, so a
+    // cancelled/finished task could show progress moving backwards afterwards.
+    if ([TASK_STATUS.COMPLETED, TASK_STATUS.CANCELLED, TASK_STATUS.FAILED].includes(task.status)) return task;
     if (current !== undefined) {
       const next = Number(current);
       if (!Number.isFinite(next)) return null;
@@ -557,7 +567,13 @@ class TaskBoard {
       // Expiry is authoritative. Keeping a reentrant lock forever because its
       // count is >1 was a real leak: a crashed bot that had re-acquired a lock
       // left every other bot blocked until a full restart.
-      if (lock.expiresAt <= at) this.locks.delete(key);
+      if (lock.expiresAt <= at) {
+        this.locks.delete(key);
+        // Wait entries describe a holder that is blocking an owner. Once the
+        // lock expires there is no such holder; keeping the key retained every
+        // contended lock name for the life of the process.
+        this.waiters.delete(key);
+      }
     }
     for (const [id, region] of [...this.regions]) {
       if (region.expiresAt <= at) this.regions.delete(id);

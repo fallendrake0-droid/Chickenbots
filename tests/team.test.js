@@ -112,6 +112,38 @@ test('task claims expire and become claimable again', () => {
   assert.equal(board.claim(task.id, '01010100').ok, true);
 });
 
+test('re-claiming after the lease expired renews ownership instead of returning a dead lease', () => {
+  const c = clock();
+  const board = new TaskBoard({ now: c.now, claimTtlMs: 1000 });
+  const { task } = board.addTask({ type: 'MINE_ORE' });
+  assert.equal(board.claim(task.id, '10101000').ok, true);
+  c.advance(1500);
+  const again = board.claim(task.id, '10101000');
+  assert.equal(again.ok, true);
+  assert.equal(again.already, true);
+  assert.equal(again.renewed, true);
+  assert.ok(board.getTask(task.id).claimExpiresAt > c.now(), 'the returned claim must have a live lease');
+  assert.equal(board.expire().length, 0, 'the renewed claim must not be expired by the next sweep');
+  assert.equal(board.getTask(task.id).claimedBy, '10101000');
+});
+
+test('late progress cannot rewrite terminal task units', () => {
+  const board = new TaskBoard();
+  const { task } = board.addTask({ type: 'MINE_ORE', units: { current: 0, target: 3 } });
+  board.claim(task.id, '10101000');
+  board.updateProgress(task.id, { current: 3 });
+  assert.equal(board.complete(task.id, { by: '10101000', verified: true }).ok, true);
+  board.updateProgress(task.id, { current: 0, target: 10 });
+  assert.equal(board.getTask(task.id).units.current, 3);
+  assert.equal(board.getTask(task.id).units.target, 3);
+  const cancelled = board.addTask({ type: 'CHOP_WOOD' }).task;
+  board.claim(cancelled.id, '01010100');
+  assert.equal(board.cancel(cancelled.id, 'test').ok, true);
+  board.updateProgress(cancelled.id, { current: 1, target: 5 });
+  assert.equal(board.getTask(cancelled.id).units.current, 0);
+  assert.equal(board.getTask(cancelled.id).units.target, 1);
+});
+
 test('dependencies gate task claims and objective progress follows real units', () => {
   const board = new TaskBoard();
   const obj = board.createObjective({ title: 'Base', progress: { current: 0, target: 2, unit: 'tasks' } });
@@ -184,6 +216,18 @@ test('dependency deadlocks are detected and broken by preemption', () => {
   const resolved = board.resolveDeadlocks();
   assert.ok(resolved.length >= 1);
   assert.equal(board.getTask(resolved[0].taskId).claimedBy, null);
+});
+
+test('an expired lock does not retain its waiters', () => {
+  const c = clock();
+  const board = new TaskBoard({ now: c.now, lockTtlMs: 100 });
+  assert.equal(board.acquireLock('chest:stale', '10101000').ok, true);
+  assert.equal(board.acquireLock('chest:stale', '01010100').ok, false);
+  assert.equal(board.waiters.get('chest:stale').has('01010100'), true);
+  c.advance(150);
+  board.expire();
+  assert.equal(board.isLocked('chest:stale'), false);
+  assert.equal(board.waiters.has('chest:stale'), false, 'an expired holder has no waiter relationship left');
 });
 
 test('mutual lock waits are detected as deadlocks', () => {
