@@ -224,6 +224,32 @@ class InventoryManager {
     return best;
   }
 
+  /**
+   * Run one container transfer and always close its window. A live Mineflayer
+   * window holds inventory listeners and a server-side open container; a
+   * thrown adapter call used to skip close() and leave that state behind.
+   * Preserve the original transfer error if close also fails.
+   */
+  async _runContainerTransfer(window, transfer) {
+    let result = null;
+    let remaining = null;
+    let failure = null;
+    try {
+      result = await transfer();
+      // Read before close(): a live mineflayer window is not readable afterwards.
+      remaining = window.items();
+    } catch (err) {
+      failure = err;
+    }
+    try {
+      await window.close();
+    } catch (err) {
+      if (!failure) failure = err;
+    }
+    if (failure) throw failure;
+    return { result, remaining };
+  }
+
   async deposit(itemName, count, position = null) {
     const storage = position ? { id: `manual:${position.x},${position.y},${position.z}`, position } : await this.findStorage();
     if (!storage) return { ok: false, error: 'no verified storage' };
@@ -231,10 +257,7 @@ class InventoryManager {
     if (!reach.ok) return { ok: false, error: reach.error };
     const window = await this.bot.openContainer(storage.position);
     if (!window.ok) return window;
-    const result = await window.deposit(itemName, count);
-    // Read before close(): a live mineflayer window is not readable afterwards.
-    const remaining = window.items();
-    await window.close();
+    const { result, remaining } = await this._runContainerTransfer(window, () => window.deposit(itemName, count));
     if (this.ledger) this.ledger.updateStorage(storage.id, { position: storage.position, counts: remaining });
     if (result.ok) this.stats.deposited += Number(result.count) || 0;
     return result;
@@ -247,9 +270,7 @@ class InventoryManager {
     if (!reach.ok) return { ok: false, error: reach.error };
     const window = await this.bot.openContainer(storage.position);
     if (!window.ok) return window;
-    const result = await window.withdraw(itemName, count);
-    const remaining = window.items();
-    await window.close();
+    const { result, remaining } = await this._runContainerTransfer(window, () => window.withdraw(itemName, count));
     if (this.ledger) this.ledger.updateStorage(storage.id, { position: storage.position, counts: remaining });
     if (result.ok) this.stats.withdrawn += Number(result.count) || 0;
     return result;

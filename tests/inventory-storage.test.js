@@ -97,3 +97,49 @@ test('a failed route to a crafting-table site never reports a placement attempt'
   assert.equal(placements, 0, 'placeBlock is not called after an unreachable route');
   assert.equal(bot.countItem('crafting_table'), 1, 'the crafted table stays in the inventory for a later attempt');
 });
+
+test('a thrown deposit closes the container window instead of leaking it', async () => {
+  let closed = 0;
+  const bot = {
+    name: '10101000',
+    position: { x: 0, y: 65, z: 0 },
+    inventory: { cobblestone: 5 },
+    countItem(name) { return this.inventory[name] || 0; },
+    goTo: async () => ({ ok: true }),
+    openContainer: async () => ({
+      ok: true,
+      items: () => ({}),
+      deposit: async () => { throw new Error('transport lost during deposit'); },
+      close: async () => { closed++; return { ok: true }; }
+    })
+  };
+  const inventory = new InventoryManager({ bot });
+  await assert.rejects(
+    () => inventory.deposit('cobblestone', 1, { x: 2, y: 65, z: 0 }),
+    /transport lost during deposit/
+  );
+  assert.equal(closed, 1, 'the window must be closed even when deposit throws');
+});
+
+test('a thrown withdraw closes the container window instead of leaking it', async () => {
+  let closed = 0;
+  const bot = {
+    name: '10101000',
+    position: { x: 0, y: 65, z: 0 },
+    inventory: {},
+    countItem(name) { return this.inventory[name] || 0; },
+    goTo: async () => ({ ok: true }),
+    openContainer: async () => ({
+      ok: true,
+      items: () => ({}),
+      withdraw: async () => { throw new Error('transport lost during withdraw'); },
+      close: async () => { closed++; return { ok: true }; }
+    })
+  };
+  const inventory = new InventoryManager({ bot });
+  await assert.rejects(
+    () => inventory.withdraw('cobblestone', 1, { x: 2, y: 65, z: 0 }),
+    /transport lost during withdraw/
+  );
+  assert.equal(closed, 1, 'the window must be closed even when withdraw throws');
+});
