@@ -275,6 +275,18 @@ test('reservation retention stays bounded when every active slot is in use', () 
   assert.equal(ledger.reservations.filter((r) => r.active).length, 100);
 });
 
+test('releasing an owner trims the reservations it just made inactive', () => {
+  const ledger = new ResourceLedger({ reserves: {}, maxInactiveReservations: 100 });
+  ledger.updateBotInventory('10101000', { stone: 200 });
+  for (let i = 0; i < 101; i++) {
+    assert.equal(ledger.reserve('stone', 1, { owner: 'miner' }).ok, true);
+  }
+  assert.equal(ledger.reservations.length, 101);
+  assert.equal(ledger.releaseOwner('miner'), 101);
+  assert.equal(ledger.reservations.length, 100, 'owner release must apply the retention cap too');
+  assert.equal(ledger.reservations.filter((r) => r.active).length, 0);
+});
+
 test('transfer plans move real items from donor bots only', () => {
   const ledger = new ResourceLedger({ reserves: {} });
   const donors = [

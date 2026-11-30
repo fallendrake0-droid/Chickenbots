@@ -150,8 +150,16 @@ class ResourceLedger {
   releaseOwner(owner) {
     let n = 0;
     for (const res of this.reservations) {
-      if (res.active && res.owner === owner) { res.active = false; res.remaining = 0; n++; }
+      if (!res.active || res.owner !== owner) continue;
+      res.active = false;
+      res.remaining = 0;
+      n++;
     }
+    // Releasing a bot's whole reservation set can leave the table above its
+    // cap. trim() was only called from reserve/commit/release, so a disconnect
+    // that released many reservations kept every inactive row until unrelated
+    // activity happened to trim it.
+    if (n) this._trimReservations();
     return n;
   }
 
