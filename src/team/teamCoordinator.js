@@ -192,13 +192,17 @@ class TeamCoordinator {
     if (state.spawned === undefined) state.spawned = true;
     if (state.capabilities === undefined) state.capabilities = ['mine', 'chop', 'farm', 'build', 'excavate', 'explore', 'combat', 'fish'];
     this.botStates.set(name, state);
+    let announcedConnected = false;
     if (previous && previous.connected === false && state.connected !== false) {
       this.comms.send('BOT_CONNECTED', name, { bot: name });
+      announcedConnected = true;
     }
     if (previous && previous.health > 0 && state.health === 0) {
       this.comms.send('BOT_DISCONNECTED', name, { bot: name, reason: 'died', position: state.position });
     }
-    if (!previous || previous.spawned === false) {
+    // A reconnect changes both connected and spawned from false in one update.
+    // The second transition used to announce the same connection again.
+    if (!announcedConnected && (!previous || previous.spawned === false)) {
       if (state.connected && state.spawned) this.comms.send('BOT_CONNECTED', name, { bot: name });
     }
     if (state.position) {

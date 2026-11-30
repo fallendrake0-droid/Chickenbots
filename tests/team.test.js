@@ -665,6 +665,22 @@ test('a disconnected bot does not keep publishing a stale work role', () => {
   assert.equal(coordinator.getAssignment('________'), null);
 });
 
+test('a reconnect announces BOT_CONNECTED once, not once per changed flag', () => {
+  const c = clock();
+  const board = new TaskBoard({ now: c.now });
+  const coordinator = new TeamCoordinator({ board, now: c.now });
+  const snapshot = {
+    connected: true, spawned: true, health: 20, food: 20,
+    position: { x: 0, y: 64, z: 0 }, inventory: {}, equipment: {}, capabilities: []
+  };
+  coordinator.updateBot('________', snapshot);
+  coordinator.setDisconnected('________', 'test disconnect');
+  const sent = [];
+  coordinator.comms.send = (type, from, payload) => sent.push({ type, from, payload });
+  coordinator.updateBot('________', snapshot);
+  assert.equal(sent.filter((entry) => entry.type === 'BOT_CONNECTED').length, 1);
+});
+
 test('disconnect releases live work without rewriting completed-task attribution', () => {
   const c = clock();
   const board = new TaskBoard({ now: c.now });
