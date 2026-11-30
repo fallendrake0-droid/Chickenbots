@@ -66,10 +66,16 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
   stance with `relocated: false` instead of advertising an unused cell.
 - A reconnect that restores both `connected` and `spawned` emits one
   `BOT_CONNECTED`, not two.
+- A verified bed spawn anchor is now retained as a `SPAWN` team-memory
+  observation instead of being rejected as an unknown type.
+- Storage discovery skips registered rows whose block is no longer a container,
+  so a broken nearby chest cannot hide a live chest farther away.
+- Releasing a disconnected bot's reservations now applies the ledger retention
+  cap instead of leaving every released row until unrelated activity trims it.
 
 ### Verification
 
-- Full suite **708/708**; see `V6_ROUND_66_REPORT.md` for the measured gates.
+- Full suite **711/711**; see `V6_ROUND_67_REPORT.md` for the measured gates.
 - No live Paper server and no browser engine were available. Dashboard evidence
   remains local HTTP plus DOM-free module harness.
 

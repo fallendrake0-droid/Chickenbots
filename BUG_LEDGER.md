@@ -657,3 +657,20 @@ Remaining observations: `BUG-27-10` (live event-loop blocking), fleet combat
 target leasing, container serialisation, browser E2E and live Paper acceptance
 remain open. The `findStorage()` stale-ledger ordering trade-off noted in round
 65 was re-examined but not filed without a reproducible live failure.
+
+## Round 67 — spawn memory, stale storage discovery and owner-release retention
+
+**Starting head:** `041d9a4`
+**Version:** `6.1.0` unchanged; post-release hardening, not a release claim.
+**Evidence boundary:** unit tests and deterministic simulation only. No live
+Paper server and no browser engine were available.
+
+| # | Sev | Component | Symptom / reproduction | Root cause | Fix | Regression |
+|---|-----|-----------|------------------------|------------|-----|------------|
+| 67.1 | P2 | Sleep / team memory | `SleepController.claimSpawn()` succeeds and stores a spawn anchor, but team memory contains no `SPAWN` observation. A direct observe of the same record returns `unknown observation type: SPAWN`. | `TeamMemory.OBSERVATION_TYPES` did not include `SPAWN`, although the sleep controller has always published that type. `observe()` rejected every claim silently. | Add `SPAWN` to the supported observation types; the existing validation and deduplication apply unchanged. | `tests/bed-spawn-crops.test.js` — a verified `ensureSpawnPoint()` creates exactly one `SPAWN` observation at the bed foot with the adapter's spawn position. |
+| 67.2 | P2 | Inventory storage discovery | A ledger still lists a broken chest nearer than a real chest. `findStorage()` returns the air block, so `deposit()` fails and never tries the live chest farther away. | `findStorage()` selected the nearest registered row without checking what block is actually there; the world-discovery branch only ran when no rows existed. | Inspect up to 16 registered rows nearest-first; use the first whose block is a real container. Keep the nearest unreadable row as a fallback for unloaded chunks, and discover world containers when every registered row is known not to be one. | `tests/inventory-storage.test.js` — stale near row plus live farther chest selects the live chest and deposits into it. |
+| 67.3 | P3 | Resource ledger owner release | After 101 active reservations with a 100-row cap, `releaseOwner()` sets all 101 inactive but the table remains at 101 rows; nothing calls the retention trim. | `releaseOwner()` mutated rows directly and never invoked `_trimReservations()`; trimming lived only in reserve/commit/release. | Trim after releasing a non-zero number of reservations. | `tests/team.test.js` — `releaseOwner()` over 101 reservations returns 101 and leaves 100 retained rows with zero active. |
+
+Remaining observations: `BUG-27-10` (live event-loop blocking), fleet combat
+target leasing, container serialisation, browser E2E and live Paper acceptance
+remain open.
