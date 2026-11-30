@@ -1,4 +1,4 @@
-# V6 Round 65 — movement cleanup, container windows and disconnect roles
+# V6 Round 65 — movement cleanup, container windows, disconnect roles and fishing bounds
 
 **Branch:** `arena/de11bd2d-chickenbots`
 **Starting head:** `8d5881e` (`docs: record round 64 emergency and movement fixes`)
@@ -80,6 +80,27 @@ alongside the assignment/rescue cleanup.
 **Regression test.** `tests/team.test.js` — an assigned miner is marked
 disconnected; the role becomes `IDLE` and no assignment remains.
 
+### 65.4 — a FISH task could run an unbounded number of casts
+
+**Identification.** The terminal `fish` command validates `casts` in the range
+1–3, but a task parameter such as `FISH --params casts=10` bypassed that
+validator. `FishingController.tick()` looped over the raw value; a crafted task
+could keep one bot fishing for an arbitrary number of casts.
+
+**Impact.** A single task could occupy a bot and its movement/action slot far
+beyond the intended bounded run. The dashboard has no way to cancel the loop
+once it is inside `tick()`.
+
+**Root cause.** Input bounds existed only at the command/metadata layer. The
+controller trusted its caller.
+
+**Fix.** `FishingController.tick()` clamps casts to its own `MAX_CASTS` (3),
+with a minimum of one. The controller now enforces the bound even when a task
+bypasses the terminal grammar.
+
+**Regression test.** `tests/v4-features.test.js` — a stubbed successful cast
+returning 10 requested casts executes exactly 3 and reports 3 fish.
+
 ## Audit items examined, not filed
 
 - `SleepController.ensureBed()` returns the placed bed's block position while
@@ -98,11 +119,12 @@ disconnected; the role becomes `IDLE` and no assignment remains.
 | Stage | Command | Result |
 |---|---|---|
 | Root-cause inspection | read `_navigateOnce` finally, `FleetCongestion.release`, `deposit`/`withdraw`, `setDisconnected` | all three failures reproduced |
-| Pre-fix control | `git archive 8d5881e`, add the new tests, symlink `node_modules`, run | **52/56**, four failing tests (65.1, both 65.2 cases, 65.3) |
+| Pre-fix control | `git archive 8d5881e`, add the new tests, symlink `node_modules`, run | **59/64**, five failing tests (65.1–65.4; both 65.2 cases) |
 | Independent behavioural tests | `node --test tests/navigation-path.test.js tests/inventory-storage.test.js tests/team.test.js` | **56/56 pass** |
+| Boundary test | `node --test tests/v4-features.test.js` | **8/8 pass** |
 | Navigation regression | `node --test tests/navigation-overhaul.test.js` | **22/22 pass** |
-| Full suite | `npm test` | **703/703**, 0 fail |
-| System-wide regression | `npm run validate` | PASSED — **703/703**, consistency 11/11 |
+| Full suite | `npm test` | **704/704**, 0 fail |
+| System-wide regression | `npm run validate` | PASSED — **704/704**, consistency 11/11 |
 | Deployment contract | `npm run deploy:check` | 13/13 |
 | Command coverage | `node scripts/command-audit.js` | 48/49 executed or help-audited, 0 failures |
 | Performance check | `npm run perf:status` | p50 2 ms, p95 4 ms, max 4 ms vs 50 ms target |

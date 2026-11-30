@@ -55,10 +55,12 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
   leaking inventory listeners and server-side open-container state.
 - A disconnected bot publishes role `IDLE` instead of retaining its old
   `MINER`/`RESCUER` role through a reconnect.
+- A `FISH` task can no longer bypass the command's cast limit; the fishing
+  controller enforces its own 1–3 bound.
 
 ### Verification
 
-- Full suite **703/703**; see `V6_ROUND_65_REPORT.md` for the measured gates.
+- Full suite **704/704**; see `V6_ROUND_65_REPORT.md` for the measured gates.
 - No live Paper server and no browser engine were available. Dashboard evidence
   remains local HTTP plus DOM-free module harness.
 
