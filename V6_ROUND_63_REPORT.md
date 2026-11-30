@@ -90,6 +90,7 @@ optional tasks (so one failed quota cannot destroy a base plan), and
 | Stage | Command | Result |
 |---|---|---|
 | Root-cause inspection | read `refreshObjectiveProgress`, `fail`, `cancel`, `complete`; reproduce before fix | ACTIVE objective, terminal task, degraded entry |
+| Pre-fix control | `git archive fb1f1f3` into a temporary tree, add the new property test, run it | FAIL — `ACTIVE` objective with every task terminal (reproduces 63.1) |
 | Independent behavioural tests | `node --test tests/optional-tasks.test.js tests/task-objective-invariant.test.js` | 9/9 pass |
 | System-wide regression | `npm run validate` | PASSED — **692/692** tests, consistency 11/11 |
 | Lint | `npm run lint` | PASSED — 227 files |
