@@ -9,8 +9,8 @@
 - `package.json`, API build identity, terminal banner, README and `CHANGELOG.md`
   agree on `6.1.0`.
 - Tag `v6.1.0` points at `9bc9d02`, the V6.1 release commit.
-- HEAD (`fb1f1f3` plus post-release rounds) is **post-release work** and is intentionally
-  untagged. No displayed version claims otherwise.
+- Post-release rounds after `v6.1.0` are **post-release work** and are
+  intentionally untagged. No displayed version claims otherwise.
 
 ## Decision
 
@@ -37,6 +37,8 @@
 - Round 65: fleet-claim release identity, container-window cleanup on thrown
   transfers, disconnected-role publication and a fishing task cast bound
   (`65.1`–`65.4`).
+- Round 66: bounded reservation retention, fleet-relocation goal/claim
+  agreement and single reconnect announcement (`66.1`–`66.3`).
 - Any further V6.x bug fixes accepted before the release gate.
 - Live World dashboard work already committed after `v6.1.0` must be described
   honestly in the release notes; it is dashboard integration work, not live

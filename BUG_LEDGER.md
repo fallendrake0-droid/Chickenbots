@@ -639,3 +639,21 @@ server and no browser engine were available.
 Remaining observations: `BUG-27-10` (live event-loop blocking), fleet combat
 target leasing, container serialisation, browser E2E and live Paper acceptance
 remain open.
+
+## Round 66 — fleet relocation truth, reservation bounds and duplicate reconnect events
+
+**Starting head:** `a2a7586`
+**Version:** `6.1.0` unchanged; post-release hardening, not a release claim.
+**Evidence boundary:** unit tests and failure injection only. No live Paper
+server and no browser engine were available.
+
+| # | Sev | Component | Symptom / reproduction | Root cause | Fix | Regression |
+|---|-----|-----------|------------------------|------------|-----|------------|
+| 66.1 | P2 | Resource ledger retention | With 100 active reservations and a cap of 100, every new reserve/release cycle adds one inactive row that is never trimmed: length 101, 102, … 106 after five cycles. | `_trimReservations()` returned when `inactive.length <= excess`, so exactly the number of rows needed to return to the cap was left behind. | Trim when `inactive.length < excess` is the only reason not to drop; drop exactly `excess` otherwise. | `tests/team.test.js` — 100 active reservations then five reserve/release cycles keep the array at 100 rows. |
+| 66.2 | P2 | Navigation fleet relocation | A second claim relocates from `(0,65,0)` to `(-1,65,-1)`. `nearestStandable()` skips its centre, so the executor is sent to `(-2,65,-2)` while the fleet claim remains at `(-1,65,-1)`. If the relocated cell is not standable, the goal falls back to `(0,65,0)` while the claim still advertises the empty offset. | Relocation tested standability by searching neighbours instead of testing the chosen cell, and the fleet claim was never synchronised with the goal handed to the executor. | Test the relocated cell with `standableAt()` first; fall back to `nearestStandable()` only when needed. Then set the claim's position to the settled goal and recompute `relocated`. | `tests/navigation-path.test.js` — flat ground keeps claim and goal equal; a sparse offset falls back to the original stance, claim included, with `relocated: false`. |
+| 66.3 | P3 | Team reconnect events | A reconnect that changes both `connected` and `spawned` from false emits `BOT_CONNECTED` twice. The event log and any team-comms consumer see two connect notifications for one session. | `updateBot()` had two independent connect branches: the connected transition and the spawned transition. | Track whether the first branch announced the connection and skip the second announcement. A first observation or a spawn-only transition still emits once. | `tests/team.test.js` — disconnect then reconnect sends exactly one `BOT_CONNECTED`. |
+
+Remaining observations: `BUG-27-10` (live event-loop blocking), fleet combat
+target leasing, container serialisation, browser E2E and live Paper acceptance
+remain open. The `findStorage()` stale-ledger ordering trade-off noted in round
+65 was re-examined but not filed without a reproducible live failure.

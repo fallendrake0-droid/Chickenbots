@@ -57,10 +57,19 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
   `MINER`/`RESCUER` role through a reconnect.
 - A `FISH` task can no longer bypass the command's cast limit; the fishing
   controller enforces its own 1–3 bound.
+- The resource ledger's inactive-reservation trim is no longer off by one, so a
+  full active set plus reserve/release churn cannot grow the array without
+  bound.
+- Fleet relocation now tests the stance it actually chose instead of always
+  searching its neighbours, and the fleet claim follows the stance handed to
+  the executor. A relocation that is not standable falls back to the requested
+  stance with `relocated: false` instead of advertising an unused cell.
+- A reconnect that restores both `connected` and `spawned` emits one
+  `BOT_CONNECTED`, not two.
 
 ### Verification
 
-- Full suite **704/704**; see `V6_ROUND_65_REPORT.md` for the measured gates.
+- Full suite **708/708**; see `V6_ROUND_66_REPORT.md` for the measured gates.
 - No live Paper server and no browser engine were available. Dashboard evidence
   remains local HTTP plus DOM-free module harness.
 
