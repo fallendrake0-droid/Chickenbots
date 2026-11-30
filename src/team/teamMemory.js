@@ -6,7 +6,10 @@ const { BOT_NAMES } = require('../config');
 const OBSERVATION_TYPES = Object.freeze([
   'ORE_DEPOSIT', 'TREE', 'CAVE', 'VILLAGE', 'STRUCTURE', 'THREAT', 'BED',
   'STORAGE', 'FARM', 'ANIMAL', 'MINING_TUNNEL', 'EXCAVATION_SITE', 'BUILD_SITE',
-  'HOME', 'WATER', 'LAVA', 'DANGER', 'DISCOVERY', 'RESOURCE', 'SHELTER'
+  'HOME', 'WATER', 'LAVA', 'DANGER', 'DISCOVERY', 'RESOURCE', 'SHELTER',
+  // SleepController records the verified respawn anchor under SPAWN. Without
+  // this type every successful spawn claim was rejected by observe().
+  'SPAWN'
 ]);
 
 /** Shared team memory.

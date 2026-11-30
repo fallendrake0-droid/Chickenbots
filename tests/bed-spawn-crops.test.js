@@ -9,6 +9,7 @@ const { BotActions } = require('../src/actions');
 const { SleepController } = require('../src/actions/sleep');
 const { FarmingController } = require('../src/actions/farming');
 const { TaskBoard } = require('../src/team/taskBoard');
+const { TeamMemory } = require('../src/team/teamMemory');
 const { key } = require('../src/util/vec');
 
 function worldBot({ name = '00110000', inventory = {}, position = null } = {}) {
@@ -47,6 +48,19 @@ test('a nearby bed becomes the verified spawn point and the dashboard sees it', 
 
   const again = await sleep.ensureSpawnPoint({ radius: 16 });
   assert.equal(again.already, true, 'a second call must not re-click a bed that already owns the spawn');
+});
+
+test('a claimed spawn point is recorded in team memory', async () => {
+  const { bot } = worldBot({ position: { x: 5, y: 65, z: 0 } });
+  const memory = new TeamMemory();
+  const sleep = new SleepController({ bot, memory });
+  const claimed = await sleep.ensureSpawnPoint({ radius: 16 });
+  assert.equal(claimed.ok, true, claimed.error);
+  assert.ok(claimed.spawnPoint);
+  const recorded = memory.query({ type: 'SPAWN', status: 'SET' });
+  assert.equal(recorded.length, 1, 'a verified spawn claim must not be rejected as an unknown observation type');
+  assert.deepEqual(recorded[0].position, { x: claimed.bed.foot.x, y: claimed.bed.foot.y, z: claimed.bed.foot.z });
+  assert.deepEqual(recorded[0].data.spawnPoint, claimed.spawnPoint);
 });
 
 test('the daytime idle tick sets a spawn point instead of returning early', async () => {
