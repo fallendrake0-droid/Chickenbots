@@ -110,8 +110,15 @@ class FleetCongestion {
     return { ok: true, position: chosen, relocated: chosen.x !== position.x || chosen.z !== position.z, conflicts, claim };
   }
 
-  release(name) {
-    const had = this.claims.delete(name);
+  /**
+   * Release a bot's claim and corridor. When the caller supplies the claim
+   * object it received, release only if that object is still current: a
+   * superseded movement's cleanup must not delete the replacement's claim.
+   */
+  release(name, claim = null) {
+    const current = this.claims.get(name);
+    if (claim && current !== claim) return false;
+    const had = current ? this.claims.delete(name) : false;
     this.corridors.delete(name);
     return had;
   }

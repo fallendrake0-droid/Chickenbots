@@ -487,7 +487,7 @@ class NavigationManager {
       });
     }
     let token = claim.token;
-    let fleetResult = { position: requestedGoal, conflicts: [] };
+    let fleetResult = { position: requestedGoal, conflicts: [], claim: null };
     if (this.fleet && this.bot && this.bot.name) {
       fleetResult = this.fleet.claim(this.bot.name, requestedGoal, {
         kind: owner, priority, mayRelocate, ttlMs: timeoutMs + 1000
@@ -702,7 +702,7 @@ class NavigationManager {
       }
     } finally {
       if (this.arbiter.isCurrent(token)) this.arbiter.release(token);
-      if (this.fleet && this.bot && this.bot.name) this.fleet.release(this.bot.name);
+      if (this.fleet && fleetResult.claim) this.fleet.release(this.bot.name, fleetResult.claim);
       if (typeof this.onMotion === 'function') this.onMotion(null, { token });
     }
     return finish({

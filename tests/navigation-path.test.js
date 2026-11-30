@@ -103,6 +103,53 @@ test('a rejected equal-priority move cannot delete the running move\'s fleet cla
   assert.equal(finished.ok, true, JSON.stringify(finished));
 });
 
+test('a superseded move cannot release the replacement move\'s fleet claim', async () => {
+  const bot = { name: 'A', position: { x: 0, y: 65, z: 0 }, health: 20 };
+  const reader = {
+    getBlock(pos) { return pos.y === 64 ? { name: 'stone' } : { name: 'air' }; }
+  };
+  const fleet = new FleetCongestion({ radius: 1.5, ttlMs: 5000 });
+  const nav = new NavigationManager({ bot, reader, fleet, settings: { recoveryDelayMs: 0 } });
+  let releaseFirst;
+  let markFirst;
+  const firstStarted = new Promise((resolve) => { markFirst = resolve; });
+  const firstPromise = nav.navigate({ x: 10, y: 65, z: 0 }, {
+    range: 0, priority: 'task', owner: 'mining', timeoutMs: 5000, attempts: 1
+  }, () => {
+    markFirst();
+    return new Promise((resolve) => {
+      releaseFirst = () => resolve({ ok: false, cancelled: true, superseded: true, error: 'superseded' });
+    });
+  });
+  await firstStarted;
+
+  let releaseSecond;
+  let markSecond;
+  const secondStarted = new Promise((resolve) => { markSecond = resolve; });
+  const secondPromise = nav.navigate({ x: 20, y: 65, z: 0 }, {
+    range: 0, priority: 'operator', owner: 'operator-goto', timeoutMs: 5000, attempts: 1
+  }, (goal) => {
+    markSecond();
+    return new Promise((resolve) => {
+      releaseSecond = () => { bot.position = { ...goal }; resolve({ ok: true }); };
+    });
+  });
+  await secondStarted;
+  assert.equal(nav.arbiter.current.owner, 'operator-goto');
+  assert.deepEqual(nav.fleet.snapshot().active[0].position, { x: 20, y: 65, z: 0 });
+
+  releaseFirst();
+  await firstPromise;
+  const claims = nav.fleet.snapshot().active;
+  assert.equal(claims.length, 1, 'the replacement move must keep its fleet claim');
+  assert.equal(claims[0].owner, 'A');
+  assert.deepEqual(claims[0].position, { x: 20, y: 65, z: 0 });
+
+  releaseSecond();
+  const finished = await secondPromise;
+  assert.equal(finished.ok, true, JSON.stringify(finished));
+});
+
 test('planner stops at its wall-clock deadline instead of the node limit', () => {
   const result = planRoute({
     reader: flatReader(),
