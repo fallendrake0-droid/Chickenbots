@@ -41,6 +41,8 @@
   agreement and single reconnect announcement (`66.1`–`66.3`).
 - Round 67: persisted spawn observations, live-container storage discovery and
   retention on owner release (`67.1`–`67.3`).
+- Round 68: lease renewal on re-claim, terminal progress protection and lock
+  waiter cleanup (`68.1`–`68.3`).
 - Any further V6.x bug fixes accepted before the release gate.
 - Live World dashboard work already committed after `v6.1.0` must be described
   honestly in the release notes; it is dashboard integration work, not live

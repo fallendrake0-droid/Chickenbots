@@ -72,10 +72,16 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
   so a broken nearby chest cannot hide a live chest farther away.
 - Releasing a disconnected bot's reservations now applies the ledger retention
   cap instead of leaving every released row until unrelated activity trims it.
+- Re-claiming a task after its lease expired now renews the lease instead of
+  returning `already` with an expiry the next sweep immediately releases.
+- A late progress report can no longer rewrite the units or target of a
+  completed, failed or cancelled task.
+- Expiring a contended lock now removes its wait-table entry, so unique lock
+  names cannot accumulate waiter state for the process lifetime.
 
 ### Verification
 
-- Full suite **711/711**; see `V6_ROUND_67_REPORT.md` for the measured gates.
+- Full suite **714/714**; see `V6_ROUND_68_REPORT.md` for the measured gates.
 - No live Paper server and no browser engine were available. Dashboard evidence
   remains local HTTP plus DOM-free module harness.
 

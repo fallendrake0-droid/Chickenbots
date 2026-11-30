@@ -674,3 +674,20 @@ Paper server and no browser engine were available.
 Remaining observations: `BUG-27-10` (live event-loop blocking), fleet combat
 target leasing, container serialisation, browser E2E and live Paper acceptance
 remain open.
+
+## Round 68 — expired claims, terminal progress and lock waiter cleanup
+
+**Starting head:** `7f5eb9b`
+**Version:** `6.1.0` unchanged; post-release hardening, not a release claim.
+**Evidence boundary:** unit tests and deterministic simulation only. No live
+Paper server and no browser engine were available.
+
+| # | Sev | Component | Symptom / reproduction | Root cause | Fix | Regression |
+|---|-----|-----------|------------------------|------------|-----|------------|
+| 68.1 | P2 | Task lease renewal | A task is claimed with a 1000 ms TTL. After 1500 ms the same bot calls `claim()` again; it returns `{ok:true, already:true}` with the old `claimExpiresAt`, then the next `expire()` releases the task the caller was just told it owned. | The same-owner idempotent branch returned before renewing `claimExpiresAt` or any resource-lock/region TTL. | Call `heartbeat()` in the idempotent branch, returning `renewed:true`; a repeated claim now always leaves a live lease. | `tests/team.test.js` — an expired re-claim renews the expiry and survives `expire()`. |
+| 68.2 | P2 | Terminal task audit | A completed multi-unit task can be rewritten from `3/3` to `0/3` by a late `updateProgress()`; a late result can also change a cancelled task's units and target. | `updateProgress()` had no terminal-state guard, unlike `complete`, `fail`, `cancel`, `start` and `heartbeat`. | Return the terminal task unchanged and do not refresh its objective. | `tests/team.test.js` — completed and cancelled tasks keep their units and target after late progress calls. |
+| 68.3 | P3 | Task lock wait table | A bot waits on a lock that expires. `expire()` removes the lock but leaves the wait-table key and owner set; every contended lock name can therefore remain in memory for the process lifetime. | The expiry loop deleted `locks` rows only, while waiters were cleared only by a successful acquire or task release. | Delete the matching wait-table entry when its holder's lock expires. | `tests/team.test.js` — an expired contended lock removes both the lock and its waiter entry. |
+
+Remaining observations: `BUG-27-10` (live event-loop blocking), fleet combat
+target leasing, container serialisation, browser E2E and live Paper acceptance
+remain open.
