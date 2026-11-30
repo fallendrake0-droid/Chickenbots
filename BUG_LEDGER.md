@@ -605,3 +605,19 @@ Audit items examined and **not** filed as defects in this round:
 Remaining observations: `BUG-27-10`, fleet combat-target leasing, container
 serialisation, per-bot command concurrency at the registry boundary, browser
 E2E and live Paper acceptance remain open.
+
+## Round 64 — emergency expiry and movement-claim ownership
+
+**Starting head:** `2c8cd7a`
+**Version:** `6.1.0` unchanged; post-release hardening, not a release claim.
+**Evidence boundary:** unit tests and deterministic simulation only. No live
+Paper server and no browser engine were available.
+
+| # | Sev | Component | Symptom / reproduction | Root cause | Fix | Regression |
+|---|-----|-----------|------------------------|------------|-----|------------|
+| 64.1 | P2 | Teamwork emergency expiry | A victim at health 3 reports an emergency, then disconnects. Its state row stays in the coordinator until the ten-minute cleanup. After the 90-second emergency TTL, `refresh()` still returns no resolved id and the emergency stays ACTIVE; the rescuer remains excluded from allocation. | `refresh()` only treated an absent state row as lost telemetry. A disconnected row remains present, so the stale `health: 0` snapshot made `calm` false and blocked expiry. | Treat `connected === false` or `spawned === false` as missing telemetry. After `ttlMs`, resolve as `UNCONFIRMED` with `confirmedSafe: false` and a disconnected outcome reason; the coordinator release loop then frees the rescuer. | `tests/team.test.js` — TTL boundary leaves it ACTIVE, then resolves UNCONFIRMED; the coordinator clears the rescuer's record and role. |
+| 64.2 | P2 | Navigation fleet claims | A bot starts a task move and its executor is held. A second equal-priority task request is rejected with `MOVEMENT_BUSY`, but the fleet table ends with zero active claims while the first move still runs. | `_navigateOnce()` claimed/relocated the fleet destination before the motion arbiter, then released the bot's fleet claim on rejection. Fleet claims are keyed by bot name, so this deleted the running request's claim. | Claim the arbiter first; a losing request returns without touching fleet state. Only an accepted request claims/relocates its destination, and the arbiter snapshot goal is updated after relocation. | `tests/navigation-path.test.js` — the second request is busy, the first claim remains at its real target, and the first move completes. |
+
+Remaining observations: `BUG-27-10` (live event-loop blocking), fleet combat
+target leasing, container serialisation, browser E2E and live Paper acceptance
+remain open.

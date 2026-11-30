@@ -44,10 +44,15 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
 - A rescue whose only responder disconnects or dies while the victim is still in
   danger is re-planned with a healthy replacement instead of being stuck on the
   original `dispatchedAt` marker.
+- A victim that disconnects during an emergency no longer keeps it ACTIVE
+  indefinitely; after the telemetry TTL it resolves as `UNCONFIRMED` and frees
+  the rescuer for ordinary work.
+- A rejected equal-priority movement request no longer deletes the running
+  move's fleet congestion claim, so another bot cannot be sent to its stance.
 
 ### Verification
 
-- Full suite **696/696**; see `V6_ROUND_63_REPORT.md` for the measured gates.
+- Full suite **699/699**; see `V6_ROUND_64_REPORT.md` for the measured gates.
 - No live Paper server and no browser engine were available. Dashboard evidence
   remains local HTTP plus DOM-free module harness.
 

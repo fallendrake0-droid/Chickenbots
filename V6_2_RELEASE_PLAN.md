@@ -9,7 +9,7 @@
 - `package.json`, API build identity, terminal banner, README and `CHANGELOG.md`
   agree on `6.1.0`.
 - Tag `v6.1.0` points at `9bc9d02`, the V6.1 release commit.
-- HEAD (`fb1f1f3` plus Round 63) is **post-release work** and is intentionally
+- HEAD (`fb1f1f3` plus post-release rounds) is **post-release work** and is intentionally
   untagged. No displayed version claims otherwise.
 
 ## Decision
@@ -32,6 +32,8 @@
 - Round 63: objective terminal-state invariant, farming plot/animal lease
   cleanup, stale rescue release and rescue responder reassignment
   (`63.1`–`63.5`).
+- Round 64: emergency expiry for disconnected victims and fleet-claim ownership
+  when a movement request loses arbitration (`64.1`–`64.2`).
 - Any further V6.x bug fixes accepted before the release gate.
 - Live World dashboard work already committed after `v6.1.0` must be described
   honestly in the release notes; it is dashboard integration work, not live
