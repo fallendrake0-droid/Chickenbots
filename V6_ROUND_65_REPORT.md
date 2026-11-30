@@ -127,7 +127,7 @@ returning 10 requested casts executes exactly 3 and reports 3 fish.
 | System-wide regression | `npm run validate` | PASSED — **704/704**, consistency 11/11 |
 | Deployment contract | `npm run deploy:check` | 13/13 |
 | Command coverage | `node scripts/command-audit.js` | 48/49 executed or help-audited, 0 failures |
-| Performance check | `npm run perf:status` | p50 2 ms, p95 4 ms, max 4 ms vs 50 ms target |
+| Performance check | `npm run perf:status` | p50 2 ms, p95 8 ms, max 8 ms vs 50 ms target |
 | Whitespace | `git diff --check` | clean |
 
 ## Remaining limitations and open items
