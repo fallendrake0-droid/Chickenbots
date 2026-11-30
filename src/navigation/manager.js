@@ -6,7 +6,7 @@ const { MotionArbiter, movePriority } = require('./arbiter');
 const { NavigationTelemetry } = require('./telemetry');
 const { StuckDetector } = require('./stuck');
 const { recoveryGoal, describeRecovery } = require('./recovery');
-const { goalPosition, finitePosition, floorPosition, nearestStandable, standableCandidates } = require('./standability');
+const { goalPosition, finitePosition, floorPosition, nearestStandable, standableAt, standableCandidates } = require('./standability');
 const { routeMode, routeModeNames } = require('./policy');
 const { dimensionProfile } = require('./dimension');
 const { FleetCongestion } = require('./congestion');
@@ -492,13 +492,42 @@ class NavigationManager {
       fleetResult = this.fleet.claim(this.bot.name, requestedGoal, {
         kind: owner, priority, mayRelocate, ttlMs: timeoutMs + 1000
       });
-      if (fleetResult.relocated && validation.skipped !== true && hasBlockReader(this.reader)) {
-        const relocated = nearestStandable(this.reader, fleetResult.position, {
-          maxNearbyRadius: 3, maxDrop: this.settings.maxDrop, allowWater: this.settings.allowWater
-        });
-        requestedGoal = relocated.ok ? relocated.position : requestedGoal;
-      } else if (fleetResult.relocated) {
-        requestedGoal = fleetResult.position;
+      if (fleetResult.relocated) {
+        let settled = fleetResult.position;
+        if (validation.skipped !== true && hasBlockReader(this.reader)) {
+          // The fleet picked an integer cell, so test that cell before looking
+          // for a neighbour. nearestStandable() deliberately skips its centre
+          // (a target may be a block); calling it directly on a valid relocated
+          // stance moved every fleet relocation a second time, and the claimed
+          // cell no longer matched the goal the executor received.
+          const direct = standableAt(this.reader, settled, {
+            maxDrop: this.settings.maxDrop, allowWater: this.settings.allowWater
+          });
+          if (direct.ok) {
+            settled = direct.position;
+          } else {
+            const relocated = nearestStandable(this.reader, settled, {
+              maxNearbyRadius: 3, maxDrop: this.settings.maxDrop, allowWater: this.settings.allowWater
+            });
+            if (relocated.ok) settled = relocated.position;
+          }
+        }
+        requestedGoal = settled;
+        // Teammates read the fleet claim, not the executor's private goal. If
+        // standability rejected the relocation and kept the original stance,
+        // move the claim back too instead of advertising free space the bot is
+        // not using (and leaving its real stance unclaimed).
+        if (fleetResult.claim && finitePosition(requestedGoal)) {
+          const before = fleetResult.claim.position || {};
+          if (Number(before.x) !== requestedGoal.x || Number(before.y) !== requestedGoal.y || Number(before.z) !== requestedGoal.z) {
+            fleetResult.claim.position = { ...requestedGoal };
+            fleetResult.position = { ...requestedGoal };
+          }
+          const requested = fleetResult.claim.requested || {};
+          fleetResult.relocated = Number(requested.x) !== requestedGoal.x
+            || Number(requested.y) !== requestedGoal.y
+            || Number(requested.z) !== requestedGoal.z;
+        }
       }
       // Keep the arbiter snapshot honest: the destination shown on the
       // dashboard is the one actually handed to the executor after relocation.

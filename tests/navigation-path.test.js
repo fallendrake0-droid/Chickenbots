@@ -60,6 +60,50 @@ test('fleet congestion relocates a second claim and still reports the conflict',
   assert.equal(fleet.snapshot().active.length, 0);
 });
 
+test('fleet relocation advertises the stance actually handed to the executor', async () => {
+  const bot = { name: 'A', position: { x: 0, y: 65, z: 0 }, health: 20 };
+  const reader = {
+    getBlock(pos) { return pos.y === 64 ? { name: 'stone' } : { name: 'air' }; }
+  };
+  const fleet = new FleetCongestion({ now: () => 1000, ttlMs: 60000 });
+  fleet.claim('other', { x: 1, y: 65, z: 0 }, { kind: 'task', ttlMs: 60000 });
+  const nav = new NavigationManager({ bot, reader, fleet, now: () => 1000, settings: { strict: true, waitForWorldMs: 0, recoveryDelayMs: 0 } });
+  let observed = null;
+  const result = await nav._navigateOnce({ x: 0, y: 65, z: 0 }, { range: 0, timeoutMs: 5000, owner: 'mining' }, async (goal) => {
+    const active = fleet.claims.get('A');
+    observed = { goal: { ...goal }, claim: active ? { ...active.position } : null };
+    bot.position = { ...goal };
+    return { ok: true };
+  });
+  assert.equal(result.ok, true, JSON.stringify(result).slice(0, 400));
+  assert.equal(result.relocated, true);
+  assert.deepEqual(observed.claim, observed.goal, 'another bot must not see the old relocated cell as free');
+});
+
+test('fleet relocation falls back to the real stance and claim when the offset is not standable', async () => {
+  const bot = { name: 'A', position: { x: 0, y: 65, z: 0 }, health: 20 };
+  const reader = {
+    getBlock(pos) {
+      if (pos.x === 0 && pos.z === 0 && pos.y === 64) return { name: 'stone' };
+      return { name: 'air' };
+    }
+  };
+  const fleet = new FleetCongestion({ now: () => 1000, ttlMs: 60000 });
+  fleet.claim('other', { x: 1, y: 65, z: 0 }, { kind: 'task', ttlMs: 60000 });
+  const nav = new NavigationManager({ bot, reader, fleet, now: () => 1000, settings: { strict: true, waitForWorldMs: 0, recoveryDelayMs: 0 } });
+  let observed = null;
+  const result = await nav._navigateOnce({ x: 0, y: 65, z: 0 }, { range: 0, timeoutMs: 5000, owner: 'mining' }, async (goal) => {
+    const active = fleet.claims.get('A');
+    observed = { goal: { ...goal }, claim: active ? { ...active.position } : null };
+    bot.position = { ...goal };
+    return { ok: true };
+  });
+  assert.equal(result.ok, true, JSON.stringify(result).slice(0, 400));
+  assert.equal(result.relocated, false, 'a fallback to the requested stance is not a relocation');
+  assert.deepEqual(observed.claim, { x: 0, y: 65, z: 0 });
+  assert.deepEqual(observed.claim, observed.goal);
+});
+
 function flatReader(groundY = 63) {
   return {
     getBlock(pos) {
