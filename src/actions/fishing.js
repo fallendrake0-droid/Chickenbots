@@ -6,6 +6,9 @@ const { findBlocks, statusTtl, STATUS_SCAN_BUDGET_MS } = require('./common');
 
 const WATER_BLOCKS = ['water', 'flowing_water'];
 const FISH = new Set(['cod', 'salmon', 'tropical_fish', 'pufferfish']);
+// The terminal command caps casts at this value; task parameters bypass that
+// validator, so the controller must enforce the same bound itself.
+const MAX_CASTS = 3;
 
 /**
  * Fishing with real water, a real rod and real inventory results.
@@ -125,7 +128,8 @@ class FishingController {
   async tick({ casts = 1, timeoutMs = 20000 } = {}) {
     this._begin();
     const results = [];
-    for (let i = 0; i < Math.max(1, casts); i++) {
+    const limit = Math.min(MAX_CASTS, Math.max(1, Math.floor(Number(casts)) || 1));
+    for (let i = 0; i < limit; i++) {
       if (this.stopRequested) break;
       results.push(await this.cast({ timeoutMs }));
       if (!results[results.length - 1].ok) break;
@@ -136,4 +140,4 @@ class FishingController {
   }
 }
 
-module.exports = { FishingController, FISH, WATER_BLOCKS };
+module.exports = { FishingController, FISH, WATER_BLOCKS, MAX_CASTS };

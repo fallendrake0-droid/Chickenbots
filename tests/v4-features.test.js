@@ -59,6 +59,19 @@ test('fishing requires a rod and water, counts a real catch and honours stop', a
   assert.ok(/fishing_rod/.test(rejected.error));
 });
 
+test('a fishing task cannot exceed the command cast bound', async () => {
+  const { bot } = flatBot('________', { fishing_rod: 1 });
+  const fishing = new FishingController({ bot });
+  let casts = 0;
+  fishing.cast = async () => {
+    casts++;
+    return { ok: true, items: [{ name: 'cod', count: 1 }] };
+  };
+  const result = await fishing.tick({ casts: 10 });
+  assert.equal(casts, 3, 'the controller must enforce its own bound, not trust task params');
+  assert.equal(result.caught, 3);
+});
+
 test('structure clue search needs three blocks and only then records discovery', () => {
   const { bot, world } = flatBot('01010100');
   const memory = new TeamMemory();
