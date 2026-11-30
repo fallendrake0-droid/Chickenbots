@@ -17,6 +17,9 @@ const TOOL_MATERIALS = {
   torch: { coal: 1, stick: 1 }
 };
 
+const CONTAINER_BLOCKS = Object.freeze(['chest', 'trapped_chest', 'barrel', 'shulker_box']);
+const CONTAINER_NAMES = new Set(CONTAINER_BLOCKS);
+
 /**
  * Inventory, storage and reserve management.
  *
@@ -202,19 +205,38 @@ class InventoryManager {
 
   async findStorage() {
     if (!this.ledger) return null;
-    let best = null;
     // The map key is the storage id; the value does not carry one. Reading
     // storage.id produced `{id: undefined}`, so deposit()/withdraw() later
     // updated a bogus storage row and never refreshed the real chest.
-    for (const [id, storage] of this.ledger.storages.entries()) {
-      if (!storage.position) continue;
-      const d = distance(this.bot.position, storage.position);
-      if (!best || d < best.distance) best = { id, position: storage.position, distance: d };
+    const registered = [...this.ledger.storages.entries()]
+      .filter(([, storage]) => storage && storage.position)
+      .map(([id, storage]) => ({
+        id,
+        position: storage.position,
+        distance: distance(this.bot.position, storage.position)
+      }))
+      .sort((a, b) => a.distance - b.distance)
+      .slice(0, 16);
+    let best = null;
+    // A chest can be broken or moved while its ledger row survives. The old
+    // nearest-row rule then sent every deposit to a block of air and never
+    // tried the live chest beside it. Prefer the nearest row whose block is a
+    // real container; keep the nearest unreadable row only as a fallback for
+    // an unloaded chunk.
+    let unknown = null;
+    for (const entry of registered) {
+      const name = this._blockName(entry.position);
+      if (name === null) {
+        if (!unknown) unknown = entry;
+        continue;
+      }
+      if (CONTAINER_NAMES.has(name)) { best = entry; break; }
     }
+    if (!best) best = unknown;
     if (best) return best;
-    // No registered storage yet: discover real containers in the world, then
-    // register them only after the position is known to hold a container.
-    const containers = findBlocks(this.bot, ['chest', 'trapped_chest', 'barrel', 'shulker_box'], { radius: 32, limit: 12 });
+    // No usable registered storage: discover real containers in the world,
+    // then register them only after the position is known to hold a container.
+    const containers = findBlocks(this.bot, CONTAINER_BLOCKS, { radius: 32, limit: 12 });
     for (const block of containers) {
       const position = { x: block.x, y: block.y, z: block.z };
       const d = distance(this.bot.position, position);

@@ -80,6 +80,31 @@ test('a container inside Minecraft reach still accepts a deposit after a short a
   await window.close();
 });
 
+test('a stale nearest storage row does not hide a live farther chest', async () => {
+  const world = new MockWorld({ flat: true, seed: 77 });
+  const surface = world.surfaceY(0, 0) + 1;
+  const dead = { x: 1, y: surface, z: 0 };
+  const live = { x: 3, y: surface, z: 0 };
+  world.setBlock(live, 'chest');
+  const bot = new MockBot({ name: '10101000', world, inventory: { cobblestone: 2 }, position: { x: 0, y: surface, z: 0 } });
+  bot.containers.set(bot._chestStorageKey(live), {});
+  bot.goTo = async () => ({ ok: true });
+  const ledger = new ResourceLedger();
+  ledger.updateStorage('dead:near', { position: dead, counts: { cobblestone: 32 } });
+  ledger.updateStorage('live:far', { position: live, counts: {} });
+  const inventory = new InventoryManager({ bot, ledger });
+
+  const found = await inventory.findStorage();
+  assert.deepEqual(found.position, live, 'the stale air block must not win over a real chest');
+
+  const result = await inventory.deposit('cobblestone', 2);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(bot.countItem('cobblestone'), 0);
+  const window = await bot.openContainer(live);
+  assert.equal(window.items().cobblestone, 2);
+  await window.close();
+});
+
 test('a failed route to a crafting-table site never reports a placement attempt', async () => {
   const world = new MockWorld({ flat: true, seed: 91 });
   const surface = world.surfaceY(0, 0) + 1;
