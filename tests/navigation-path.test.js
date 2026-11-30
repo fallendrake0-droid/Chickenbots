@@ -69,6 +69,40 @@ function flatReader(groundY = 63) {
   };
 }
 
+test('a rejected equal-priority move cannot delete the running move\'s fleet claim', async () => {
+  const bot = { name: 'A', position: { x: 0, y: 65, z: 0 }, health: 20 };
+  const reader = {
+    getBlock(pos) { return pos.y === 64 ? { name: 'stone' } : { name: 'air' }; }
+  };
+  const fleet = new FleetCongestion({ radius: 1.5, ttlMs: 5000 });
+  const nav = new NavigationManager({ bot, reader, fleet, settings: { recoveryDelayMs: 0 } });
+  let releaseFirst;
+  let markStarted;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const firstPromise = nav.navigate({ x: 10, y: 65, z: 0 }, {
+    range: 0, priority: 'task', owner: 'mining', timeoutMs: 5000, attempts: 1
+  }, (goal) => {
+    markStarted();
+    return new Promise((resolve) => { releaseFirst = () => { bot.position = { ...goal }; resolve({ ok: true }); }; });
+  });
+  await started;
+  assert.equal(nav.fleet.snapshot().active.length, 1, 'the running move must own a fleet destination');
+
+  const blocked = await nav.navigate({ x: 20, y: 65, z: 0 }, {
+    range: 0, priority: 'task', owner: 'woodcutting', timeoutMs: 5000, attempts: 1
+  }, async () => ({ ok: true }));
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.code, 'MOVEMENT_BUSY');
+  const claims = nav.fleet.snapshot().active;
+  assert.equal(claims.length, 1, 'the losing request must not erase the running claim');
+  assert.equal(claims[0].owner, 'A');
+  assert.deepEqual(claims[0].position, { x: 10, y: 65, z: 0 });
+
+  releaseFirst();
+  const finished = await firstPromise;
+  assert.equal(finished.ok, true, JSON.stringify(finished));
+});
+
 test('planner stops at its wall-clock deadline instead of the node limit', () => {
   const result = planRoute({
     reader: flatReader(),

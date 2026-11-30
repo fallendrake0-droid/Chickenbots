@@ -470,6 +470,23 @@ class NavigationManager {
 
     const mayRelocate = priority <= movePriority('task');
     let requestedGoal = validation.goal || floorPosition(pos);
+    // Claim the single movement owner first. A second equal-priority request
+    // used to overwrite this bot's fleet destination before the arbiter
+    // rejected it, then delete that destination on the way out: the running
+    // route kept moving with no congestion claim, so another bot could select
+    // its stance.
+    const claim = this.arbiter.claim({
+      priority, owner, timeoutMs, goal: requestedGoal,
+      generation: options.generation === undefined ? null : options.generation
+    });
+    if (!claim.ok) {
+      return finish({
+        ok: false, superseded: true, code: 'MOVEMENT_BUSY',
+        error: claim.reason, owner: claim.owner, priority: claim.priority,
+        position: this.bot && this.bot.position ? { ...this.bot.position } : null
+      });
+    }
+    let token = claim.token;
     let fleetResult = { position: requestedGoal, conflicts: [] };
     if (this.fleet && this.bot && this.bot.name) {
       fleetResult = this.fleet.claim(this.bot.name, requestedGoal, {
@@ -483,21 +500,10 @@ class NavigationManager {
       } else if (fleetResult.relocated) {
         requestedGoal = fleetResult.position;
       }
+      // Keep the arbiter snapshot honest: the destination shown on the
+      // dashboard is the one actually handed to the executor after relocation.
+      if (claim.motion) claim.motion.goal = { ...requestedGoal };
     }
-
-    const claim = this.arbiter.claim({
-      priority, owner, timeoutMs, goal: requestedGoal,
-      generation: options.generation === undefined ? null : options.generation
-    });
-    if (!claim.ok) {
-      if (this.fleet) this.fleet.release(this.bot && this.bot.name);
-      return finish({
-        ok: false, superseded: true, code: 'MOVEMENT_BUSY',
-        error: claim.reason, owner: claim.owner, priority: claim.priority,
-        position: this.bot && this.bot.position ? { ...this.bot.position } : null
-      });
-    }
-    let token = claim.token;
     if (typeof this.onMotion === 'function') this.onMotion(claim.motion, { token });
     this.telemetry.event('begin', { id, goal: requestedGoal, owner, priority, range, relocated: Boolean(fleetResult.relocated) });
     const startPosition = this.bot && this.bot.position ? { ...this.bot.position } : null;
