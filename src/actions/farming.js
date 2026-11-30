@@ -602,9 +602,38 @@ class FarmingController {
     return { ok: true, keys, newKeys };
   }
 
+  /**
+   * Release every plot cell this attempt owns. A lease only protects the
+   * prepare/plant window; keeping it for the full ten-minute TTL made a
+   * successfully planted farm look reserved to every teammate, so repeated
+   * planting skipped the empty cells and the reservation table kept growing.
+   * The arrays are cleared in place because the same plot object is published
+   * to lastPlot and team memory.
+   */
+  _releaseFarmLease(record) {
+    if (!record || !this.reservations) return 0;
+    const keys = new Set([
+      ...(Array.isArray(record.leaseKeys) ? record.leaseKeys : []),
+      ...(Array.isArray(record.leaseNewKeys) ? record.leaseNewKeys : [])
+    ]);
+    let released = 0;
+    for (const key of keys) {
+      const result = this.reservations.release(key, this.bot.name);
+      if (result && result.released) released++;
+    }
+    if (Array.isArray(record.leaseKeys)) record.leaseKeys.length = 0;
+    if (Array.isArray(record.leaseNewKeys)) record.leaseNewKeys.length = 0;
+    record.leaseReleasedAt = Date.now();
+    return released;
+  }
+
   _discardFarmSite(site) {
-    if (!site || !this.reservations || !site.leaseNewKeys) return;
-    for (const key of site.leaseNewKeys) this.reservations.release(key, this.bot.name);
+    if (!site || !this.reservations) return 0;
+    // `leaseNewKeys` alone missed reentrant leases refreshed by this attempt.
+    // Release the full owned set so an abandoned site is immediately reusable.
+    const released = this._releaseFarmLease(site);
+    if (Array.isArray(site.leaseNewKeys)) site.leaseNewKeys.length = 0;
+    return released;
   }
 
   _flatPlot(origin, side, radius, def, { budgetMs = 0 } = {}) {
@@ -795,6 +824,7 @@ class FarmingController {
     if (this.memory && typeof this.memory.setFact === 'function') this.memory.setFact('farm_plot', plot);
     if (!usable.length) {
       this._discardFarmSite(site);
+      this._releaseFarmLease(plot);
       return { ok: false, error: 'plot has no usable farmland', plot };
     }
     return { ok: true, plot, cells: usable, waterPlaced, hydrated, watered: plot.watered };
@@ -831,12 +861,18 @@ class FarmingController {
       const prepared = await this._preparePlot({ count: target - planted, radius, origin, def });
       if (prepared.ok) {
         plot = prepared.plot;
-        const selected = this._selectPlantCells(prepared.cells, target - planted, def);
-        for (const cell of selected) {
-          if (planted >= target || this.stopRequested || this.bot.countItem(def.seed) < 1) break;
-          const result = await this._plantAt({ x: cell.x, y: cell.y + 1, z: cell.z }, name, def.seed);
-          results.push(result);
-          if (result.ok) planted++;
+        try {
+          const selected = this._selectPlantCells(prepared.cells, target - planted, def);
+          for (const cell of selected) {
+            if (planted >= target || this.stopRequested || this.bot.countItem(def.seed) < 1) break;
+            const result = await this._plantAt({ x: cell.x, y: cell.y + 1, z: cell.z }, name, def.seed);
+            results.push(result);
+            if (result.ok) planted++;
+          }
+        } finally {
+          // Planting either succeeded, stopped or threw; none of those states
+          // needs a ten-minute exclusive lease on the soil.
+          this._releaseFarmLease(plot);
         }
       } else if (planted === 0) {
         // A missing hoe is an honest failure, not a reason to try every cell.
@@ -910,6 +946,15 @@ class FarmingController {
   }
 
   async feedAnimals({ radius = this.farmRadius, max = 4 } = {}) {
+    // Entity ids are never reused, so an unpruned cooldown map grows for the
+    // life of the process. Drop entries whose five-minute cooldown has ended
+    // before adding this run's animals.
+    if (this._animalCooldowns.size) {
+      const cutoff = Date.now() - ANIMAL_FEED_COOLDOWN_MS;
+      for (const [key, at] of this._animalCooldowns) {
+        if (!Number.isFinite(at) || at <= cutoff) this._animalCooldowns.delete(key);
+      }
+    }
     const animals = (this.bot.entitiesNear ? this.bot.entitiesNear(radius) : []).filter((e) => ANIMALS[e.name || e.type] && !e.baby);
     const fed = [];
     const skipped = [];

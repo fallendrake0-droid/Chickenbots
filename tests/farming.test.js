@@ -308,6 +308,16 @@ test('two fed adults produce a real baby and babies are not force-fed', async ()
   assert.equal(bot.countItem('wheat'), before, 'babies and cooling adults consume nothing');
 });
 
+test('expired animal cooldowns are pruned instead of accumulating for the process lifetime', async () => {
+  const { bot } = worldBot();
+  const farming = new FarmingController({ bot });
+  farming._animalCooldowns.set('stale-cow', Date.now() - 400000);
+  farming._animalCooldowns.set('fresh-cow', Date.now());
+  await farming.feedAnimals({ radius: 8 });
+  assert.equal(farming._animalCooldowns.has('stale-cow'), false);
+  assert.equal(farming._animalCooldowns.has('fresh-cow'), true, 'a live cooldown still prevents double-feeding');
+});
+
 test('the farm soil scan is time-bounded instead of walking the whole cube', () => {
   const { FarmingController } = require('../src/actions/farming');
 const { ResourceReservations, cropKey } = require('../src/actions/reservations');
@@ -459,6 +469,25 @@ test('two bots planting at once claim different plots instead of overwriting one
     if (name === 'wheat' && Number(world.states.get(key)?.age) === 0) wheat++;
   }
   assert.equal(wheat, 12, 'twelve distinct crops exist, not six overwritten six times');
+});
+
+test('plot leases are released after planting and do not accumulate across runs', async () => {
+  const { bot } = worldBot({ inventory: { wheat_seeds: 24, wooden_hoe: 1, water_bucket: 2 } });
+  const reservations = new ResourceReservations();
+  const farming = new FarmingController({ bot, home: { ...bot.position }, reservations });
+
+  const first = await farming.plantCrops({ crop: 'wheat', count: 6 });
+  assert.equal(first.ok, true, first.error);
+  assert.equal(first.planted, 6);
+  assert.equal(first.farm.leaseKeys.length, 0, 'the published plot must not advertise released keys');
+  assert.equal(reservations.status().count, 0, 'the prepare/plant window must release every plot cell');
+  assert.equal(farming._farmAvailable(first.farm.cells[0]), true, 'a teammate can reuse the soil immediately');
+
+  const second = await farming.plantCrops({ crop: 'wheat', count: 6 });
+  assert.equal(second.ok, true, second.error);
+  assert.equal(second.planted, 6);
+  assert.notDeepEqual(second.farm.origin, first.farm.origin, 'the second run establishes a different plot');
+  assert.equal(reservations.status().count, 0, 'repeated planting must not accumulate leases');
 });
 
 test('a crop harvested by a teammate between scan and dig is contention, not failure', async () => {
