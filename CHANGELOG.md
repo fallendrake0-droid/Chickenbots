@@ -29,8 +29,8 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
 - Tree/bed-style scans visit the near ring before the budget can expire, and the
   6 ms budget now starts after the scan order is built.
 - An objective whose tasks are all optional no longer remains `ACTIVE` after its
-  last task fails; cancelling the last open task now closes the objective too.
-  The objective board exposes `blockedReason`/`failure` so the dashboard can
+  last task fails; cancelling the last open task closes it as `CANCELLED` without
+  counting a planner failure. The objective board exposes `blockedReason`/`failure` so the dashboard can
   explain the terminal row instead of showing a bare `FAILED`.
 
 ### Verification

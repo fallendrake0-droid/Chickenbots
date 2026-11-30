@@ -41,9 +41,10 @@ optional tasks (so one failed quota cannot destroy a base plan), and
 
 **Fix.**
 
-- `refreshObjectiveProgress()` now closes an ACTIVE objective as `FAILED` when
-  every task is terminal and no required deliverable completed. It records
-  `blockedReason`, `failure`, `completedAt` and one `objective.failed` event.
+- `refreshObjectiveProgress()` now closes an ACTIVE objective when every task
+  is terminal and no required deliverable completed. It records `FAILED` if any
+  task failed (with `failure`), or `CANCELLED` when the work was only cancelled.
+  Both record `blockedReason`, `completedAt` and one terminal event.
 - `cancel()` refreshes its owning objective, so cancelling the last open task
   reaches the same invariant.
 - In the completion path, the objective is marked `COMPLETED` before leftover
@@ -57,7 +58,7 @@ optional tasks (so one failed quota cannot destroy a base plan), and
 
 - `tests/optional-tasks.test.js`
   - optional-only objective fails after its last task fails;
-  - cancelling the last open required task fails the objective;
+  - cancelling the last open required task cancels (does not fail) the objective;
   - cancelling optional work while required work is pending keeps it ACTIVE.
 - `tests/task-objective-invariant.test.js`
   - 200 deterministic scenarios with 1–4 required/optional tasks, shuffled

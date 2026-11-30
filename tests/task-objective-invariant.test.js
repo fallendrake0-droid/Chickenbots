@@ -54,11 +54,17 @@ test('no objective remains ACTIVE once every one of its tasks is terminal', () =
       }
     }
     const row = board.getObjective(objective.id);
-    const everyTaskTerminal = row.tasks.length > 0
-      && row.tasks.every((id) => TERMINAL.has(board.getTask(id).status));
+    const rows = row.tasks.map((id) => board.getTask(id));
+    const statuses = rows.map((task) => task.status);
+    const everyTaskTerminal = rows.length > 0 && statuses.every((status) => TERMINAL.has(status));
     assert.equal(everyTaskTerminal, true, `scenario ${scenario}: expected every task terminal`);
     assert.notEqual(row.status, 'ACTIVE', `scenario ${scenario}: objective stuck ACTIVE with every task terminal`);
-    assert.ok(['COMPLETED', 'FAILED'].includes(row.status), `scenario ${scenario}: unexpected status ${row.status}`);
+    const required = rows.filter((task) => !task.optional);
+    const requiredDone = required.length > 0 && required.every((task) => task.status === 'COMPLETED');
+    const expected = statuses.every((status) => status === 'COMPLETED') || requiredDone
+      ? 'COMPLETED'
+      : statuses.includes('FAILED') ? 'FAILED' : 'CANCELLED';
+    assert.equal(row.status, expected, `scenario ${scenario}: expected ${expected} for ${statuses.join(',')}`);
     assert.ok(row.completedAt !== null && row.completedAt !== undefined, `scenario ${scenario}: no completedAt`);
     assert.equal(
       board.events.filter((event) => event.type === 'objective.completed').length <= 1,

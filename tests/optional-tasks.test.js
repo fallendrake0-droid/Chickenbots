@@ -127,9 +127,11 @@ test('cancelling the last open task closes the objective instead of leaving it A
   }).task;
   assert.equal(board.cancel(required.id, 'operator stop').ok, true);
   const row = board.getObjective(objective.id);
-  assert.equal(row.status, 'FAILED');
-  assert.match(row.blockedReason, /ended without completing/);
+  assert.equal(row.status, 'CANCELLED', 'an operator cancellation is not a planner failure');
+  assert.match(row.blockedReason, /were cancelled/);
+  assert.equal(row.failure || null, null);
   assert.equal(row.tasks.length, 1);
+  assert.equal(board.events.filter((event) => event.type === 'objective.cancelled').length, 1);
 });
 
 test('cancelling optional work while required work is still open keeps the objective ACTIVE', () => {

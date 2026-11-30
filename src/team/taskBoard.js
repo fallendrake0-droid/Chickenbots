@@ -130,14 +130,26 @@ class TaskBoard {
       // cancelled: fail() deliberately degraded optional work, and refresh()
       // had no branch that closed the objective. The planner then saw ACTIVE
       // work forever while every task row was terminal.
-      obj.status = OBJECTIVE_STATUS.FAILED;
-      obj.blockedReason = 'all objective tasks ended without completing the required work';
-      obj.failure = obj.failure || {
-        reason: obj.blockedReason,
-        at: this.now()
-      };
+      const failed = tasks.some((task) => task.status === TASK_STATUS.FAILED);
+      // Do not turn an operator cancellation into a planner failure. The
+      // coordinator treats a CANCELLED objective as an explicit decision and
+      // waits briefly; a FAILED objective increments the consecutive-failure
+      // counter and schedules a re-open, which would undo the cancellation.
+      obj.status = failed ? OBJECTIVE_STATUS.FAILED : OBJECTIVE_STATUS.CANCELLED;
+      obj.blockedReason = failed
+        ? 'all objective tasks ended without completing the required work'
+        : 'all objective tasks were cancelled';
+      if (failed) {
+        obj.failure = obj.failure || {
+          reason: obj.blockedReason,
+          at: this.now()
+        };
+      }
       obj.completedAt = this.now();
-      this._event('objective.failed', { objectiveId: id, reason: obj.blockedReason });
+      this._event(failed ? 'objective.failed' : 'objective.cancelled', {
+        objectiveId: id,
+        reason: obj.blockedReason
+      });
     }
     return obj;
   }
