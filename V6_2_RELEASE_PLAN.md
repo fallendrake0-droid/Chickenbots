@@ -34,6 +34,8 @@
   (`63.1`–`63.5`).
 - Round 64: emergency expiry for disconnected victims and fleet-claim ownership
   when a movement request loses arbitration (`64.1`–`64.2`).
+- Round 65: fleet-claim release identity, container-window cleanup on thrown
+  transfers, and disconnected-role publication (`65.1`–`65.3`).
 - Any further V6.x bug fixes accepted before the release gate.
 - Live World dashboard work already committed after `v6.1.0` must be described
   honestly in the release notes; it is dashboard integration work, not live

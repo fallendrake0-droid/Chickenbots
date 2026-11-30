@@ -621,3 +621,20 @@ Paper server and no browser engine were available.
 Remaining observations: `BUG-27-10` (live event-loop blocking), fleet combat
 target leasing, container serialisation, browser E2E and live Paper acceptance
 remain open.
+
+## Round 65 — movement cleanup, container windows and disconnect roles
+
+**Starting head:** `8d5881e`
+**Version:** `6.1.0` unchanged; post-release hardening, not a release claim.
+**Evidence boundary:** unit tests and failure injection only. No live Paper
+server and no browser engine were available.
+
+| # | Sev | Component | Symptom / reproduction | Root cause | Fix | Regression |
+|---|-----|-----------|------------------------|------------|-----|------------|
+| 65.1 | P2 | Navigation fleet claims | A held task move is superseded by an operator move to a new stance. When the task executor settles, the fleet table loses the operator move's claim while that move is still running. | The `finally` block released fleet state by bot name, so the superseded request deleted the replacement claim. | `FleetCongestion.release(name, claim)` releases only when the supplied claim object is still current; the manager passes the claim it received. Corridors are untouched on mismatch. | `tests/navigation-path.test.js` — the replacement claim survives the old request's cleanup and the operator move completes. |
+| 65.2 | P2 | Inventory container windows | A thrown `deposit()` or `withdraw()` leaves the container window unclosed; failure injection observed `closed: 0`. | Transfer, contents read and close were an unguarded sequence, unlike the bed-storage path. | `_runContainerTransfer()` always closes in a cleanup step, preserves the original transfer error, and updates the ledger only after a successful read. | `tests/inventory-storage.test.js` — thrown deposit and withdraw reject with the adapter error and close once. |
+| 65.3 | P3 | Teamwork disconnect state | A miner marked disconnected still publishes role `MINER`; a reconnect does not clear it because the next tick only fills missing roles. | `setDisconnected()` cleared assignments/rescues but not `roles`. | Set the disconnected bot's published role to `IDLE`. | `tests/team.test.js` — assignment is cleared and the role is `IDLE` after disconnect. |
+
+Remaining observations: `BUG-27-10` (live event-loop blocking), fleet combat
+target leasing, container serialisation, browser E2E and live Paper acceptance
+remain open.

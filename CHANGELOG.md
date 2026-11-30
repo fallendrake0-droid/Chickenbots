@@ -49,10 +49,16 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
   the rescuer for ordinary work.
 - A rejected equal-priority movement request no longer deletes the running
   move's fleet congestion claim, so another bot cannot be sent to its stance.
+- A superseded move's cleanup releases only its own fleet claim, not the
+  replacement operator/emergency claim.
+- A thrown container deposit or withdrawal now closes the window instead of
+  leaking inventory listeners and server-side open-container state.
+- A disconnected bot publishes role `IDLE` instead of retaining its old
+  `MINER`/`RESCUER` role through a reconnect.
 
 ### Verification
 
-- Full suite **699/699**; see `V6_ROUND_64_REPORT.md` for the measured gates.
+- Full suite **703/703**; see `V6_ROUND_65_REPORT.md` for the measured gates.
 - No live Paper server and no browser engine were available. Dashboard evidence
   remains local HTTP plus DOM-free module harness.
 
