@@ -296,7 +296,11 @@ class TeamCoordinator {
     const rescue = this.rescues.get(name);
     if (!rescue) return null;
     this.rescues.delete(name);
-    if (!this.assignments.has(name)) this.roles.set(name, 'IDLE');
+    // Restore the role the bot actually holds. The old version left RESCUER
+    // set whenever the responder also had an assignment, so the dashboard kept
+    // showing rescue work after the emergency had ended.
+    const assignment = this.assignments.get(name);
+    this.roles.set(name, assignment ? (ROLE_BY_TASK[assignment.type] || 'WORKER') : 'IDLE');
     return rescue;
   }
 
@@ -412,8 +416,51 @@ class TeamCoordinator {
       }
     }
     this.emergencies.refresh(states);
+    // An emergency may resolve (or be lost) while its responder record lives
+    // on. Nothing in the old tick cleared this map, so a rescuer stayed
+    // excluded from allocation forever: the team permanently lost one worker
+    // after the first rescue. Release every record whose emergency is no
+    // longer ACTIVE before planning new work.
+    for (const [name, rescue] of [...this.rescues]) {
+      const emergency = this.emergencies.get(rescue.emergencyId);
+      if (emergency && emergency.status === 'ACTIVE') continue;
+      this.clearRescue(name);
+      summary.rescuesCleared = summary.rescuesCleared || [];
+      summary.rescuesCleared.push({ responder: name, victim: rescue.victim, emergencyId: rescue.emergencyId });
+      this.comms.send('RESCUE_RELEASED', name, {
+        bot: name, victim: rescue.victim, emergencyId: rescue.emergencyId,
+        reason: emergency ? emergency.status.toLowerCase() : 'emergency missing'
+      });
+    }
+    const statesByName = new Map(states.map((state) => [state.name, state]));
     for (const em of this.emergencies.active()) {
-      if (em.plan && em.plan.dispatchedAt) continue;
+      if (em.plan && em.plan.dispatchedAt) {
+        const planned = Array.isArray(em.plan.responders) ? em.plan.responders : [];
+        const live = planned.filter((row) => {
+          const state = statesByName.get(row.name);
+          const rescue = this.rescues.get(row.name);
+          return Boolean(state && state.connected !== false && state.spawned !== false
+            && !(state.health !== undefined && Number(state.health) <= 0)
+            && rescue && rescue.emergencyId === em.id);
+        });
+        if (planned.length && !live.length) {
+          // Every responder died, disconnected or lost its record while the
+          // emergency is still ACTIVE. The old `dispatchedAt` marker then
+          // prevented a rescue forever, so the victim had no path back.
+          for (const row of planned) {
+            if (live.some((entry) => entry.name === row.name)) continue;
+            const current = this.rescues.get(row.name);
+            // Do not delete a newer assignment to a different emergency.
+            if (current && current.emergencyId === em.id) this.clearRescue(row.name);
+          }
+          em.plan = null;
+          summary.rescuesReplanned = summary.rescuesReplanned || [];
+          summary.rescuesReplanned.push({ emergencyId: em.id, bot: em.bot, previous: planned.map((row) => row.name) });
+          if (this.logger) this.logger.warn(`replanning rescue for ${em.bot}: previous responders are unavailable`);
+        } else {
+          continue;
+        }
+      }
       const plan = this.emergencies.planRescue(em, states, { teamSize: this.botNames.length });
       em.plan = { ...plan, dispatchedAt: now };
       summary.emergencies.push({ id: em.id, bot: em.bot, kind: em.kind, severity: em.severity, strategy: plan.strategy, responders: plan.responders.map((r) => r.name) });

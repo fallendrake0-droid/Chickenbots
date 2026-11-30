@@ -455,6 +455,66 @@ test('coordinator detects a bot in danger and dispatches one rescuer', () => {
   assert.ok(summary.rescues.every((r) => r.victim === '10101000'));
 });
 
+test('a resolved emergency releases its rescuer for allocation again', () => {
+  const c = clock(1000000);
+  const coordinator = new TeamCoordinator({ autoPlan: false, now: c.now });
+  coordinator.enable();
+  const victim = '10101000';
+  const states = BOT_NAMES.map((name, i) => ({
+    connected: true, spawned: true, health: name === victim ? 4 : 20, food: 20,
+    position: { x: i * 3, y: 64, z: 0 }, inventory: { bread: 5, iron_sword: 1 },
+    equipment: { sword: 3, armor: 4 }, threats: 0, capabilities: ['mine']
+  }));
+  BOT_NAMES.forEach((name, i) => coordinator.updateBot(name, states[i]));
+  const first = coordinator.tick();
+  const dispatched = first.rescues.find((row) => row.responder);
+  assert.ok(dispatched, JSON.stringify(first));
+  const rescuer = dispatched.responder;
+  assert.equal(coordinator.getRescue(rescuer).victim, victim);
+
+  c.advance(16000);
+  coordinator.updateBot(victim, { health: 20, food: 20, threats: 0, position: { ...states[1].position } });
+  const second = coordinator.tick();
+  assert.equal(coordinator.getRescue(rescuer), null, 'the emergency ended, so the rescue record must go');
+  assert.notEqual(coordinator.roles.get(rescuer), 'RESCUER');
+  assert.equal(second.rescuesCleared.length, 1);
+  assert.equal(second.rescuesCleared[0].responder, rescuer);
+  assert.equal(second.rescuesCleared[0].victim, victim);
+  assert.equal(coordinator.comms.recent(null, 50).some((message) => message.type === 'RESCUE_RELEASED' && message.payload.bot === rescuer), true);
+
+  // The freed bot must be eligible for ordinary work again. Leave it as the
+  // only available worker so the allocation result is unambiguous.
+  for (const name of BOT_NAMES) if (name !== rescuer) coordinator.setDisconnected(name, 'test cleanup');
+  const task = coordinator.board.addTask({ type: 'FIND_SITE', label: 'post-rescue work', units: { target: 1 } }).task;
+  const third = coordinator.tick();
+  assert.equal(coordinator.getAssignment(rescuer).taskId, task.id, JSON.stringify(third));
+  assert.equal(third.assignments.some((row) => row.bot === rescuer && row.taskId === task.id), true);
+});
+
+
+test('a rescue is replanned when its responders become unavailable', () => {
+  const c = clock(1000000);
+  const coordinator = new TeamCoordinator({ autoPlan: false, now: c.now });
+  coordinator.enable();
+  const victim = '10101000';
+  BOT_NAMES.forEach((name, i) => coordinator.updateBot(name, {
+    connected: true, spawned: true, health: name === victim ? 4 : 20, food: 20,
+    position: { x: i * 3, y: 64, z: 0 }, inventory: { bread: 5, iron_sword: 1 },
+    equipment: { sword: 3, armor: 4 }, threats: 0, capabilities: ['mine']
+  }));
+  const first = coordinator.tick();
+  const previous = first.rescues.filter((row) => row.responder).map((row) => row.responder);
+  assert.ok(previous.length >= 1, JSON.stringify(first));
+  for (const name of previous) coordinator.setDisconnected(name, 'lost during rescue');
+
+  const second = coordinator.tick();
+  assert.equal(second.rescuesReplanned.length, 1, JSON.stringify(second));
+  assert.deepEqual(second.rescuesReplanned[0].previous, previous);
+  const replacement = second.rescues.find((row) => row.responder && !previous.includes(row.responder));
+  assert.ok(replacement, JSON.stringify(second));
+  assert.equal(coordinator.getRescue(replacement.responder).victim, victim);
+  for (const name of previous) assert.equal(coordinator.getRescue(name), null);
+});
 
 test('a degraded collect plan labels its real quota count, never a zero denominator', () => {
   const board = new TaskBoard();
