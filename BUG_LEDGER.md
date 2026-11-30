@@ -544,3 +544,30 @@ Remaining observations: one assignment per bot remains the coordinator limit;
 multi-excavation is refused by design. Fleet-wide combat-target leasing,
 container serialisation and live/browser evidence remain V7.0 backlog items, not
 V6.1 fixes.
+
+## Round 62 — post-6.1 concurrency, layout and teamwork hardening
+
+**Starting head:** `bfd46b1`
+**Version:** `6.1.0` unchanged; these are post-release hardening fixes, not a new
+release claim.
+**Evidence boundary:** unit and DOM-free harness only. No browser engine and no
+live Paper server were available.
+
+| # | Sev | Component | Symptom / reproduction | Root cause | Fix | Regression |
+|---|-----|-----------|------------------------|------------|-----|------------|
+| 62.1 | P1 | World snapshot concurrency | Two operators request the same world snapshot. The first closes the tab; the shared scan aborts and the second operator receives `ABORTED` despite still waiting. | The coalesced scan used the first request's `AbortSignal`, so one waiter's cancellation cancelled the shared work. | Each waiter detaches independently and the scan is aborted only when the last waiter leaves. The scan owns a private `AbortController`. | `tests/world-view.test.js` — cancelling one coalesced request leaves the peer with complete columns; cancelling all waiters releases the slot. |
+| 62.2 | P2 | Live World renderer | Every animation frame called `getBoundingClientRect()`, forcing synchronous layout at 30 fps even when the canvas had not changed size. | The frame loop measured layout instead of relying on its `ResizeObserver` and the page's post-morph resize call. | Measure on mount, observer callback and explicit `resize()` only; the frame loop no longer measures layout. | `tests/world-page.test.js` — a rendered frame must not increase layout measurements. |
+| 62.3 | P2 | Dashboard fallback polling | A backend slower than the poll interval received one new `/api/state` and one new `/api/logs` request every interval, stacking sockets and memory. | Timer callbacks had no in-flight guard. | Skip a tick while the previous tick is still running; the next tick resumes after it settles. | `tests/dashboard-store.test.js` — a slow state/log request is not duplicated by the next tick. |
+| 62.4 | P1 | Teamwork assignment reconciliation | A connected bot's action stops heartbeating; its claim expires and the task becomes `PENDING`, but the coordinator keeps the assignment. The bot is excluded from `idle` and owns no work indefinitely. | Reconciliation removed an assignment only for terminal tasks or a different non-null owner, not for `claimedBy = null`. | Require the task to be currently `CLAIMED`/`ACTIVE` and owned by the assigned bot; otherwise release the assignment so allocation can re-claim or replace it. | `tests/team.test.js` — an expired claim produces a release record and every surviving assignment matches current ownership. |
+| 62.5 | P2 | Teamwork disconnect cleanup | Reconnecting a bot emitted `TASK_RELEASED` for its completed tasks and cleared their `claimedBy` audit identity. | Disconnect iterated every task with `claimedBy === name`, including `COMPLETED` rows. | Release only `CLAIMED`/`ACTIVE` work; completed attribution is immutable through a reconnect. | `tests/team.test.js` — completed task keeps its owner and no release event is emitted on disconnect. |
+| 62.6 | P1 | Action/status scan order | A nearest oak log at `(-1,64,-1)` was missed when a 2 ms status budget expired during the first reads; the full suite intermittently failed the near-first contract. | The walk iterated `dz` outer and every `dx` along a line before the adjacent `z` cells, so the first lookups were a straight line, not the near ring. | Precompute a radius-cached order that visits the 3×3 near ring before the original axis walk (the large-task variant keeps the close x row to avoid cold z-column cost). Guarantee those near lookups before the budget can end the scan. | `tests/dashboard-performance.test.js` — deterministic clock expires instantly but the near log is still found; woodcutting radius-64 tests still find a tree at x=49. |
+| 62.7 | P2 | Action scan budget timing | The first version of the new scan order built and sorted 16 641 offsets inside the timed window. A cold 6 ms tree scan expired before its fourth lookup and found no tree at x=49. | `startedAt` was captured before the scan-order setup. | Build/reuse the scan order first, then start the lookup budget. | `tests/mining-teamwork.test.js` and `tests/woodcutting-safety.test.js` — radius-64 scans still find the charged tree; the full scan test remains bounded. |
+
+**Dependency audit:** `npm audit --omit=dev` reports 6 moderate advisories in the
+`minecraft-protocol`/`prismarine-auth`/`yggdrasil`/`uuid` chain. The suggested
+fix is a major `minecraft-protocol` change; it was not applied without a
+protocol-compatibility test and live-server validation. Recorded here rather
+than silently forcing a downgrade.
+
+Remaining observations: `BUG-27-10` (live event-loop blocking), fleet combat
+target leasing, container serialisation and browser/live acceptance remain open.

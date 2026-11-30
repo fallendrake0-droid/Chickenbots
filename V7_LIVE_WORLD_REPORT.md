@@ -131,8 +131,8 @@ measurement.
 
 | Gate | Result |
 | --- | --- |
-| `npm test` | **682/682 pass** (baseline 675; +7 net) |
-| `npm run test:world` | **42/42 pass** (`world-view`, `world-view-fuzz`, `dashboard-math`, `world-page`) |
+| `npm test` | **688/688 pass** (baseline 675; +13 net) |
+| `npm run test:world` | **44/44 pass** (`world-view`, `world-view-fuzz`, `dashboard-math`, `world-page`) |
 | `npm run lint` | **PASS — 226 files** |
 | `npm run validate` | **PASS** (tests, lint, schematics, consistency 11/11) |
 | `npm run deploy:check` | **13/13 pass** |
@@ -143,6 +143,8 @@ World test coverage includes the real surface/voxel data path, chunk grouping,
 negative coordinates, face-mask geometry, camera math, presets and frustum,
 the HTTP error codes, the SSE delta, rate limiting, malformed input fuzzing,
 DOM-free page rendering, the 2D fallback, click selection and follow release.
+Round 62 added two concurrency regressions: cancelling one coalesced request
+must not abort its peer, and cancelling every waiter must release the scan slot.
 
 ## H. Known limits and non-claims
 

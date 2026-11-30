@@ -223,6 +223,39 @@ function cancelled(signal) {
   return Boolean(signal && signal.aborted);
 }
 
+function abortError() {
+  return Object.assign(new Error('world request cancelled'), { code: 'ABORTED' });
+}
+
+/**
+ * Wait for one shared scan on behalf of one HTTP request. A scan is shared by
+ * coalesced requests, so an individual request abort must only detach that
+ * request. The scan itself is aborted once the last interested request has
+ * gone away. The scan's own controller is deliberately not the caller's
+ * AbortSignal: otherwise the first tab closing would cancel the snapshot for
+ * every other operator waiting on the same key.
+ */
+async function awaitSharedScan(scan, signal) {
+  if (signal && signal.aborted) {
+    if (scan.waiters === 0 && !scan.settled) scan.controller.abort();
+    throw abortError();
+  }
+  scan.waiters += 1;
+  let onAbort = null;
+  const aborted = new Promise((_, reject) => {
+    if (!signal) return;
+    onAbort = () => reject(abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([scan.promise, aborted]);
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort);
+    scan.waiters = Math.max(0, scan.waiters - 1);
+    if (scan.waiters === 0 && !scan.settled) scan.controller.abort();
+  }
+}
+
 function makeChunkMeta(map, state, dimension) {
   const key = `${state.x},${state.z}`;
   if (!map.has(key)) {
@@ -697,18 +730,24 @@ async function worldSnapshot(services, query = {}) {
   } else {
     let pending = inFlight.get(services);
     if (!pending) { pending = new Map(); inFlight.set(services, pending); }
-    const scan = pending.get(key);
-    if (scan) {
-      terrain = await scan;
-      coalesced = true;
+    const shared = pending.get(key);
+    if (shared) {
+      try {
+        terrain = await awaitSharedScan(shared, query.signal);
+        coalesced = true;
+      } finally {
+        if (pending.get(key) === shared && shared.waiters === 0) pending.delete(key);
+      }
     } else {
       if (scanCountFor(services) >= MAX_CONCURRENT_SCANS) {
         return errorResult(source, 'WORLD_BUSY', 'the world scanner is busy; retry shortly', { bot: bot.name, retryAfterMs: 500 });
       }
       activeScans.set(services, scanCountFor(services) + 1);
-      const promise = (async () => {
+      const controller = new AbortController();
+      const job = { controller, waiters: 0, settled: false, promise: null };
+      job.promise = (async () => {
         try {
-          const scanned = await scanTerrain({ bot, center, radius, height, mode, dimension, info, signal: query.signal, startedAt: started });
+          const scanned = await scanTerrain({ bot, center, radius, height, mode, dimension, info, signal: controller.signal, startedAt: started });
           const currentRevision = Number(bot.worldRevision) || 0;
           scanned.worldRevision = currentRevision;
           scanned.revisionChangedDuringScan = currentRevision !== worldRevision;
@@ -723,11 +762,20 @@ async function worldSnapshot(services, query = {}) {
           }
           return scanned;
         } finally {
+          job.settled = true;
           activeScans.set(services, Math.max(0, scanCountFor(services) - 1));
         }
       })();
-      pending.set(key, promise);
-      try { terrain = await promise; } finally { if (pending.get(key) === promise) pending.delete(key); }
+      // A scan whose last waiter detached rejects with ABORTED. Consume that
+      // rejection here as well as at the real await, otherwise Node reports an
+      // unhandled rejection when the only caller has already gone.
+      job.promise.catch(() => {});
+      pending.set(key, job);
+      try {
+        terrain = await awaitSharedScan(job, query.signal);
+      } finally {
+        if (pending.get(key) === job && job.waiters === 0) pending.delete(key);
+      }
     }
   }
 

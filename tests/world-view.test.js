@@ -363,3 +363,36 @@ test('the SSE stream carries a bounded world delta with the same fleet revision'
     await dash.stop();
   }
 });
+
+test('one cancelled coalesced request does not cancel the snapshot its peer is waiting for', async () => {
+  const { services } = fixture();
+  const firstController = new AbortController();
+  const first = worldSnapshot(services, { bot: '________', radius: 10, signal: firstController.signal });
+  const second = worldSnapshot(services, { bot: '________', radius: 10 });
+  firstController.abort();
+  await assert.rejects(first, (err) => err && err.code === 'ABORTED');
+  const survivor = await second;
+  assert.equal(survivor.ok, true);
+  assert.equal(survivor.scan.coalesced, true);
+  assert.ok(survivor.columns.length > 20, 'the surviving request must receive the complete scan');
+});
+
+test('cancelling every waiter releases the scan slot for the next request', async () => {
+  const { services } = fixture();
+  for (let cycle = 0; cycle < 4; cycle++) {
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+    const first = worldSnapshot(services, { bot: '________', radius: 10, signal: firstController.signal });
+    const second = worldSnapshot(services, { bot: '________', radius: 10, signal: secondController.signal });
+    firstController.abort();
+    secondController.abort();
+    await assert.rejects(first, (err) => err && err.code === 'ABORTED');
+    await assert.rejects(second, (err) => err && err.code === 'ABORTED');
+    // Let the aborted scan observe its controller and release the slot.
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  const fresh = await worldSnapshot(services, { bot: '________', radius: 10 });
+  assert.equal(fresh.ok, true, JSON.stringify(fresh));
+  assert.equal(fresh.scan.coalesced, false);
+  assert.ok(fresh.columns.length > 20);
+});

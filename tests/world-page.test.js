@@ -175,6 +175,9 @@ test('a browser without WebGL uses the documented 2D fallback and still draws re
     setPointerCapture() {}
   });
   const canvas = makeCanvas();
+  let measurements = 0;
+  const measure = canvas.getBoundingClientRect;
+  canvas.getBoundingClientRect = () => { measurements += 1; return measure(); };
   const overlay = makeCanvas();
   let queued = null;
   global.requestAnimationFrame = (fn) => { queued = fn; return 1; };
@@ -197,7 +200,9 @@ test('a browser without WebGL uses the documented 2D fallback and still draws re
     viewer.setData(snap);
     assert.equal(viewer.data.columns.length, snap.columns.length);
     assert.equal(queued !== null, true, 'the renderer must schedule its animation frame');
+    const measuredAfterCreate = measurements;
     queued(100);
+    assert.equal(measurements, measuredAfterCreate, 'an animation frame must not force a layout measurement');
     assert.ok(calls.fillRect > snap.columns.length, 'fallback drawing must paint every real column');
     assert.ok(calls.fillText > 0, 'fallback drawing must label the selected bot');
     const picked = viewer.pickAt(160, 120, false, true);

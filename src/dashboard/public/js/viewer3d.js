@@ -762,7 +762,9 @@ export function createWorldViewer({ canvas, overlay, onSelect = null, onStats = 
     const dt = Math.min(0.2, (now - lastFrame) / 1000 || 0.016);
     lastFrame = now;
     const started = performance.now();
-    resize();
+    // Do not measure layout at 30 fps. ResizeObserver and the page's
+    // post-morph resize() call keep the backing store current; calling
+    // getBoundingClientRect() here forced a synchronous layout every frame.
     stepCamera(now, dt);
     if (mode !== 'fallback' && gl && !contextLost) {
       try {

@@ -215,8 +215,11 @@ class TeamCoordinator {
       state.lastUpdate = this.now();
     }
     this.comms.send('BOT_DISCONNECTED', name, { bot: name, reason });
-    // Release the bot's work so the team can recover immediately.
+    // Release only live work so the team can recover immediately. A completed
+    // task keeps `claimedBy` as its audit identity; releasing that row on every
+    // reconnect would emit a spurious TASK_RELEASED and erase who did the work.
     for (const task of this.board.listTasks({ claimedBy: name })) {
+      if (!['CLAIMED', 'ACTIVE'].includes(task.status)) continue;
       this.board.release(task.id, name, reason);
       this.comms.send('TASK_RELEASED', name, { taskId: task.id, reason });
     }
@@ -463,14 +466,26 @@ class TeamCoordinator {
     for (const [name, assignment] of [...this.assignments]) {
       const task = this.board.getTask(assignment.taskId);
       const terminal = !task || ['COMPLETED', 'FAILED', 'CANCELLED', 'BLOCKED'].includes(task.status);
-      if (terminal || (task.claimedBy && task.claimedBy !== name)) {
+      // Ownership, not just the assignment table, decides whether a bot still
+      // has work. A claim that expires after a stalled action leaves the task
+      // PENDING with `claimedBy = null`; the old check kept the assignment and
+      // permanently excluded a connected bot from allocation even though it
+      // owned nothing. Drop any assignment whose task is not currently owned
+      // by this bot so the next allocation step can re-claim or replace it.
+      const owned = task && ['CLAIMED', 'ACTIVE'].includes(task.status) && task.claimedBy === name;
+      if (terminal || !owned) {
         this.assignments.delete(name);
         this.roles.set(name, 'IDLE');
         summary.released = summary.released || [];
-        summary.released.push({ bot: name, taskId: assignment.taskId, reason: terminal ? `task ${task ? task.status : 'missing'}` : `owner ${task.claimedBy}` });
+        const reason = terminal
+          ? `task ${task ? task.status : 'missing'}`
+          : task && task.claimedBy
+            ? `owner ${task.claimedBy}`
+            : 'claim no longer held';
+        summary.released.push({ bot: name, taskId: assignment.taskId, reason });
         continue;
       }
-      if (['CLAIMED', 'ACTIVE'].includes(task.status)) this.board.heartbeat(task.id, name);
+      this.board.heartbeat(task.id, name);
     }
 
     // Work that has burned its whole retry budget can never be claimed again;

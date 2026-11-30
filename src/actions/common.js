@@ -51,6 +51,41 @@ function statusTtl(name, offset = 0, base = STATUS_TTL_BASE_MS) {
   return base + statusJitter(name, offset);
 }
 
+// Bounded scans visit the eight neighbours of the bot before any farther cell,
+// then retain the original axis walk (x nearest-first at z=0, then z=±1, ...).
+// A pure radial sort looked ideal but spent the whole small budget filling the
+// 2-D disc before reaching a sparse tree 49 blocks down the x axis, so
+// woodcutting could no longer find the tree it used to see. The near ring is
+// both the guarantee and the only ordering change.
+const offsetCache = new Map();
+function scanOffsets(radius) {
+  if (offsetCache.has(radius)) return offsetCache.get(radius);
+  // Status-scale scans can afford the full 3x3 ring. A large task scan keeps
+  // only the closest row: forcing a fresh z column in a cold simulator chunk
+  // cost more than the whole 6 ms task budget and hid the tree it used to find.
+  const nearCells = radius <= 24
+    ? [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+    : [[0, 0], [1, 0], [-1, 0]];
+  const near = nearCells.filter(([dx, dz]) => Math.abs(dx) <= radius && Math.abs(dz) <= radius);
+  const axis = [];
+  for (let d = 0; d <= radius; d++) {
+    axis.push(d);
+    if (d > 0) axis.push(-d);
+  }
+  const seen = new Set(near.map(([dx, dz]) => `${dx},${dz}`));
+  const rest = [];
+  for (const dz of axis) {
+    for (const dx of axis) {
+      if (seen.has(`${dx},${dz}`)) continue;
+      rest.push([dx, dz]);
+    }
+  }
+  const offsets = [...near, ...rest];
+  offsetCache.set(radius, offsets);
+  if (offsetCache.size > 8) offsetCache.delete(offsetCache.keys().next().value);
+  return offsets;
+}
+
 /** Find blocks by name through the world when supported, else bounded scan. */
 function findBlocks(bot, names, { near = null, radius = 24, limit = 50, yFrom = null, yTo = null, budgetMs = 0 } = {}) {
   // Before the first spawn the live adapter has no world object yet; scanning
@@ -107,8 +142,6 @@ function findBlocks(bot, names, { near = null, radius = 24, limit = 50, yFrom = 
     }
   }
 
-  const startedAt = budgetMs > 0 ? Date.now() : 0;
-  const expired = budgetMs > 0 ? () => Date.now() - startedAt >= budgetMs : () => false;
   const nameAt = world && typeof world.blockNameAt === 'function'
     ? (x, y, z) => world.blockNameAt(x, y, z)
     : null;
@@ -121,34 +154,41 @@ function findBlocks(bot, names, { near = null, radius = 24, limit = 50, yFrom = 
     if (yStart - d >= minY) ys.push(yStart - d);
     if (d > 0 && yStart + d <= maxY) ys.push(yStart + d);
   }
-  const axis = [];
-  for (let d = 0; d <= radius; d++) {
-    axis.push(d);
-    if (d > 0) axis.push(-d);
-  }
+  const offsets = scanOffsets(radius);
+  // Start the budget after building the (cached) scan order. Building 16k
+  // offsets inside the timing window made a cold 6 ms tree scan expire before
+  // its fourth lookup.
+  const startedAt = budgetMs > 0 ? Date.now() : 0;
+  const expired = budgetMs > 0 ? () => Date.now() - startedAt >= budgetMs : () => false;
+  // The nearest cells of the bot's own Y plane are always visited before the
+  // clock is allowed to cut the scan. Otherwise a 2 ms status budget could
+  // expire during the very first world read and return nothing even though an
+  // oak log stands one block away. This adds at most eight extra reads to a
+  // status scan; the budget still applies to the rest of the volume.
+  const guaranteedNearLookups = Math.min(radius <= 24 ? 9 : 3, offsets.length);
+  let visited = 0;
   for (const y of ys) {
-    for (const dz of axis) {
+    for (const [dx, dz] of offsets) {
+      const x = Math.floor(near.x) + dx;
       const z = Math.floor(near.z) + dz;
-      for (const dx of axis) {
-        const x = Math.floor(near.x) + dx;
-        // Check before every position. A single world lookup can be expensive
-        // on a lazy/cold world (the simulator generates a column on first
-        // touch), so batching 8/32 lookups between checks overshot the budget
-        // by hundreds of milliseconds.
-        if (budgetMs > 0 && expired()) return out;
-        const name = nameAt ? nameAt(x, y, z) : null;
-        if (name !== null) {
-          if (name && wanted.has(name)) {
-            out.push({ x, y, z, name });
-            if (out.length >= limit) return out;
-          }
-          continue;
-        }
-        const block = bot.getBlock({ x, y, z });
-        if (block && wanted.has(block.name)) {
-          out.push({ x, y, z, name: block.name });
+      // Check before every position after the guaranteed near ring. A single
+      // world lookup can be expensive on a lazy/cold world (the simulator
+      // generates a column on first touch), so batching 8/32 lookups between
+      // checks overshot the budget by hundreds of milliseconds.
+      if (budgetMs > 0 && visited >= guaranteedNearLookups && expired()) return out;
+      visited += 1;
+      const name = nameAt ? nameAt(x, y, z) : null;
+      if (name !== null) {
+        if (name && wanted.has(name)) {
+          out.push({ x, y, z, name });
           if (out.length >= limit) return out;
         }
+        continue;
+      }
+      const block = bot.getBlock({ x, y, z });
+      if (block && wanted.has(block.name)) {
+        out.push({ x, y, z, name: block.name });
+        if (out.length >= limit) return out;
       }
     }
   }

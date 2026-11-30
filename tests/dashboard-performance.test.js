@@ -256,3 +256,24 @@ test('a continuously refreshed cache tolerates one slow sweep but still reports 
   assert.equal(stopped.freshness.actionStatusFresh, false, 'a stopped refresh must still be visible');
   assert.equal(stopped.overview.alerts.some((alert) => /status cache is stale/.test(alert.message)), true);
 });
+
+test('a status budget that expires instantly still visits the bot’s near ring', () => {
+  const realNow = Date.now;
+  let clock = 0;
+  Date.now = () => { clock += 100; return clock; };
+  try {
+    const bot = {
+      ready: true,
+      position: { x: 0, y: 64, z: 0 },
+      world: {
+        blockNameAt(x, y, z) {
+          return x === -1 && y === 64 && z === -1 ? 'oak_log' : 'air';
+        }
+      }
+    };
+    const found = findBlocks(bot, ['oak_log'], { radius: 8, limit: 1, budgetMs: 2 });
+    assert.deepEqual(found, [{ x: -1, y: 64, z: -1, name: 'oak_log' }], 'a near block must survive a tiny budget');
+  } finally {
+    Date.now = realNow;
+  }
+});

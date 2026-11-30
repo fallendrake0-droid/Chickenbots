@@ -491,3 +491,62 @@ test('reopening an objective releases the old owner locks and region', () => {
   assert.equal(other.ok, true, other.error);
   assert.equal(board.getTask(task.id).claimedBy, '01010100');
 });
+
+test('an expired claim never leaves a connected bot permanently assigned to unowned work', () => {
+  const c = clock();
+  const coordinator = new TeamCoordinator({ now: c.now, autoPlan: true });
+  coordinator.enable();
+  for (const name of BOT_NAMES) {
+    coordinator.updateBot(name, {
+      connected: true, spawned: true, health: 20, food: 20,
+      position: { x: 0, y: 64, z: 0 }, inventory: { wooden_axe: 1, wooden_pickaxe: 1, bread: 10 },
+      equipment: { axe: 1, pickaxe: 1, sword: 1, armor: 0 }, capabilities: ['chop', 'mine']
+    });
+  }
+  const first = coordinator.tick();
+  assert.ok(first.assignments.length >= 1);
+  const owner = first.assignments[0].bot;
+  const taskId = first.assignments[0].taskId;
+  const task = coordinator.board.getTask(taskId);
+  assert.equal(task.claimedBy, owner);
+
+  // The bot stays connected but its action stops heartbeating. The board
+  // expires the claim first; reconciliation must release the stale assignment.
+  c.advance(coordinator.board.claimTtlMs + 1);
+  const second = coordinator.tick();
+  assert.ok(second.expired.some((entry) => entry.taskId === taskId), 'the claim must expire');
+  assert.ok(
+    second.released.some((entry) => entry.bot === owner && entry.taskId === taskId),
+    `the coordinator must release the dead assignment: ${JSON.stringify(second.released)}`
+  );
+
+  const assignment = coordinator.getAssignment(owner);
+  if (assignment) {
+    const owned = coordinator.board.getTask(assignment.taskId);
+    assert.ok(owned, 'an existing assignment must point at a real task');
+    assert.equal(owned.claimedBy, owner, 'an assignment must always match current task ownership');
+    assert.ok(['CLAIMED', 'ACTIVE'].includes(owned.status));
+  }
+});
+
+test('disconnect releases live work without rewriting completed-task attribution', () => {
+  const c = clock();
+  const board = new TaskBoard({ now: c.now });
+  const { task } = board.addTask({ type: 'MINE_ORE' });
+  assert.equal(board.claim(task.id, '________').ok, true);
+  board.updateProgress(task.id, { current: 1, target: 1 });
+  assert.equal(board.complete(task.id, { by: '________', verified: true }).ok, true);
+  assert.equal(board.getTask(task.id).claimedBy, '________');
+
+  const coordinator = new TeamCoordinator({ board, now: c.now });
+  coordinator.updateBot('________', {
+    connected: true, spawned: true, health: 20, food: 20,
+    position: { x: 0, y: 64, z: 0 }, inventory: {}, equipment: {}, capabilities: []
+  });
+  const sent = [];
+  coordinator.comms.send = (type, from, payload) => sent.push({ type, payload });
+  coordinator.setDisconnected('________', 'test disconnect');
+  assert.equal(board.getTask(task.id).status, 'COMPLETED');
+  assert.equal(board.getTask(task.id).claimedBy, '________', 'completed attribution must survive a reconnect');
+  assert.equal(sent.filter((entry) => entry.type === 'TASK_RELEASED').length, 0);
+});

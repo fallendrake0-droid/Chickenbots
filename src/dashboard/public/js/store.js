@@ -280,7 +280,11 @@ function scheduleReconnect() {
 function startPolling() {
   if (pollTimer) return;
   setConnection('polling', 'Polling the operations service every 4 seconds.');
+  let inFlight = false;
   pollTimer = setInterval(async () => {
+    // A slow or wedged backend must not accumulate one request per interval.
+    if (inFlight) return;
+    inFlight = true;
     try {
       const result = await api.state();
       applySnapshot(result.state);
@@ -292,6 +296,8 @@ function startPolling() {
     } catch (err) {
       setStateError(err);
       setConnection('offline', 'The operations service is unreachable.');
+    } finally {
+      inFlight = false;
     }
   }, 4000);
 }
@@ -303,7 +309,12 @@ function stopPolling() {
 function startLogPolling() {
   if (logTimer) return;
   fetchLogs();
-  logTimer = setInterval(() => fetchLogs(), 5000);
+  let inFlight = false;
+  logTimer = setInterval(async () => {
+    if (inFlight) return;
+    inFlight = true;
+    try { await fetchLogs(); } finally { inFlight = false; }
+  }, 5000);
 }
 
 export async function fetchLogs({ reset = false } = {}) {
