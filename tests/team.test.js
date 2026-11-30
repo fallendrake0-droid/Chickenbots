@@ -257,6 +257,24 @@ test('resource commits are capped at the reservation and cannot run after releas
   assert.equal(ledger.available('oak_log'), 10);
 });
 
+test('reservation retention stays bounded when every active slot is in use', () => {
+  const ledger = new ResourceLedger({ reserves: {}, maxInactiveReservations: 100 });
+  ledger.updateBotInventory('10101000', { stone: 1000 });
+  const active = [];
+  for (let i = 0; i < 100; i++) {
+    const reserved = ledger.reserve('stone', 1, { owner: `task-${i}` });
+    assert.equal(reserved.ok, true, `reservation ${i} should fit`);
+    active.push(reserved.reservation);
+  }
+  for (let i = 0; i < 5; i++) {
+    const extra = ledger.reserve('stone', 1, { owner: `churn-${i}` });
+    assert.equal(extra.ok, true);
+    ledger.release(extra.reservation.id);
+    assert.equal(ledger.reservations.length, 100, 'released rows must not grow past the cap');
+  }
+  assert.equal(ledger.reservations.filter((r) => r.active).length, 100);
+});
+
 test('transfer plans move real items from donor bots only', () => {
   const ledger = new ResourceLedger({ reserves: {} });
   const donors = [

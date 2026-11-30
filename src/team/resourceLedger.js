@@ -35,7 +35,10 @@ class ResourceLedger {
     if (this.reservations.length <= this.maxInactiveReservations) return;
     const inactive = this.reservations.filter((r) => !r.active);
     const excess = this.reservations.length - this.maxInactiveReservations;
-    if (inactive.length <= excess) return;
+    // `<=` left exactly one inactive row over the cap. With the active count at
+    // the limit, every new reserve/release cycle then added another row that
+    // could never be trimmed, so the history grew without bound.
+    if (inactive.length < excess) return;
     const drop = new Set(inactive.slice(0, excess));
     this.reservations = this.reservations.filter((r) => !drop.has(r));
   }
