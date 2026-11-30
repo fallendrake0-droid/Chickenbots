@@ -29,7 +29,9 @@
 - Round 62: shared world-scan cancellation, Live World frame layout, fallback
   polling, assignment reconciliation, disconnect attribution, near-ring scan
   order and scan-budget start (7 fixes).
-- Round 63: objective terminal-state invariant (`63.1`).
+- Round 63: objective terminal-state invariant, farming plot/animal lease
+  cleanup, stale rescue release and rescue responder reassignment
+  (`63.1`–`63.5`).
 - Any further V6.x bug fixes accepted before the release gate.
 - Live World dashboard work already committed after `v6.1.0` must be described
   honestly in the release notes; it is dashboard integration work, not live

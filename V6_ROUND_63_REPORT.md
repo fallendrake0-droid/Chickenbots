@@ -1,4 +1,4 @@
-# V6 Round 63 — objective terminal state and command/job audit
+# V6 Round 63 — objective, farming and rescue lifecycle hardening
 
 **Branch:** `arena/de11bd2d-chickenbots`
 **Starting head:** `fb1f1f3` (`fix(reliability): harden concurrent world scans, polling and teamwork`)
@@ -8,7 +8,7 @@
 server and no browser engine were available. Nothing in this report is a live
 Minecraft or browser acceptance claim.
 
-## Bug fixed
+## Bugs fixed
 
 ### 63.1 — an ACTIVE objective could have no work left
 
@@ -65,6 +65,81 @@ optional tasks (so one failed quota cannot destroy a base plan), and
     completion/failure/cancellation, asserting every objective ends terminal
     when all its tasks are terminal and never emits two completion events.
 
+### 63.2 — farm plot leases outlived the planting window
+
+**Identification.** Two bots planting six crops each left **18** `farm:` leases
+in the shared `ResourceReservations` table after both runs reported success.
+Each lease had a ten-minute TTL. Repeated `farm all plant` runs on an established
+farm kept adding leases, and a teammate could be told a free soil cell was
+reserved long after the crops were in the ground.
+
+**Root cause.** `_claimFarmSite()` correctly claims every plot cell before
+tilling, but `plantCrops()` released only failed/aborted sites. A successful
+plot kept its leases until TTL; `_discardFarmSite()` released only newly acquired
+keys and skipped reentrant keys.
+
+**Fix.** `_releaseFarmLease()` releases the union of `leaseKeys`/`leaseNewKeys`
+and clears the arrays in place (so `lastPlot` and team memory do not advertise
+stale keys). The successful plot is released in a `try/finally` after the
+planting loop; abandoned sites release their full owned set.
+
+**Regression test.** `tests/farming.test.js` — two planting runs leave the
+reservation count at 0, the published plot has no keys, and the second run still
+gets a distinct real plot.
+
+### 63.3 — animal cooldown map grew for the process lifetime
+
+**Identification.** `_animalCooldowns` retained an entry for every animal ever
+fed. Entity ids are never reused, so a busy server accumulates entries forever
+even though each cooldown is only five minutes.
+
+**Root cause.** The map was written when feeding succeeded but never pruned.
+
+**Fix.** `feedAnimals()` removes entries older than
+`ANIMAL_FEED_COOLDOWN_MS` before scanning; a live cooldown still prevents a
+second feeding.
+
+**Regression test.** `tests/farming.test.js` — a 400-second-old entry is
+removed, while a fresh entry is retained.
+
+### 63.4 — a resolved emergency permanently removed its rescuer from the team
+
+**Identification.** A victim at health 4 caused a rescue dispatch. After the
+victim was healed and the emergency resolved, `coordinator.rescues` still held
+the responder. `activeBots()` excludes rescued bots, so the responder was never
+allocated ordinary work again. If the responder also held an assignment, its
+role could remain `RESCUER`.
+
+**Root cause.** `EmergencyManager.refresh()` returned resolved ids that the
+coordinator discarded. Nothing cleared `rescues`; `clearRescue()` had no caller
+and did not restore an assignment's role.
+
+**Fix.** Every tick releases rescue records whose emergency is no longer
+`ACTIVE`, emits `RESCUE_RELEASED`, and `clearRescue()` restores the assignment's
+role (or `IDLE`).
+
+**Regression test.** `tests/team.test.js` — a healed victim clears the record;
+the freed bot is the only available worker and receives new work; the release
+message is present.
+
+### 63.5 — a rescue was never re-planned when its responder became unavailable
+
+**Identification.** If the only dispatched rescuer disconnected or died while
+the victim was still critical, the emergency's plan retained `dispatchedAt`.
+The coordinator skipped the emergency on every later tick, so no healthy
+replacement was dispatched even though other bots were available.
+
+**Root cause.** The dispatch marker was treated as permanent; responder
+liveness and the rescue record were never re-checked.
+
+**Fix.** Before skipping a dispatched plan, the tick verifies at least one
+planned responder is connected, alive and still carries this emergency's rescue
+record. If none are live, stale records are cleared, the plan is reset and a
+replacement is dispatched. `rescuesReplanned` is exposed in the tick summary.
+
+**Regression test.** `tests/team.test.js` — after all original responders are
+marked unavailable, the next tick plans a different rescuer for the same victim.
+
 ## Audit items examined, not filed
 
 - **Command registry concurrency.** `validate()` checks command existence and
@@ -90,15 +165,17 @@ optional tasks (so one failed quota cannot destroy a base plan), and
 | Stage | Command | Result |
 |---|---|---|
 | Root-cause inspection | read `refreshObjectiveProgress`, `fail`, `cancel`, `complete`; reproduce before fix | ACTIVE objective, terminal task, degraded entry |
-| Pre-fix control | `git archive fb1f1f3` into a temporary tree, add the new property test, run it | FAIL — `ACTIVE` objective with every task terminal (reproduces 63.1) |
-| Independent behavioural tests | `node --test tests/optional-tasks.test.js tests/task-objective-invariant.test.js` | 9/9 pass |
-| System-wide regression | `npm run validate` | PASSED — **692/692** tests, consistency 11/11 |
+| Pre-fix control (63.1) | `git archive fb1f1f3` into a temporary tree, add the property test, run it | FAIL — `ACTIVE` objective with every task terminal |
+| Pre-fix control (63.2) | archive `fb1f1f3`, plant two six-crop plots | **18** leases left after success |
+| Pre-fix control (63.4/63.5) | archive `fb1f1f3`, resolve a rescue / disconnect its responder | rescue map retained; no replanned responder |
+| Independent behavioural tests | `node --test tests/optional-tasks.test.js tests/task-objective-invariant.test.js tests/farming.test.js tests/team.test.js` | pass |
+| System-wide regression | `npm run validate` | PASSED — **696/696** tests, consistency 11/11 |
 | Lint | `npm run lint` | PASSED — 227 files |
 | Deployment contract | `npm run deploy:check` | 13/13 |
 | Command coverage | `node scripts/command-audit.js` | 48/49 executed or help-audited, 0 failures |
 | Secret scan | inside `npm run validate` | PASS — 291 files |
 | Whitespace | `git diff --check` | clean |
-| Performance check | `npm run perf:status` | p50 2 ms, p95 3 ms, max 3 ms vs 50 ms target |
+| Performance check | `npm run perf:status` | p50 2 ms, p95 4 ms, max 4 ms vs 50 ms target |
 
 The property test is intentionally deterministic: its PRNG is seeded by the
 scenario number, so any failure names a reproducible scenario.

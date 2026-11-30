@@ -30,12 +30,24 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
   6 ms budget now starts after the scan order is built.
 - An objective whose tasks are all optional no longer remains `ACTIVE` after its
   last task fails; cancelling the last open task closes it as `CANCELLED` without
-  counting a planner failure. The objective board exposes `blockedReason`/`failure` so the dashboard can
-  explain the terminal row instead of showing a bare `FAILED`.
+  counting a planner failure. The objective board exposes
+  `blockedReason`/`failure` so the dashboard can explain the terminal row
+  instead of showing a bare `FAILED`.
+- Farm plot leases are released after planting (or an aborted preparation)
+  instead of blocking teammates for the ten-minute TTL and accumulating across
+  repeated `farm all plant` runs.
+- Expired animal-feed cooldowns are pruned, so the per-process cooldown map no
+  longer grows with every animal ever fed.
+- A resolved emergency now releases its rescuer for ordinary work, restores the
+  responder's real role, and emits `RESCUE_RELEASED` instead of leaving the team
+  permanently one worker short.
+- A rescue whose only responder disconnects or dies while the victim is still in
+  danger is re-planned with a healthy replacement instead of being stuck on the
+  original `dispatchedAt` marker.
 
 ### Verification
 
-- Full suite **692/692**; see `V6_ROUND_63_REPORT.md` for the measured gates.
+- Full suite **696/696**; see `V6_ROUND_63_REPORT.md` for the measured gates.
 - No live Paper server and no browser engine were available. Dashboard evidence
   remains local HTTP plus DOM-free module harness.
 
