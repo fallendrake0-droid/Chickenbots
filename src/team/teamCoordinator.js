@@ -568,6 +568,11 @@ class TeamCoordinator {
       priority: obj.priority,
       progress: obj.progress,
       completedAt: obj.completedAt || null,
+      // A terminal objective must carry its reason to the dashboard. Without
+      // this, an objective closed by the task-board terminal-state invariant
+      // appeared as a bare FAILED row with no explanation or failing task.
+      blockedReason: obj.blockedReason || null,
+      failure: obj.failure || null,
       // Optional work can fail without failing the objective. Surface the
       // degradation so the dashboard explains a lower-than-expected result
       // instead of claiming everything succeeded.

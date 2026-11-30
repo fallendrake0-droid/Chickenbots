@@ -94,6 +94,51 @@ test('the survival-base plan marks quotas optional but keeps the site and build 
   assert.equal(degradedRow.tasks.find((task) => task.id === farm.id).status, 'FAILED');
 });
 
+test('an objective with only optional tasks does not stay ACTIVE after the last one is terminal', () => {
+  const board = new TaskBoard({ now: () => 1000 });
+  const objective = board.createObjective({ id: 'obj-optional-only', title: 'OPTIONAL ONLY' });
+  const optional = board.addTask({
+    objectiveId: objective.id,
+    type: 'FARM_CROP',
+    label: 'optional food quota',
+    optional: true,
+    maxAttempts: 1,
+    units: { target: 1 }
+  }).task;
+  assert.equal(board.claim(optional.id, '10101000').ok, true);
+  assert.equal(board.fail(optional.id, 'no soil within reach', { by: '10101000', retry: false }).optional, true);
+  const row = board.getObjective(objective.id);
+  assert.equal(row.status, 'FAILED', 'no required deliverable exists, so the objective cannot complete');
+  assert.match(row.blockedReason, /ended without completing/);
+  assert.match(row.failure.reason, /ended without completing/);
+  assert.equal(row.completedAt, 1000);
+  assert.equal(board.events.filter((event) => event.type === 'objective.failed').length, 1);
+});
+
+test('cancelling the last open task closes the objective instead of leaving it ACTIVE', () => {
+  const board = new TaskBoard({ now: () => 1000 });
+  const objective = board.createObjective({ id: 'obj-cancel', title: 'CANCEL TEST' });
+  const required = board.addTask({
+    objectiveId: objective.id,
+    type: 'FIND_SITE',
+    label: 'required site',
+    maxAttempts: 1,
+    units: { target: 1 }
+  }).task;
+  assert.equal(board.cancel(required.id, 'operator stop').ok, true);
+  const row = board.getObjective(objective.id);
+  assert.equal(row.status, 'FAILED');
+  assert.match(row.blockedReason, /ended without completing/);
+  assert.equal(row.tasks.length, 1);
+});
+
+test('cancelling optional work while required work is still open keeps the objective ACTIVE', () => {
+  const { board, objective, optional, critical } = boardFixture();
+  assert.equal(board.cancel(optional.id, 'quota no longer wanted').ok, true);
+  assert.equal(board.getObjective(objective.id).status, 'ACTIVE');
+  assert.equal(board.getTask(critical.id).status, 'PENDING');
+});
+
 test('a bed task prefers a carrier but can be claimed when the bed is in shared storage', () => {
   const { TaskBoard } = require('../src/team/taskBoard');
   const { createSurvivalBasePlan } = require('../src/team/plans');

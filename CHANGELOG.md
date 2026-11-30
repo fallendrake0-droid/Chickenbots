@@ -4,6 +4,41 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [Unreleased] — post-6.1.0 hardening
+
+**Not a release.** The build identity stays `6.1.0` until the V6.2 version bump;
+these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
+
+### Added
+
+- Live World dashboard rebuilt from real `/api/world` block data, with WebGL2 →
+  WebGL1 → 2D fallback, orbit/zoom/pan/presets/overlays/follow, bot/entity/block
+  picking, SSE deltas plus a 5 s poll, and cancellable coalesced scans.
+  Verified with DOM-free harnesses and a local HTTP harness, not a browser engine.
+
+### Fixed
+
+- Shared world scans no longer cancel a peer when one waiter detaches; the
+  scan is aborted only when the last waiter leaves.
+- Live World no longer calls `getBoundingClientRect()` every animation frame.
+- Dashboard fallback polling no longer stacks `/api/state` and `/api/logs`
+  requests when the backend is slower than the interval.
+- Teamwork reconciliation releases an assignment when its claim is no longer
+  held, instead of leaving a connected bot permanently busy.
+- A disconnect no longer rewrites completed task attribution.
+- Tree/bed-style scans visit the near ring before the budget can expire, and the
+  6 ms budget now starts after the scan order is built.
+- An objective whose tasks are all optional no longer remains `ACTIVE` after its
+  last task fails; cancelling the last open task now closes the objective too.
+  The objective board exposes `blockedReason`/`failure` so the dashboard can
+  explain the terminal row instead of showing a bare `FAILED`.
+
+### Verification
+
+- Full suite **692/692**; see `V6_ROUND_63_REPORT.md` for the measured gates.
+- No live Paper server and no browser engine were available. Dashboard evidence
+  remains local HTTP plus DOM-free module harness.
+
 ## [6.1.0] — 2026-11-22
 
 **Bug-fix release. No new gameplay system is introduced.**

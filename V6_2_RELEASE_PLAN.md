@@ -1,0 +1,61 @@
+# V6.2 release plan — decision record
+
+**Status:** planned, **not released**
+**Recorded:** 2026-11-22 (Round 63)
+**Branch:** `arena/de11bd2d-chickenbots`
+
+## Current identity and tag state
+
+- `package.json`, API build identity, terminal banner, README and `CHANGELOG.md`
+  agree on `6.1.0`.
+- Tag `v6.1.0` points at `9bc9d02`, the V6.1 release commit.
+- HEAD (`fb1f1f3` plus Round 63) is **post-release work** and is intentionally
+  untagged. No displayed version claims otherwise.
+
+## Decision
+
+1. **Do not retag or move `v6.1.0`.** It is an immutable release tag.
+2. Keep the branch at build identity `6.1.0` while V6.2 is being accumulated.
+   Post-6.1 fixes are listed under `[Unreleased]` in `CHANGELOG.md`; that section
+   does not claim a release.
+3. Cut **V6.2.0** as a bug-fix-only release after this hardening batch is
+   audited. V6.2 must not introduce gameplay systems, new dashboard sections or
+   architecture changes; those belong to V7.0 and `V7_FEATURE_BACKLOG.md`.
+4. The release commit is the only commit tagged `v6.2.0`. Verify with
+   `git tag --points-at HEAD` before and after pushing.
+
+## Candidate V6.2 contents
+
+- Round 62: shared world-scan cancellation, Live World frame layout, fallback
+  polling, assignment reconciliation, disconnect attribution, near-ring scan
+  order and scan-budget start (7 fixes).
+- Round 63: objective terminal-state invariant (`63.1`).
+- Any further V6.x bug fixes accepted before the release gate.
+- Live World dashboard work already committed after `v6.1.0` must be described
+  honestly in the release notes; it is dashboard integration work, not live
+  gameplay verification.
+
+## Release checklist
+
+1. Confirm the branch is `arena/de11bd2d-chickenbots` and the tree is clean.
+2. Re-read the diff and confirm every change is a bug fix or documentation.
+3. Run `npm run validate` (expect all tests, consistency, secrets, lint,
+   schematics).
+4. Run `npm run deploy:check`; confirm every check passes.
+5. Run `node scripts/command-audit.js`; confirm zero failures.
+6. Bump the version in `package.json`, `package-lock.json`, README, terminal
+   banner/build identity, `CHANGELOG.md` and a new `V6_2_RELEASE_NOTES.md`.
+7. Add the release date and the measured gate results to the changelog.
+8. Run the full gate again on the release commit.
+9. Commit the release metadata separately from the bug fixes.
+10. Create tag `v6.2.0` on that release commit, push the branch and the tag, and
+    verify `git tag --points-at HEAD` equals `v6.2.0`.
+11. Report honestly if a push, tag or release could not be completed.
+
+## Not in scope
+
+- V7.0 gameplay systems, new website sections, new coordination modes and
+  architecture changes.
+- Moving or deleting the existing `v6.1.0` tag.
+- Claiming live Paper or browser acceptance from MockBot/MockWorld, unit tests,
+  local HTTP or DOM-free harnesses.

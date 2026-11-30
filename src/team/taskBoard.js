@@ -100,6 +100,12 @@ class TaskBoard {
     const required = tasks.filter((t) => !t.optional);
     const requiredDone = required.length > 0 && required.every(done);
     if ((tasks.every(done) || requiredDone) && obj.status === OBJECTIVE_STATUS.ACTIVE) {
+      // Mark the objective terminal before cancelling leftover optional work:
+      // cancel() refreshes the objective, and a recursive refresh must see a
+      // COMPLETED objective instead of publishing a second completion event.
+      obj.status = OBJECTIVE_STATUS.COMPLETED;
+      obj.completedAt = this.now();
+      this._event('objective.completed', { objectiveId: id });
       // Every required deliverable is verified. Remaining optional work no
       // longer has a purpose in this objective; cancel it instead of leaving
       // ACTIVE rows that block the planner from moving on.
@@ -117,9 +123,21 @@ class TaskBoard {
         target: countedTarget || counted.length || 1,
         unit: obj.progress.unit || 'units'
       };
-      obj.status = OBJECTIVE_STATUS.COMPLETED;
+    } else if (obj.status === OBJECTIVE_STATUS.ACTIVE && tasks.every(terminal)) {
+      // An ACTIVE objective with no non-terminal task can never make progress
+      // again. This happened when every task was optional (no required
+      // deliverable exists) and the last optional quota failed or was
+      // cancelled: fail() deliberately degraded optional work, and refresh()
+      // had no branch that closed the objective. The planner then saw ACTIVE
+      // work forever while every task row was terminal.
+      obj.status = OBJECTIVE_STATUS.FAILED;
+      obj.blockedReason = 'all objective tasks ended without completing the required work';
+      obj.failure = obj.failure || {
+        reason: obj.blockedReason,
+        at: this.now()
+      };
       obj.completedAt = this.now();
-      this._event('objective.completed', { objectiveId: id });
+      this._event('objective.failed', { objectiveId: id, reason: obj.blockedReason });
     }
     return obj;
   }
@@ -496,6 +514,10 @@ class TaskBoard {
     task.lastError = reason || 'cancelled';
     task.lastUpdateAt = this.now();
     this._event('task.cancelled', { taskId, reason });
+    // Cancelling the last open task is a terminal transition too. Without
+    // this refresh the objective stayed ACTIVE with nothing left to claim,
+    // so every later planner pass waited on work that could never finish.
+    if (task.objectiveId) this.refreshObjectiveProgress(task.objectiveId);
     return { ok: true, task };
   }
 

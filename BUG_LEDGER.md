@@ -571,3 +571,34 @@ than silently forcing a downgrade.
 
 Remaining observations: `BUG-27-10` (live event-loop blocking), fleet combat
 target leasing, container serialisation and browser/live acceptance remain open.
+
+## Round 63 — objective terminal-state invariant and command/job audit
+
+**Starting head:** `fb1f1f3`
+**Version:** `6.1.0` unchanged; post-release hardening, not a release claim.
+**Evidence boundary:** unit tests only. No live Paper server and no browser
+engine were available.
+
+| # | Sev | Component | Symptom / reproduction | Root cause | Fix | Regression |
+|---|-----|-----------|------------------------|------------|-----|------------|
+| 63.1 | P2 | Task board objective lifecycle | Create an objective whose tasks are all `optional: true`, claim its only task and fail it with `retry: false`. The task becomes `FAILED`, but the objective remains `ACTIVE` forever with a degraded entry and no claimable work. The same stuck state occurred when an operator cancelled the last open task of any objective. | `refreshObjectiveProgress()` only completed objectives. Optional failures intentionally skipped the objective-failure branch in `fail()`, and `cancel()` did not refresh the objective at all. An objective with zero non-terminal tasks therefore had no transition to a terminal state. | Refresh now closes an `ACTIVE` objective as `FAILED` when every task is terminal and no required deliverable completed, with `blockedReason`, `failure`, `completedAt` and one `objective.failed` event. `cancel()` refreshes the owning objective. The completion path marks the objective `COMPLETED` before cancelling leftover optional work so the recursive refresh cannot publish a duplicate event. | `tests/optional-tasks.test.js` — optional-only failure and last-task cancellation both end `FAILED`; cancelling optional work while required work is open stays `ACTIVE`. |
+
+Audit items examined and **not** filed as defects in this round:
+
+- `src/commands/registry.js` — `validate()` intentionally checks command
+  existence and argument counts; alias/subcommand normalisation happens through
+  `serialize()`/`execute()`. Adding a second grammar validator would duplicate
+  the registry's normalisation rather than fix a demonstrated failure.
+- `src/commands/jobs.js` — `cancel()` is documented and exposed as a request
+  that detaches the client, not a backend stop; the UI repeats that message and
+  the handler remains the only cancellation authority. Retention evicts only
+  terminal jobs, so a table of 120 live jobs can exceed the soft limit, but a
+  live record is deliberately not dropped. This is a documented trade-off, not
+  a new regression.
+- The earlier optional-only probe was confirmed as the objective-terminal bug
+  above; it was not a `plans.js` dependency bug. The PERIMETER task depends on
+  WALLS, verified with line-numbered reads.
+
+Remaining observations: `BUG-27-10`, fleet combat-target leasing, container
+serialisation, per-bot command concurrency at the registry boundary, browser
+E2E and live Paper acceptance remain open.
