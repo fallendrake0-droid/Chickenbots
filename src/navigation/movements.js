@@ -38,7 +38,8 @@ function configureMovements(movements, {
   movements.entityCost = 2;
   const maxDropDown = options.maxDrop === undefined ? nav.maxDrop : options.maxDrop;
   movements.maxDropDown = maxDropDown === undefined ? 3 : Math.max(0, Number(maxDropDown) || 0);
-  movements.allowParkour = options.allowParkour === true;
+  const allowParkour = options.allowParkour === undefined ? nav.allowParkour !== false : options.allowParkour === true;
+  movements.allowParkour = allowParkour;
   movements.allowSprinting = options.sprint === undefined ? nav.sprint !== false : options.sprint === true;
   movements.allow1by1towers = allowScaffold;
   movements.allowFreeMotion = false;
@@ -94,7 +95,7 @@ function movementPolicy(settings = null) {
   return {
     canDig: nav.allowDig === true,
     canScaffold: nav.allowScaffold === true,
-    allowParkour: false,
+    allowParkour: nav.allowParkour !== false,
     allowSprint: nav.sprint !== false,
     maxDrop: nav.maxDrop,
     openDoors: nav.openDoors === true,

@@ -20,7 +20,8 @@ class ContainerLease {
     this.ttlMs = Math.max(1000, Number(ttlMs) || DEFAULT_TTL_MS);
     this.maxWaiters = Math.max(1, Math.min(128, Number(maxWaiters) || MAX_WAITERS));
     this.held = new Map();
-    this.stats = { acquired: 0, released: 0, handedOff: 0, timedOut: 0, expired: 0, full: 0 };
+    this.seq = 0;
+    this.stats = { acquired: 0, released: 0, handedOff: 0, timedOut: 0, expired: 0, full: 0, refusedRelease: 0 };
   }
 
   keyFor(position) {
@@ -62,16 +63,17 @@ class ContainerLease {
       waiter.done = true;
       clearTimeout(waiter.timer);
       entry.owner = waiter.owner;
+      entry.token = waiter.token || `${waiter.owner}:${++this.seq}`;
       entry.expiresAt = this.now() + this.ttlMs;
       this.stats.handedOff += 1;
       this._armTimer(key, entry);
-      waiter.resolve({ ok: true, key, owner: waiter.owner, waited: true });
+      waiter.resolve({ ok: true, key, owner: waiter.owner, token: entry.token, waited: true });
       return;
     }
     this.held.delete(key);
   }
 
-  acquire(position, { owner = 'unknown', timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  acquire(position, { owner = 'unknown', token = null, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
     const key = this.keyFor(position);
     if (!key) return Promise.resolve({ ok: false, code: 'INVALID_CONTAINER', error: 'container position is not finite' });
     let entry = this.held.get(key);
@@ -82,24 +84,25 @@ class ContainerLease {
     }
     if (!entry) {
       const at = this.now();
-      entry = { key, owner, expiresAt: at + this.ttlMs, waiters: [] };
+      const leaseToken = token || `${owner}:${++this.seq}`;
+      entry = { key, owner, token: leaseToken, expiresAt: at + this.ttlMs, waiters: [] };
       this.held.set(key, entry);
       this._armTimer(key, entry);
       this.stats.acquired += 1;
-      return Promise.resolve({ ok: true, key, owner, waited: false });
+      return Promise.resolve({ ok: true, key, owner, token: leaseToken, waited: false });
     }
     if (entry.owner === owner) {
       entry.expiresAt = this.now() + this.ttlMs;
       this._armTimer(key, entry);
       this.stats.acquired += 1;
-      return Promise.resolve({ ok: true, key, owner, reentrant: true, waited: false });
+      return Promise.resolve({ ok: true, key, owner, token: entry.token, reentrant: true, waited: false });
     }
     if (entry.waiters.length >= this.maxWaiters) {
       this.stats.full += 1;
       return Promise.resolve({ ok: false, code: 'CONTAINER_BUSY', error: `container ${key} has too many waiters`, holder: entry.owner });
     }
     return new Promise((resolve) => {
-      const waiter = { owner, resolve, done: false, timer: null };
+      const waiter = { owner, token, resolve, done: false, timer: null };
       waiter.timer = setTimeout(() => {
         if (waiter.done) return;
         waiter.done = true;
@@ -112,23 +115,30 @@ class ContainerLease {
     });
   }
 
-  release(position, owner = null) {
+  release(position, owner = null, token = null) {
     const key = this.keyFor(position);
     if (!key) return { ok: false, error: 'invalid container position' };
     const entry = this.held.get(key);
     if (!entry) return { ok: true, released: false };
     if (owner && entry.owner !== owner) return { ok: false, error: `container ${key} is held by ${entry.owner}`, owner: entry.owner };
+    // A stale finally from an earlier connection can carry the same bot name
+    // after a reconnect. The per-acquisition token makes that release a no-op
+    // instead of unlocking a lease the new connection now holds.
+    if (token && entry.token && token !== entry.token) {
+      this.stats.refusedRelease += 1;
+      return { ok: false, code: 'LEASE_OWNER_MISMATCH', error: `container ${key} lease changed owner`, owner: entry.owner };
+    }
     this.stats.released += 1;
     const releasedBy = entry.owner;
     this._handoff(key, entry);
-    return { ok: true, released: true, owner: releasedBy };
+    return { ok: true, released: true, owner: releasedBy, token: entry.token };
   }
 
   status() {
     for (const key of [...this.held.keys()]) this._expire(key);
     return {
       held: [...this.held.entries()].map(([key, entry]) => ({
-        key, owner: entry.owner, expiresAt: entry.expiresAt, waiters: entry.waiters.length
+        key, owner: entry.owner, token: entry.token || null, expiresAt: entry.expiresAt, waiters: entry.waiters.length
       })),
       stats: { ...this.stats }
     };

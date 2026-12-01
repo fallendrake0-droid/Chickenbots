@@ -19,11 +19,16 @@ const TOOL_MATERIALS = {
 };
 
 const CONTAINER_BLOCKS = Object.freeze(['chest', 'trapped_chest', 'barrel', 'shulker_box']);
-// A full bot should use a real double chest at the work site before walking
-// home. The scan is deliberately bounded: overflow is rare, but it must not
-// become a full-column world walk on the autonomy tick.
+// A full bot should use real storage at the work site before walking home. The
+// scan is deliberately bounded: overflow is rare, but it must not become a
+// full-column world walk on the autonomy tick. Barrels and shulker boxes are
+// real containers too; treating only chests as storage made a nearby barrel
+// look like bare ground.
 const NEARBY_STORAGE_RADIUS = 8;
+const DEFAULT_OVERFLOW_FREE_SLOTS = 4;
+const DEFAULT_OVERFLOW_RATIO = 0.9;
 const CONTAINER_NAMES = new Set(CONTAINER_BLOCKS);
+const CHEST_NAMES = new Set(['chest', 'trapped_chest']);
 
 /**
  * Inventory, storage and reserve management.
@@ -33,7 +38,11 @@ const CONTAINER_NAMES = new Set(CONTAINER_BLOCKS);
  * teammates is a real toss (recorded as a ledger transfer).
  */
 class InventoryManager {
-  constructor({ bot, ledger = null, memory = null, logger = null, home = null, containerLeases = null, containerLeaseTimeoutMs = CONTAINER_LEASE_TIMEOUT_MS } = {}) {
+  constructor({
+    bot, ledger = null, memory = null, logger = null, home = null, containerLeases = null,
+    containerLeaseTimeoutMs = CONTAINER_LEASE_TIMEOUT_MS, nearbyStorageRadius = NEARBY_STORAGE_RADIUS,
+    overflowFreeSlots = DEFAULT_OVERFLOW_FREE_SLOTS, overflowRatio = DEFAULT_OVERFLOW_RATIO
+  } = {}) {
     if (!bot) throw new Error('InventoryManager requires a bot');
     this.bot = bot;
     this.ledger = ledger;
@@ -42,7 +51,11 @@ class InventoryManager {
     this.home = home ? { ...home } : null;
     this.homeStorage = null;
     this.containerLeases = containerLeases || sharedContainerLeases;
+    this._containerLeaseSeq = 0;
     this.containerLeaseTimeoutMs = Math.max(100, Number(containerLeaseTimeoutMs) || CONTAINER_LEASE_TIMEOUT_MS);
+    this.nearbyStorageRadius = Math.max(1, Math.min(32, Number(nearbyStorageRadius) || NEARBY_STORAGE_RADIUS));
+    this.overflowFreeSlots = Math.max(1, Math.min(18, Number(overflowFreeSlots) || DEFAULT_OVERFLOW_FREE_SLOTS));
+    this.overflowRatio = Math.max(0.5, Math.min(1, Number(overflowRatio) || DEFAULT_OVERFLOW_RATIO));
     this.stats = { deposited: 0, withdrawn: 0, shared: 0, crafted: 0, junkDropped: 0, overflowRuns: 0, overflowDropped: 0 };
     this.lastOverflow = null;
   }
@@ -52,6 +65,7 @@ class InventoryManager {
       .map(([name, count]) => ({ name, count, category: categoryOf(name) }))
       .sort((a, b) => b.count - a.count);
     const usage = this.slots();
+    const pressure = this.pressure(usage);
     return {
       bot: this.bot.name,
       slotsUsed: usage.used,
@@ -62,16 +76,41 @@ class InventoryManager {
       food: items.filter((i) => FOODS[i.name]).reduce((s, i) => s + i.count, 0),
       tools: items.filter((i) => ['pickaxe', 'axe', 'shovel', 'sword', 'hoe'].includes(i.category)),
       blocks: items.filter((i) => i.category === 'block').reduce((s, i) => s + i.count, 0),
-      full: this.bot.isInventoryFull ? this.bot.isInventoryFull() : false,
+      full: usage.free <= 0,
+      pressure,
       overflow: {
-        strategy: 'nearby-double-chest',
-        nearbyRadius: NEARBY_STORAGE_RADIUS,
+        strategy: 'nearby-container',
+        nearbyRadius: this.nearbyStorageRadius,
+        triggerFreeSlots: this.overflowFreeSlots,
+        triggerRatio: this.overflowRatio,
+        containers: [...CONTAINER_BLOCKS],
         runs: this.stats.overflowRuns,
         dropped: this.stats.overflowDropped,
         last: this.lastOverflow
       }
     };
   }
+
+  /** Slot pressure, not distinct item names: 36 slots can hold thousands of items. */
+  pressure(usage = this.slots()) {
+    const used = Math.max(0, Number(usage.used) || 0);
+    const capacity = Math.max(1, Number(usage.capacity) || 36);
+    const free = Math.max(0, capacity - used);
+    const ratio = used / capacity;
+    const ratioHit = ratio >= this.overflowRatio;
+    const freeHit = free <= this.overflowFreeSlots;
+    return {
+      pressure: ratioHit || freeHit,
+      used, free, capacity,
+      ratio: Math.round(ratio * 1000) / 1000,
+      freeSlots: free,
+      triggerFreeSlots: this.overflowFreeSlots,
+      triggerRatio: this.overflowRatio,
+      reason: ratioHit ? 'slot-ratio' : (freeHit ? 'low-free-slots' : null)
+    };
+  }
+
+  shouldOffload() { return this.pressure().pressure; }
 
   slots(capacity = 36) {
     if (typeof this.bot.inventorySlots === 'function') return this.bot.inventorySlots(capacity);
@@ -268,15 +307,17 @@ class InventoryManager {
    * CONTAINER_BUSY instead of opening the same chest concurrently.
    */
   async _withContainerLease(position, action) {
+    const token = `${this.bot.name}:${Date.now()}:${++this._containerLeaseSeq}`;
     const lease = await this.containerLeases.acquire(position, {
       owner: this.bot.name,
+      token,
       timeoutMs: this.containerLeaseTimeoutMs
     });
     if (!lease.ok) return { ok: false, code: lease.code || 'CONTAINER_BUSY', error: lease.error || 'container is busy', position: { ...position } };
     try {
       return await action();
     } finally {
-      this.containerLeases.release(position, this.bot.name);
+      this.containerLeases.release(position, this.bot.name, lease.token);
     }
   }
 
@@ -363,8 +404,9 @@ class InventoryManager {
       // older than its real contents.
       const reach = await this._reachContainer(candidate.position, { timeoutMs: 8000 });
       if (!reach.ok) { lastError = reach.error; searched.push({ position: candidate.position, error: reach.error }); continue; }
+      const leaseToken = `${this.bot.name}:${Date.now()}:bed:${++this._containerLeaseSeq}`;
       const lease = await this.containerLeases.acquire(candidate.position, {
-        owner: this.bot.name, timeoutMs: this.containerLeaseTimeoutMs
+        owner: this.bot.name, token: leaseToken, timeoutMs: this.containerLeaseTimeoutMs
       });
       if (!lease.ok) {
         lastError = lease.error || 'container is busy';
@@ -399,7 +441,7 @@ class InventoryManager {
           }
         } finally {
           // A close failure must not pin the chest until the lease TTL.
-          this.containerLeases.release(candidate.position, this.bot.name);
+          this.containerLeases.release(candidate.position, this.bot.name, lease.token);
         }
       }
     }
@@ -478,24 +520,29 @@ class InventoryManager {
     return block && block.name ? String(block.name).replace(/^minecraft:/, '') : null;
   }
 
-  _chestsNear(home, radius = 7) {
+  _chestsNear(home, radius = 7, { budgetMs = 8, limit = 64 } = {}) {
     if (!home) return [];
     const origin = { x: Math.floor(home.x), y: Math.floor(home.y), z: Math.floor(home.z) };
-    const chests = [];
-    for (let y = origin.y - 3; y <= origin.y + 3; y++) {
-      for (let z = origin.z - radius; z <= origin.z + radius; z++) {
-        for (let x = origin.x - radius; x <= origin.x + radius; x++) {
-          const pos = { x, y, z };
-          const name = this._blockName(pos);
-          if (name === 'chest' || name === 'trapped_chest') chests.push({ ...pos, name });
-        }
-      }
-    }
-    return chests;
+    // Use the shared bounded scanner instead of a private triple loop. The
+    // old loop did 2k+ direct block reads on every overflow and could not be
+    // interrupted by the status/action budget; a barrel 40 cells away was
+    // still missed if the loop happened to be truncated by a slow live world.
+    // findBlocks uses the adapter's palette index when available and a
+    // time-budgeted fallback otherwise.
+    const found = findBlocks(this.bot, [...CONTAINER_BLOCKS], {
+      near: origin, radius, limit, yFrom: origin.y - 3, yTo: origin.y + 3, budgetMs
+    });
+    return found
+      .map((block) => ({
+        x: Math.floor(block.x), y: Math.floor(block.y), z: Math.floor(block.z),
+        name: block.name, distance: distance(origin, block)
+      }))
+      .filter((entry) => CONTAINER_NAMES.has(entry.name))
+      .sort((a, b) => a.distance - b.distance);
   }
 
   _findDoubleChest(origin, radius = 7) {
-    const chests = this._chestsNear(origin, radius);
+    const chests = this._chestsNear(origin, radius).filter((entry) => CHEST_NAMES.has(entry.name));
     for (const chest of chests) {
       for (const [dx, dz] of [[1, 0], [0, 1]]) {
         const other = chests.find((entry) => entry.name === chest.name && entry.x === chest.x + dx && entry.y === chest.y && entry.z === chest.z + dz);
@@ -503,6 +550,45 @@ class InventoryManager {
       }
     }
     return null;
+  }
+
+  /**
+   * Every nearby real container, nearest first. A double chest is one candidate
+   * (capacity 54), not two; a barrel or shulker box is a real 27-slot target.
+   * Full candidates are still returned once so the caller can try them and fall
+   * through to the next one instead of assuming the first block is usable.
+   */
+  _nearbyContainers(origin, radius = this.nearbyStorageRadius) {
+    if (!origin) return [];
+    const all = this._chestsNear(origin, radius);
+    const byKey = new Map(all.map((entry) => [`${entry.x},${entry.y},${entry.z}`, entry]));
+    const seen = new Set();
+    const candidates = [];
+    for (const entry of all) {
+      const k = `${entry.x},${entry.y},${entry.z}`;
+      if (seen.has(k)) continue;
+      const pair = CHEST_NAMES.has(entry.name)
+        ? [[1, 0], [-1, 0], [0, 1], [0, -1]]
+          .map(([dx, dz]) => byKey.get(`${entry.x + dx},${entry.y},${entry.z + dz}`))
+          .filter((other) => other && other.name === entry.name && origin)
+        : [];
+      const positions = [entry, ...pair].slice(0, 2)
+        .sort((a, b) => (a.x - b.x) || (a.z - b.z));
+      const canonical = positions[0];
+      const canonicalKey = `${canonical.x},${canonical.y},${canonical.z}`;
+      if (seen.has(canonicalKey)) continue;
+      seen.add(canonicalKey);
+      for (const part of positions) seen.add(`${part.x},${part.y},${part.z}`);
+      candidates.push({
+        position: { x: canonical.x, y: canonical.y, z: canonical.z },
+        name: canonical.name,
+        positions: positions.map((part) => ({ x: part.x, y: part.y, z: part.z })),
+        capacity: positions.length > 1 ? 54 : 27,
+        double: positions.length > 1,
+        distance: distance(origin, canonical)
+      });
+    }
+    return candidates.sort((a, b) => a.distance - b.distance);
   }
 
   _freeChestSites(home, radius = 7) {
@@ -650,6 +736,11 @@ class InventoryManager {
       ok: Boolean(report.ok),
       nearbyChest: Boolean(report.nearbyChest),
       doubleChest: Boolean(report.doubleChest),
+      nearbyContainer: report.nearbyContainer ? {
+        name: report.nearbyContainer.name,
+        position: report.nearbyContainer.position ? { ...report.nearbyContainer.position } : null,
+        capacity: report.nearbyContainer.capacity || null
+      } : null,
       crafted: (report.crafted || []).length,
       placed: (report.placed || []).length,
       dropped: (report.dropped || []).length,
@@ -703,7 +794,13 @@ class InventoryManager {
         const after = { ...(this.bot.inventory || {}) };
         const verified = Object.entries(movedItems).every(([name, count]) => Number(before[name] || 0) - Number(after[name] || 0) >= count
           && Number(contents[name] || 0) >= Number(before[name] || 0) - Number(after[name] || 0));
-        return { ok: moved > 0 && verified, moved, items: movedItems, failed, verified, contents, before, after };
+        return {
+          ok: moved > 0 && verified,
+          moved, items: movedItems, failed, verified, contents, before, after,
+          // A container-full rejection used to be reported as `ok:false` with
+          // no reason at all, hiding why the next candidate was tried.
+          error: moved > 0 ? undefined : (failed[0] && failed[0].error) || 'no surplus item was accepted'
+        };
       } finally {
         await window.close();
       }
@@ -739,31 +836,39 @@ class InventoryManager {
     return report;
   }
 
-  async _makeRoomAtHome({ home = this.home, resumeAt = null, reason = 'inventory full' } = {}) {
+  async _makeRoomAtHome({ home = this.home, resumeAt = null, reason = 'inventory pressure' } = {}) {
     const usage = this.slots();
-    if (usage.used < usage.capacity) {
-      return { attempted: false, ok: true, reason: 'inventory not full', slots: usage };
+    const pressure = this.pressure(usage);
+    if (!pressure.pressure) {
+      return { attempted: false, ok: true, reason: 'inventory below overflow threshold', slots: usage, pressure };
     }
     const origin = resumeAt || (this.bot.position ? { ...this.bot.position } : null);
     const report = {
-      attempted: true, reason, home: home ? { ...home } : null, origin, slotsBefore: usage,
+      attempted: true, reason, home: home ? { ...home } : null, origin, slotsBefore: usage, pressure,
       crafted: [], placed: [], dropped: [], deposit: null, doubleChest: false, resumed: false
     };
     this.stats.overflowRuns++;
     try {
-      // Work-site storage first: a full bot should not walk home past a usable
-      // double chest that is standing next to it. This also works when no home
-      // has been configured yet. Only a real transfer with verified contents
-      // counts; an empty/full chest falls through to the home overflow path.
-      const nearbyPair = this.bot.position ? this._findDoubleChest(this.bot.position, NEARBY_STORAGE_RADIUS) : null;
-      if (nearbyPair) {
-        const nearbyDeposit = await this._depositSurplusAt(nearbyPair[0]);
-        report.nearbyDeposit = nearbyDeposit;
+      // Work-site storage first: a full bot should not walk home past usable
+      // storage that is standing next to it. Try every real nearby container
+      // (chest pair, single chest, trapped chest, barrel, shulker box) in
+      // distance order. A full or busy first candidate must not abort the run;
+      // the next one is tried. This also works when no home is configured.
+      const nearby = this.bot.position ? this._nearbyContainers(this.bot.position, this.nearbyStorageRadius) : [];
+      const nearbyAttempts = [];
+      for (const candidate of nearby) {
+        const nearbyDeposit = await this._depositSurplusAt(candidate.position);
+        nearbyAttempts.push({
+          position: candidate.position, name: candidate.name, double: candidate.double,
+          moved: nearbyDeposit && nearbyDeposit.moved || 0,
+          error: nearbyDeposit && nearbyDeposit.error || null
+        });
         if (nearbyDeposit && nearbyDeposit.moved > 0) {
           report.nearbyChest = true;
-          report.doubleChest = true;
+          report.doubleChest = candidate.double;
+          report.nearbyContainer = { name: candidate.name, position: { ...candidate.position }, capacity: candidate.capacity };
           report.deposit = nearbyDeposit;
-          report.storage = this._registerHomeStorage(nearbyPair, nearbyDeposit.contents || {}, {
+          report.storage = this._registerHomeStorage(candidate.positions, nearbyDeposit.contents || {}, {
             label: 'nearby overflow', idPrefix: 'warehouse:nearby'
           });
           this.stats.deposited += Object.values(nearbyDeposit.items || {}).reduce((sum, count) => sum + count, 0);
@@ -777,11 +882,13 @@ class InventoryManager {
             } else {
               report.resumed = true;
             }
-            this.logger.info(`[${this.bot.name}] nearby double chest at ${nearbyPair[0].x},${nearbyPair[0].y},${nearbyPair[0].z}; deposited ${nearbyDeposit.moved} items, kept ${Object.keys(report.kept).length} protected stacks`);
+            report.nearbyAttempts = nearbyAttempts;
+            this.logger.info(`[${this.bot.name}] nearby ${candidate.name} at ${candidate.position.x},${candidate.position.y},${candidate.position.z}; deposited ${nearbyDeposit.moved} items, kept ${Object.keys(report.kept).length} protected stacks`);
             return { ...report, ok: true };
           }
         }
       }
+      if (nearbyAttempts.length) report.nearbyAttempts = nearbyAttempts;
       if (!home) return { ...report, ok: false, error: 'no home position to build storage at' };
       let pair = this._findDoubleChest(home);
       if (!pair) {

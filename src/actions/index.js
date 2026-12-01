@@ -1359,14 +1359,20 @@ class BotActions {
     // assignment. This returns pending and keeps the claim; the next tick
     // resumes the task at the saved work site.
     const RESOURCE_TASKS = new Set(['CHOP_WOOD', 'MINE_ORE', 'MINE_BLOCK', 'FARM_CROP', 'FISH', 'EXCAVATE_REGION', 'COLLECT_RESOURCE']);
-    if (RESOURCE_TASKS.has(task.type) && typeof this.bot.isInventoryFull === 'function' && this.bot.isInventoryFull()) {
+    // Begin organising before the last slot is gone. The old check only fired
+    // at 36/36 slots, so a bot that filled its final slot mid-dig lost the drop
+    // that triggered the trip. InventoryManager pressure uses real slot stacks.
+    const pressure = this.inventory && typeof this.inventory.pressure === 'function'
+      ? this.inventory.pressure()
+      : { pressure: typeof this.bot.isInventoryFull === 'function' && this.bot.isInventoryFull(), reason: 'full' };
+    if (RESOURCE_TASKS.has(task.type) && pressure.pressure) {
       const now = Date.now();
       if (now - this._lastOverflowAttempt >= 15000) {
         this._lastOverflowAttempt = now;
         const resumeAt = this.bot.position ? { ...this.bot.position } : null;
         let storage;
         try {
-          storage = await this.inventory.makeRoomAtHome({ home: this.home, resumeAt, reason: `inventory full before ${task.type}` });
+          storage = await this.inventory.makeRoomAtHome({ home: this.home, resumeAt, reason: `inventory pressure (${pressure.reason || 'slots'}) before ${task.type}` });
         } catch (err) {
           clearInterval(heartbeat);
           try { this.taskBoard.heartbeat(task.id, this.bot.name); } catch (_) { /* board stopped */ }

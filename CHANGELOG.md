@@ -18,6 +18,21 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
 
 ### Fixed
 
+- Inventory overflow now starts at **four free slots or 90% used**, not at the
+  last slot. Nearby storage discovery accepts single/double chests, trapped
+  chests, barrels and shulker boxes, skips full or busy candidates and records
+  the real container, capacity and every attempt. Container leases carry a
+  per-acquisition token so a stale connection cannot release a replacement
+  lease. Excavation uses the same pressure predicate. See
+  `V6_ROUND_73_REPORT.md`.
+- Farming has an explicit state (`SCANNING`, `PLANTING`, `MAINTENANCE`,
+  `WAITING_FOR_GROWTH`, `IDLE`, `FAILED`) and restores the prepared plot and
+  boundary from team memory after a reconnect. The Farming page shows the state,
+  anchor and boundary.
+- The deterministic planner can jump a bounded one- or two-block gap when the
+  take-off has headroom, the gap is clear and the landing is standable. Parkour
+  is reported in route diagnostics and enabled for Mineflayer via
+  `NAV_ALLOW_PARKOUR`.
 - Farm work now stays on the farm. A surface farmer with a nearby plot no longer
   walks home on an empty or immature harvest, `plantCrops` checks local soil and
   standing crops before any home trip, and a new plot is extended beside the

@@ -53,10 +53,49 @@ class FarmingController {
     };
     this.farmPlots = [];
     this.lastPlot = null;
+    // `_preparePlot` already writes the plot to team memory, but the controller
+    // never read it back after a reconnect or a fresh action object. Restore it
+    // so a farmer cannot start a second farm just because the process restarted.
+    const remembered = this.memory && typeof this.memory.getFact === 'function'
+      ? this.memory.getFact('farm_plot')
+      : null;
+    if (remembered && remembered.origin && Array.isArray(remembered.cells) && remembered.cells.length) {
+      this.lastPlot = { ...remembered, restored: true, restoredAt: Date.now() };
+    }
+    this.farmState = 'IDLE';
+    this.lastFarmAction = null;
     this.stopRequested = false;
     this._statusCache = null;
     this._animalCooldowns = new Map();
     this._nextPlantAttempt = 0;
+  }
+
+  _setFarmState(state, detail = null) {
+    if (!state) return this.farmState;
+    this.farmState = state;
+    this.lastFarmAction = { state, at: Date.now(), ...(detail && typeof detail === 'object' ? detail : {}) };
+    return this.farmState;
+  }
+
+  _farmAnchor() {
+    const plot = this.lastPlot;
+    if (!plot) return null;
+    const cells = Array.isArray(plot.cells) ? plot.cells : [];
+    const xs = cells.map((cell) => Number(cell.x)).filter(Number.isFinite);
+    const zs = cells.map((cell) => Number(cell.z)).filter(Number.isFinite);
+    return {
+      origin: plot.origin ? { ...plot.origin } : null,
+      side: plot.side || null,
+      crop: plot.crop || null,
+      cells: cells.length,
+      watered: Boolean(plot.watered),
+      boundary: cells.length ? {
+        min: { x: Math.min(...xs), y: Math.min(...cells.map((cell) => Number(cell.y))), z: Math.min(...zs) },
+        max: { x: Math.max(...xs), y: Math.max(...cells.map((cell) => Number(cell.y))), z: Math.max(...zs) }
+      } : null,
+      preparedAt: plot.preparedAt || null,
+      restored: Boolean(plot.restored)
+    };
   }
 
   status() {
@@ -86,6 +125,9 @@ class FarmingController {
       animals: this._statusCache.animals,
       farms: this.farmPlots.slice(-5),
       plot: this.lastPlot,
+      state: this.farmState,
+      activeFarm: this._farmAnchor(),
+      lastFarmAction: this.lastFarmAction,
       stopped: Boolean(this.stopRequested),
       stats: { ...this.stats }
     };
@@ -335,11 +377,13 @@ class FarmingController {
   }
 
   async harvestAll({ radius = this.farmRadius, limit = 32, crop = null, types = null, matureOnly = true } = {}) {
+    this._setFarmState('SCANNING');
     this._begin();
     const requested = crop !== null && crop !== undefined ? crop : types;
     const requestedName = requested ? String(requested).toLowerCase() : null;
     const explicitAll = requestedName === 'all' || requestedName === 'harvest';
     if (requested && !explicitAll && !normalizeCrop(requested)) {
+      this._setFarmState('FAILED', { code: 'UNKNOWN_CROP', crop: requested });
       return { ok: false, code: 'UNKNOWN_CROP', scanOk: false, harvested: 0, produced: 0, results: [], error: `unknown crop ${requested}` };
     }
     const wanted = explicitAll ? null : normalizeCrop(requested);
@@ -364,6 +408,7 @@ class FarmingController {
       // made `farm all` report five successes on a bare field and hid a fleet
       // whose bots were standing in the wrong place.
       const code = !scanned.length ? 'NO_CROPS' : (!matureCrops.length ? 'NO_MATURE_CROPS' : 'NO_HARVESTABLE_CROPS');
+      this._setFarmState(scanned.length ? 'WAITING_FOR_GROWTH' : 'IDLE', { code, standing: scanned.length });
       return {
         ok: false, idle: true, code, scanOk: true, harvested: 0, produced: 0, standing: scanned.length,
         mature: matureCrops.length, immature: immature.length, results: [], crop: wanted,
@@ -439,6 +484,7 @@ class FarmingController {
       : reserved > 0 ? 'RESERVED'
         : contended > 0 ? 'CONTENDED'
           : 'HARVEST_FAILED';
+    this._setFarmState(harvested > 0 ? 'IDLE' : (code === 'HARVEST_FAILED' ? 'FAILED' : 'WAITING_FOR_GROWTH'), { code, harvested, standing: scanned.length });
     return {
       ok: harvested > 0, code, scanOk: true,
       crop: wanted, harvested, produced, immature: immature.length,
@@ -822,23 +868,30 @@ class FarmingController {
       crop: def.seed, preparedAt: Date.now(),
       leaseKeys: site.leaseKeys ? [...site.leaseKeys] : []
     };
-    this.stats.plotsPrepared++;
-    this.lastPlot = plot;
-    if (this.memory && typeof this.memory.setFact === 'function') this.memory.setFact('farm_plot', plot);
     if (!usable.length) {
       this._discardFarmSite(site);
       this._releaseFarmLease(plot);
       return { ok: false, error: 'plot has no usable farmland', plot };
     }
+    this.stats.plotsPrepared++;
+    this.lastPlot = plot;
+    if (this.memory && typeof this.memory.setFact === 'function') this.memory.setFact('farm_plot', plot);
     return { ok: true, plot, cells: usable, waterPlaced, hydrated, watered: plot.watered };
   }
 
   async plantCrops({ crop = 'wheat', count = 16, radius = this.farmRadius } = {}) {
     this._begin();
+    this._setFarmState('PLANTING');
     const name = normalizeCrop(crop === undefined || crop === null ? 'wheat' : crop);
     const def = name ? CROPS[name] : null;
-    if (!def) return { ok: false, planted: 0, error: `unknown crop ${crop}` };
-    if (this.bot.countItem(def.seed) < 1) return { ok: false, planted: 0, error: `no ${def.seed}` };
+    if (!def) {
+      this._setFarmState('FAILED', { code: 'UNKNOWN_CROP', crop });
+      return { ok: false, planted: 0, error: `unknown crop ${crop}` };
+    }
+    if (this.bot.countItem(def.seed) < 1) {
+      this._setFarmState('FAILED', { code: 'NO_SEEDS', crop: name, seed: def.seed });
+      return { ok: false, planted: 0, error: `no ${def.seed}` };
+    }
     const target = Math.max(1, Math.floor(Number(count) || 1));
     const results = [];
     let planted = 0;
@@ -901,6 +954,7 @@ class FarmingController {
       } else if (planted === 0) {
         // A missing hoe is an honest failure, not a reason to try every cell.
         if (/no hoe|not enough planks|cannot craft a hoe/i.test(String(prepared.error || ''))) {
+          this._setFarmState('FAILED', { code: 'NO_HOE', crop: name, planted });
           return { ok: false, planted, crop: name, seed: def.seed, error: prepared.error, results };
         }
         // Uneven ground: fall back to individual tillable cells rather than
@@ -917,7 +971,10 @@ class FarmingController {
           results.push(result);
           if (result.ok) planted++;
         }
-        if (planted === 0) return { ok: false, planted, crop: name, seed: def.seed, error: prepared.error, results };
+        if (planted === 0) {
+          this._setFarmState('FAILED', { code: 'NO_SOIL', crop: name });
+          return { ok: false, planted, crop: name, seed: def.seed, error: prepared.error, results };
+        }
       }
     }
 
@@ -925,6 +982,7 @@ class FarmingController {
     if (this.farmPlots.length > 40) this.farmPlots.splice(0, this.farmPlots.length - 40);
     this._statusCache = null;
     const farm = plot || (ready.length ? { layout: 'existing', cells: ready.slice(0, target), watered: ready.some((cell) => this._hydrated(cell)) } : null);
+    this._setFarmState(planted > 0 ? 'IDLE' : 'FAILED', { planted, crop: name, target });
     return {
       ok: planted > 0, planted, crop: name, seed: def.seed, target,
       seedsLeft: this.bot.countItem(def.seed), farm, layout: farm ? farm.layout : null,
@@ -938,6 +996,7 @@ class FarmingController {
    * replant. This is the maintenance entry point used by the idle tick.
    */
   async maintain({ radius = this.farmRadius, maxPlant = 8 } = {}) {
+    this._setFarmState('MAINTENANCE');
     const harvest = await this.harvestAll({ radius });
     let planted = 0;
     const seedCrops = Object.entries(CROPS)
@@ -1014,6 +1073,7 @@ class FarmingController {
   }
 
   async tick(options = {}) {
+    this._setFarmState('MAINTENANCE');
     const harvest = await this.harvestAll(options);
     // If there is nothing growing and seeds are available, start a real farm
     // instead of idling forever beside bare soil. `harvest.ok` is now false
@@ -1031,6 +1091,14 @@ class FarmingController {
     }
     const feed = await this.feedAnimals();
     const worked = harvest.harvested > 0 || Boolean(plant && plant.planted > 0) || feed.fed.length > 0;
+    const failed = !worked && Boolean(
+      (plant && plant.ok === false && plant.code !== 'NO_MATURE_CROPS')
+      || harvest.code === 'HARVEST_FAILED'
+    );
+    this._setFarmState(
+      worked ? 'IDLE' : (failed ? 'FAILED' : (harvest.standing > 0 ? 'WAITING_FOR_GROWTH' : 'IDLE')),
+      { worked, failed, harvested: harvest.harvested, standing: harvest.standing, planted: plant ? plant.planted : 0 }
+    );
     return {
       // An idle tick is a successful tick: it scanned, found nothing to do and
       // did not claim a harvest. A partial failure inside the harvest is still

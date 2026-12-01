@@ -256,6 +256,21 @@ test('a container waiter times out with CONTAINER_BUSY instead of opening concur
   leases.release(pos, '01010100');
 });
 
+test('a stale owner token cannot release a reconnect replacement lease', async () => {
+  const leases = new ContainerLease({ ttlMs: 5000 });
+  const pos = { x: 9, y: 64, z: 0 };
+  const first = await leases.acquire(pos, { owner: '10101000', token: 'old-connection' });
+  assert.equal(first.ok, true);
+  assert.equal(first.token, 'old-connection');
+  const stale = leases.release(pos, '10101000', 'some-earlier-token');
+  assert.equal(stale.ok, false);
+  assert.equal(stale.code, 'LEASE_OWNER_MISMATCH');
+  assert.equal(leases.status().held.length, 1, 'a stale finally must not unlock the live lease');
+  const released = leases.release(pos, '10101000', first.token);
+  assert.equal(released.ok, true);
+  assert.equal(leases.status().held.length, 0);
+});
+
 test('a close failure still releases the container lease for the next bot', async () => {
   const leases = new ContainerLease({ ttlMs: 5000 });
   const pos = { x: 4, y: 64, z: 0 };

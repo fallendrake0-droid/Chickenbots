@@ -185,7 +185,8 @@ function costProfile(mode, override = {}) {
     door: override.doorCost === undefined ? m.doorCost : override.doorCost,
     narrow: override.narrowCost === undefined ? m.narrowCost : override.narrowCost,
     stepUp: override.stepUpCost === undefined ? m.stepUpCost : override.stepUpCost,
-    diagonal: override.diagonalCost === undefined ? m.diagonalCost : override.diagonalCost
+    diagonal: override.diagonalCost === undefined ? m.diagonalCost : override.diagonalCost,
+    jump: override.jumpCost === undefined ? 6 : override.jumpCost
   };
 }
 
@@ -318,7 +319,10 @@ class PlanSession {
       maxDrop: effectiveMaxDrop,
       allowWater: effectiveAllowWater,
       allowHazard: effectiveAllowHazard,
-      openDoors
+      openDoors,
+      allowJump: this.options.allowJump !== false,
+      maxJumpGap: this.options.maxJumpGap,
+      sprint: this.options.sprint !== false
     };
     const costs = costProfile(mode, costOverrides || {});
     const avoidList = (Array.isArray(avoid) ? avoid : []).filter((row) => row && finitePosition(row.position || row))
@@ -498,7 +502,7 @@ async function planRouteAsync(options = {}, {
 /** Human- and dashboard-readable route composition. */
 function summarizeTerrain(reader, path, moves, options, start = null) {
   const out = {
-    steps: path.length, walk: 0, diagonal: 0, stepUp: 0, drop: 0, climb: 0,
+    steps: path.length, walk: 0, diagonal: 0, stepUp: 0, drop: 0, climb: 0, jump: 0,
     waterSteps: 0, hazardSteps: 0, doors: 0, narrowSteps: 0, maxDrop: 0,
     vertical: 0
   };
@@ -513,6 +517,7 @@ function summarizeTerrain(reader, path, moves, options, start = null) {
       out.drop++;
       out.maxDrop = Math.max(out.maxDrop, Math.max(0, prev.y - step.y));
     } else if (move === 'step-up') out.stepUp++;
+    else if (move === 'jump') out.jump++;
     else if (step.x !== prev.x && step.z !== prev.z) out.diagonal++;
     else out.walk++;
     const verdict = clearAt(reader, step, options);
@@ -568,6 +573,40 @@ function neighbours(reader, pos, options, allowClimb, costs = costProfile('balan
       if (head) {
         const up = clearAt(reader, { x: base.x, y: base.y + 1, z: base.z }, options);
         if (up) out.push({ pos: { x: base.x, y: base.y + 1, z: base.z }, move: 'step-up', cost: terrain(up) + costs.stepUp });
+      }
+    }
+    // Gap jumps. Mineflayer's pathfinder can parkour, but the deterministic
+    // planner had no jump edge at all: a one-block gap was a hard wall even
+    // when the landing was a perfectly safe platform. Generate only physically
+    // bounded cardinal jumps (one or two empty cells, optional +1 rise), with
+    // take-off headroom, body-clear gap cells and a verified standable landing.
+    if (!diagonal && !current.water && !current.climbable && options.allowJump !== false) {
+      const maxGap = Math.max(0, Math.min(3, Number(options.maxJumpGap === undefined ? 2 : options.maxJumpGap) || 0));
+      for (let gap = 1; gap <= maxGap; gap++) {
+        if (gap > 1 && options.sprint === false) continue;
+        const headroom = bodyAt(reader, { x: pos.x, y: pos.y + 1, z: pos.z }, options);
+        if (headroom.unknown || !bodyPassable(headroom.feet, headroom.head, options).ok) continue;
+        let clearGap = true;
+        for (let step = 1; step <= gap; step++) {
+          const cell = bodyAt(reader, { x: pos.x + dx * step, y: pos.y, z: pos.z + dz * step }, options);
+          if (cell.unknown) { clearGap = false; break; }
+          const pass = bodyPassable(cell.feet, cell.head, options);
+          if (!pass.ok || cell.feet.lava || cell.head.lava || cell.feet.hazard || cell.head.hazard) { clearGap = false; break; }
+        }
+        if (!clearGap) continue;
+        for (const rise of [0, 1]) {
+          const landing = { x: pos.x + dx * (gap + 1), y: pos.y + rise, z: pos.z + dz * (gap + 1) };
+          const land = clearAt(reader, landing, options);
+          if (!land || land.water || land.hazardNearby) continue;
+          const aboveLand = bodyAt(reader, { x: landing.x, y: landing.y + 1, z: landing.z }, options);
+          if (aboveLand.unknown || !bodyPassable(aboveLand.feet, aboveLand.head, options).ok) continue;
+          out.push({
+            pos: landing,
+            move: 'jump',
+            jump: gap,
+            cost: terrain(land, costs.jump + gap * 1.5 + rise * 2)
+          });
+        }
       }
     }
     // Bounded drops. The landing must be standable *and* the full fall column

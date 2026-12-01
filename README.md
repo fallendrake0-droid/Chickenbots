@@ -243,7 +243,10 @@ numbers enforced.
   CAUTIOUS refuse deep drops and price water heavily, FAST allows a 4-block drop, TASK is the balanced
   work profile, COMBAT/RETREAT price hazard contact differently, and FOLLOW keeps a bounded following
   distance. The profile name and the measured terrain composition (`walk`, `diagonal`, `stepUp`,
-  `drop`, `water`, `doors`, `maxDrop`) are returned by `path` and shown on the Navigation page.
+  `jump`, `drop`, `water`, `doors`, `maxDrop`) are returned by `path` and shown on the Navigation page.
+  The deterministic planner now accepts a bounded one- or two-block cardinal gap only when the
+  take-off has headroom, every gap body cell is clear and the landing is standable; the live
+  pathfinder parkour flag is controlled by `NAV_ALLOW_PARKOUR`.
 * **Dimension envelopes.** `NAV_DIMENSION` carries the Y range and drop envelope per dimension. The
   Nether/End cap the drop at two blocks and mark lava/void hazards, so a route that is legal in the
   overworld cannot silently become a lava or void death.
@@ -473,6 +476,7 @@ All values can be set in `.env` or the environment. Defaults matter and are pres
 | `NAV_STUCK_WINDOW_MS` / `NAV_RECOVERY_DELAY_MS` | `2500` / `250` | no-progress window that stops a stale path, and delay between recovery attempts |
 | `NAV_WAIT_FOR_WORLD_MS` | `750` | short fallback wait when the destination chunk has not loaded at the bot's current loaded frontier. Moving to a loaded frontier stance normally loads it sooner; the wait never treats unknown terrain as air |
 | `NAV_ROUTE_MODE` | `balanced` | route profile: `safe`, `fast`, `balanced`, `cautious`, `follow`, `combat`, `retreat`, `task`. It changes drop depth, water/hazard costs and narrow-corridor cost, never the standability rule |
+| `NAV_ALLOW_PARKOUR` | `true` | allow safe one/two-block gap jumps. The deterministic planner always verifies take-off headroom, gap body cells and the landing; set `false` if a server's anti-cheat rejects client-side jump arcs |
 | `NAV_PLAN_BUDGET_MS` | `700` | ceiling for one deterministic plan. A shared deadline covers every segment of one move, so a long route cannot exceed it. 700 ms is the measured value that keeps a five-bot build inside the shared window under test load; 350-500 ms starved it |
 | `NAV_PLAN_SLICE_MS` | `6` | maximum synchronous work per planner slice for `path` previews. The planner yields to the event loop between slices, so a route preview cannot stall the client tick loops. The measured `max-slice` is reported even when an expansion overshoots |
 | `NAV_PREVIEW_BUDGET_MS` | `15000` | overall wall-clock ceiling for one `path` preview. A preview may take longer than a move's plan budget, but it stays cooperative: no single slice blocks the loop |

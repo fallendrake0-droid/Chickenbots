@@ -76,7 +76,7 @@ function routeResultHtml(payload, request) {
   const terrain = payload.terrain || {};
   const terrainRows = [
     ['Walk / diagonal', `${num(terrain.walk || 0)} / ${num(terrain.diagonal || 0)}`],
-    ['Step up / drop', `${num(terrain.stepUp || 0)} / ${num(terrain.drop || 0)}`],
+    ['Step up / jump / drop', `${num(terrain.stepUp || 0)} / ${num(terrain.jump || 0)} / ${num(terrain.drop || 0)}`],
     ['Water / climb', `${num(terrain.waterSteps || 0)} / ${num(terrain.climb || 0)}`],
     ['Doors / narrow', `${num(terrain.doors || 0)} / ${num(terrain.narrowSteps || 0)}`],
     ['Max drop / vertical', `${num(terrain.maxDrop || 0)} / ${terrain.vertical === undefined ? '—' : num(terrain.vertical)}`]
@@ -203,6 +203,7 @@ export const navigationPage = {
                 ['Adaptive search', policy.adaptiveSearchRadius ? `on · ${num(policy.baseSearchRadius)} base / ${num(policy.searchRadiusMax)} cap` : 'off'],
                 ['Think / tick budget', `${num(policy.thinkTimeoutMs)} / ${num(policy.tickTimeoutMs)} ms`],
                 ['Sprint', policy.sprint ? 'on' : 'off'],
+                ['Parkour jumps', policy.allowParkour ? 'on · landing verified' : 'off'],
                 ['Doors', policy.openDoors ? 'openable • closed doors still solid' : 'closed doors solid'],
                 ['Dig / scaffold', `${policy.allowDig ? 'dig' : 'no dig'} / ${policy.allowScaffold ? 'scaffold' : 'no scaffold'}`]
               ])}</div>

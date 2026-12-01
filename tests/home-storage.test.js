@@ -118,7 +118,7 @@ test('a full bot stores surplus in a nearby double chest before walking home', a
   // The dashboard reads this bounded summary from the inventory status; the
   // full report contains live item maps and must not be serialised per poll.
   const status = inventory.status();
-  assert.equal(status.overflow.strategy, 'nearby-double-chest');
+  assert.equal(status.overflow.strategy, 'nearby-container');
   assert.equal(status.overflow.nearbyRadius, 8);
   assert.equal(status.overflow.runs, 1);
   assert.equal(status.overflow.last.nearbyChest, true);

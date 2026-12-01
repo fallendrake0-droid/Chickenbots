@@ -25,6 +25,7 @@ class ExcavationExecutor {
     logger = null,
     options = {},
     inventoryHandler = null,
+    inventoryCheck = null,
     now = () => Date.now()
   }) {
     this.botName = botName;
@@ -36,6 +37,11 @@ class ExcavationExecutor {
     this.logger = logger;
     this.now = now;
     this.inventoryHandler = inventoryHandler;
+    // Excavation sits outside the action task loop, so it needs the same
+    // slot-pressure predicate instead of the old binary `isInventoryFull()`.
+    // Starting at four free slots leaves room to walk, pick up drops and craft
+    // a replacement tool; waiting for zero free slots can trap a dig.
+    this.inventoryCheck = typeof inventoryCheck === 'function' ? inventoryCheck : null;
     this.options = {
       secondsPerBlock: 1.15,
       threatRadius: 8,
@@ -156,6 +162,15 @@ class ExcavationExecutor {
   }
 
   /** Never dig the block the bot is standing on. */
+  _shouldOffload() {
+    if (this.inventoryCheck) {
+      try {
+        if (this.inventoryCheck({ botName: this.botName, bot: this.bot, region: this.region }) === true) return true;
+      } catch (_) { /* fall through to the adapter's own full-inventory signal */ }
+    }
+    return Boolean(this.bot && typeof this.bot.isInventoryFull === 'function' && this.bot.isInventoryFull());
+  }
+
   _standingOn(pos) {
     if (!this.bot.position) return false;
     const feet = { x: Math.floor(this.bot.position.x), y: Math.floor(this.bot.position.y) - 1, z: Math.floor(this.bot.position.z) };
@@ -436,7 +451,7 @@ class ExcavationExecutor {
           continue;
         }
         if (this.stats.attempted % 12 === 0 && !(await this._handleThreats())) break;
-        if (this.bot.isInventoryFull && this.bot.isInventoryFull()) {
+        if (this._shouldOffload()) {
           // Offload to the home double chest and continue this same region.
           if (this.inventoryHandler) {
             const offload = await this.inventoryHandler({ botName: this.botName, bot: this.bot, region: this.region });

@@ -229,7 +229,7 @@ export const inventoryPage = {
         })}
         <div class="page-subbar">${botLinks(name, 'inventory')}<span class="grow"></span><span class="badge badge--outline">${esc(name)}</span></div>
         <div class="grid grid--stats">
-          ${statCard({ label: 'Stacks used', value: num(summary.slots), iconName: 'layers', tone: summary.full ? 'danger' : 'neutral', context: summary.full ? 'Inventory reported full' : 'Space available' })}
+          ${statCard({ label: 'Stacks used', value: `${num(summary.slots)}<small> / 36</small>`, iconName: 'layers', tone: summary.full ? 'danger' : (summary.pressure && summary.pressure.pressure ? 'warn' : 'neutral'), context: summary.pressure ? `${num(summary.pressure.freeSlots)} free slots · organises at ${num(summary.pressure.triggerFreeSlots)}` : (summary.full ? 'Inventory reported full' : 'Space available') })}
           ${statCard({ label: 'Total items', value: num(summary.total), iconName: 'package', tone: 'info', context: `${summary.items.length} distinct item types` })}
           ${statCard({ label: 'Food', value: num(summary.food), iconName: 'sprout', tone: 'success', context: 'Edible items counted by the inventory action' })}
           ${statCard({ label: 'Blocks', value: num(summary.blocks), iconName: 'cube', tone: 'neutral', context: `${num(summary.tools.length)} tool stacks` })}
@@ -244,14 +244,14 @@ export const inventoryPage = {
             <section class="card">
               <div class="card-header"><div class="card-title">${icon('box')} Overflow storage</div>${badge(overflowTag, lastOverflow && lastOverflow.ok === false ? 'warn' : 'ok')}</div>
               <div class="card-body">
-                <div class="callout callout--info">${icon('info')}<div>When this bot's inventory fills during resource work, it deposits surplus into a real double chest within <strong>${num(overflow ? overflow.nearbyRadius : 8)} blocks</strong>, then returns to work. If no nearby double chest is usable, the home double-chest path is the fallback.</div></div>
+                <div class="callout callout--info">${icon('info')}<div>Before the last slot is gone (${num(overflow ? overflow.triggerFreeSlots : 4)} free slots or ${Math.round((overflow ? overflow.triggerRatio : 0.9) * 100)}% full), this bot deposits surplus into a real container within <strong>${num(overflow ? overflow.nearbyRadius : 8)} blocks</strong> — double chest, single chest, trapped chest, barrel or shulker box — then returns to work. A full or busy container is skipped for the next one; home storage is the fallback.</div></div>
                 <div class="meta-list" style="margin-top:12px">
                   <span>${icon('refresh')} ${num(overflow ? overflow.runs : 0)} runs</span>
                   <span>${icon('trash')} ${num(overflow ? overflow.dropped : 0)} sacrificial drops</span>
                 </div>
                 ${lastOverflow ? `<div class="divider"></div>${kvRows([
                   ['Last run', timeAgo(lastOverflow.at)],
-                  ['Storage', lastOverflow.nearbyChest ? 'Nearby double chest' : lastOverflow.doubleChest ? 'Home double chest' : 'Single/fallback'],
+                  ['Storage', lastOverflow.nearbyChest ? `Nearby ${lastOverflow.nearbyContainer ? humanize(lastOverflow.nearbyContainer.name) : 'container'}${lastOverflow.nearbyContainer && lastOverflow.nearbyContainer.capacity ? ` · ${num(lastOverflow.nearbyContainer.capacity)} slots` : ''}` : lastOverflow.doubleChest ? 'Home double chest' : 'Single/fallback'],
                   ['Moved', `${num(lastOverflow.moved)} items${lastOverflow.verified ? ' · verified' : ''}`],
                   ['Resumed', lastOverflow.resumed ? 'Work site' : 'Not resumed'],
                   ...(lastOverflow.error ? [['Error', lastOverflow.error]] : [])
@@ -1136,13 +1136,14 @@ export const farmingPage = {
         </div>
         <div class="grid grid--2">
           ${rows.length ? rows.map((row) => `<section class="card">
-            <div class="card-header"><div class="card-title">${icon('sprout')} ${esc(row.bot)}</div>${badge(`${(row.crops || []).length} crops`, (row.crops || []).length ? 'accent' : 'neutral')}</div>
+            <div class="card-header"><div class="card-title">${icon('sprout')} ${esc(row.bot)}</div><div class="row row--wrap">${badge(row.state || 'IDLE', row.state === 'FAILED' ? 'danger' : row.state === 'WAITING_FOR_GROWTH' ? 'warn' : 'ok')}${badge(`${(row.crops || []).length} crops`, (row.crops || []).length ? 'accent' : 'neutral')}</div></div>
             <div class="card-body">
               <div class="meta-list">
                 <span>${icon('leaf')} ${num(row.cropCount)} crop blocks</span>
                 <span>${icon('heart')} ${num(row.animals)} animals</span>
                 <span>${icon('map')} ${num((row.farms || []).length)} farms</span>
-                <span>${icon('flag')} anchor ${row.plot && row.plot.origin ? `${row.plot.origin.x}, ${row.plot.origin.y}, ${row.plot.origin.z}` : '—'}</span>
+                <span>${icon('flag')} anchor ${row.activeFarm && row.activeFarm.origin ? `${row.activeFarm.origin.x}, ${row.activeFarm.origin.y}, ${row.activeFarm.origin.z}` : row.plot && row.plot.origin ? `${row.plot.origin.x}, ${row.plot.origin.y}, ${row.plot.origin.z}` : '—'}</span>
+                <span>${icon('grid')} ${row.activeFarm && row.activeFarm.boundary ? `${row.activeFarm.boundary.min.x}..${row.activeFarm.boundary.max.x} × ${row.activeFarm.boundary.min.z}..${row.activeFarm.boundary.max.z}` : 'no boundary'}</span>
                 <span>${icon('package')} ${num(sum(row.seeds || [], (seed) => seed.count))} seeds</span>
               </div>
               <div class="divider"></div>
@@ -1153,7 +1154,7 @@ export const farmingPage = {
             </div>
           </section>`).join('') : `<div class="card">${emptyState('No farming status', 'The farming action has not reported yet.', 'sprout')}</div>`}
         </div>
-        <div class="callout callout--info">${icon('info')}<div><strong>Farm stay policy.</strong> An empty harvest, immature crops or a local planting attempt never sends a surface farmer home. The bot keeps working from its anchor and only walks back when it is genuinely underground; the dashboard shows the remembered anchor so a moved plot is visible.</div></div>
+        <div class="callout callout--info">${icon('info')}<div><strong>Farm stay policy.</strong> An empty harvest, immature crops or a local planting attempt never sends a surface farmer home. The prepared plot is stored in team memory and restored after a reconnect, so the bot returns to its anchor instead of founding a second farm. The boundary and state above come from the real controller status.</div></div>
       </div>`;
   }
 };

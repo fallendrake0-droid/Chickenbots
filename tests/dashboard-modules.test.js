@@ -80,19 +80,31 @@ test('the renderer imports shared geometry instead of keeping a duplicate copy',
   assert.doesNotMatch(viewer, /function rebuildTerrain\(\) \{\s*const palette = paletteMap/, 'terrain building must live in viewerGeometry only');
 });
 
-test('the inventory page surfaces the nearby double-chest overflow policy and last result', () => {
+test('the inventory page surfaces the nearby-container pressure policy and last result', () => {
   const page = fs.readFileSync(path.join(ROOT, 'pages', 'gameplay.js'), 'utf8');
   const view = fs.readFileSync(path.join(ROOT, 'pages', 'inventoryView.js'), 'utf8');
   assert.match(view, /overflow:\s*\(inv && inv\.overflow\)/, 'inventorySummary must expose the overflow status');
+  assert.match(view, /pressure:\s*\(inv && inv\.pressure\)/, 'inventorySummary must expose slot pressure');
   assert.match(page, /Overflow storage/, 'the inventory page must show an overflow card');
   assert.match(page, /nearbyRadius/, 'the card must show the real nearby search radius');
-  assert.match(page, /Nearby double chest/, 'the last-result label must distinguish nearby from home');
+  assert.match(page, /triggerFreeSlots/, 'the card must show the early-organisation threshold');
+  assert.match(page, /barrel or shulker box/, 'the copy must name the real container types');
+  assert.match(page, /Nearby \$\{lastOverflow\.nearbyContainer/, 'the last-result label must use the real nearby container');
   assert.match(page, /lastOverflow\.moved/, 'the card must show how many items moved');
+});
+
+test('the navigation page reports the parkour policy and jump count', () => {
+  const page = fs.readFileSync(path.join(ROOT, 'pages', 'navigation.js'), 'utf8');
+  assert.match(page, /policy\.allowParkour/, 'the navigation page must show the real parkour setting');
+  assert.match(page, /landing verified/, 'the copy must state that jumps are landing-checked');
+  assert.match(page, /terrain\.jump/, 'the route result must count jump edges');
 });
 
 test('the farming page explains the stay-at-farm policy and shows the plot anchor', () => {
   const page = fs.readFileSync(path.join(ROOT, 'pages', 'gameplay.js'), 'utf8');
   assert.match(page, /Farm stay policy/, 'the farming page must explain that farm work stays local');
-  assert.match(page, /row\.plot && row\.plot\.origin/, 'the farming card must show the remembered farm anchor');
+  assert.match(page, /row\.activeFarm && row\.activeFarm\.origin/, 'the farming card must show the remembered farm anchor');
+  assert.match(page, /activeFarm\.boundary/, 'the farming card must show the farm boundary');
+  assert.match(page, /row\.state \|\| 'IDLE'/, 'the farming card must show the controller state');
   assert.match(page, /never sends a surface farmer home/i, 'the copy must describe the relocation fix');
 });

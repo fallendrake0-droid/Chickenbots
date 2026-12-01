@@ -123,6 +123,37 @@ test('builds a tilled and watered plot, plants verified crops and keeps harvesti
   assert.ok(bot.countItem('wheat') >= 18);
 });
 
+test('a prepared farm is restored from team memory with a bounded active anchor', async () => {
+  const { world, bot, y } = worldBot({ inventory: { wheat_seeds: 20, wooden_hoe: 1, water_bucket: 2 } });
+  const facts = new Map();
+  const memory = {
+    getFact: (name, fallback = null) => (facts.has(name) ? facts.get(name) : fallback),
+    setFact: (name, value) => { facts.set(name, value); return value; },
+    observe: () => ({ ok: true })
+  };
+  const home = { x: 0, y, z: 0 };
+  const first = new FarmingController({ bot, memory, home });
+  const planted = await first.plantCrops({ crop: 'wheat', count: 4 });
+  assert.equal(planted.ok, true, JSON.stringify(planted));
+  const saved = facts.get('farm_plot');
+  assert.ok(saved && saved.origin && saved.cells.length >= 4);
+
+  const awayBot = new MockBot({
+    name: '00110000', world, inventory: { wheat_seeds: 20, wooden_hoe: 1, water_bucket: 2 },
+    position: { x: 80, y, z: 80 }
+  });
+  const restored = new FarmingController({ bot: awayBot, memory, home });
+  assert.ok(restored.lastPlot, 'the controller must restore the stored farm');
+  assert.equal(restored.lastPlot.restored, true);
+  assert.deepEqual(restored.lastPlot.origin, saved.origin);
+  const status = restored.status();
+  assert.ok(status.activeFarm, 'status must expose the active farm anchor');
+  assert.deepEqual(status.activeFarm.origin, saved.origin);
+  assert.equal(status.activeFarm.cells, saved.cells.length);
+  assert.ok(status.activeFarm.boundary, 'the dashboard anchor includes a real bounding box');
+  assert.equal(typeof status.state, 'string');
+});
+
 test('a farmer standing on a far plot plants locally instead of walking home', async () => {
   const world = new MockWorld({ flat: true });
   const home = { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 };

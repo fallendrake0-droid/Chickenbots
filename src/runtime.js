@@ -281,7 +281,11 @@ class TeamRuntime {
     this.excavation.setInventoryHandler(async ({ botName, bot }) => {
       const actions = this.actions ? this.actions.get(botName) : null;
       if (!actions || !bot || !bot.position) return { ok: false, attempted: false, error: 'no action layer for excavation bot' };
-      return actions.inventory.makeRoomAtHome({ home: this.home, resumeAt: { ...bot.position }, reason: 'excavation inventory full' });
+      return actions.inventory.makeRoomAtHome({ home: this.home, resumeAt: { ...bot.position }, reason: 'excavation inventory pressure' });
+    });
+    this.excavation.setInventoryCheck(({ botName }) => {
+      const actions = this.actions ? this.actions.get(botName) : null;
+      return Boolean(actions && typeof actions.inventory.shouldOffload === 'function' && actions.inventory.shouldOffload());
     });
     this.coordinator.enable();
     this.combatTeam = new TeamCombatCoordinator({

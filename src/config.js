@@ -394,7 +394,12 @@ const config = {
     // an unknown value is rejected at startup rather than silently falling back.
     routeMode: env('NAV_ROUTE_MODE', 'balanced').toLowerCase(),
     dimension: env('NAV_DIMENSION', 'overworld').toLowerCase(),
-    sprint: envBool('NAV_SPRINT', true)
+    sprint: envBool('NAV_SPRINT', true),
+    // Mineflayer-pathfinder parkour edges (safe jumps). Operators can turn
+    // them off with NAV_ALLOW_PARKOUR=false if their server's anti-cheat
+    // rejects client-side jump arcs; the deterministic planner has its own
+    // bounded jump validation either way.
+    allowParkour: envBool('NAV_ALLOW_PARKOUR', true)
   },
   survival: {
     eatAtFood: envInt('EAT_AT_FOOD', 18),

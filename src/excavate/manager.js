@@ -29,7 +29,8 @@ class ExcavationManager {
     this.excavations = new Map();
     this.executors = new Map(); // taskId -> executor
     this.adapters = new Map(); // botName -> adapter
-    this.inventoryHandler = null; // optional: offload a full bot instead of stopping
+    this.inventoryHandler = null; // optional: offload a pressured bot instead of stopping
+    this.inventoryCheck = null; // optional: slot-pressure predicate for this bot
     this.seq = 0;
     this.history = [];
   }
@@ -37,6 +38,7 @@ class ExcavationManager {
   attachBot(name, adapter) { this.adapters.set(name, adapter); return this; }
   detachBot(name) { this.adapters.delete(name); }
   setInventoryHandler(handler) { this.inventoryHandler = typeof handler === 'function' ? handler : null; return this; }
+  setInventoryCheck(check) { this.inventoryCheck = typeof check === 'function' ? check : null; return this; }
 
   _planOptions(opts) {
     return {
@@ -490,6 +492,7 @@ class ExcavationManager {
       comms: this.coordinator ? this.coordinator.comms : null,
       logger: this.logger,
       inventoryHandler: this.inventoryHandler,
+      inventoryCheck: this.inventoryCheck,
       now: this.now
     });
     if (exc.paused) executor.pause('excavation paused');

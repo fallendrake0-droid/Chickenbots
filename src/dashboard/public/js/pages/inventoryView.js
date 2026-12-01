@@ -22,6 +22,7 @@ export function inventorySummary(name) {
     tools: (inv && inv.tools) || [],
     reserves: (inv && inv.reserves) || null,
     overflow: (inv && inv.overflow) || null,
+    pressure: (inv && inv.pressure) || null,
     full: Boolean(inv && inv.full)
   };
 }

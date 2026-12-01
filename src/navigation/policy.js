@@ -73,6 +73,7 @@ function navigationPolicy(settings = null) {
     openDoors: nav.openDoors === true,
     routeMode: routeMode(nav.routeMode || 'balanced').name,
     sprint: nav.sprint !== false,
+    allowParkour: nav.allowParkour !== false,
     adaptiveSearchRadius: nav.adaptiveSearchRadius !== false,
     baseSearchRadius: Number(autonomy.pathfinderSearchRadius || 64),
     searchRadiusScale: Number(nav.searchRadiusScale || 1.5),
