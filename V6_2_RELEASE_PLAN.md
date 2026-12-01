@@ -19,8 +19,10 @@
    Post-6.1 fixes are listed under `[Unreleased]` in `CHANGELOG.md`; that section
    does not claim a release.
 3. Cut **V6.2.0** as a bug-fix-only release after this hardening batch is
-   audited. V6.2 must not introduce gameplay systems, new dashboard sections or
+   audited. V6.2 must not introduce gameplay systems, new dashboard pages or
    architecture changes; those belong to V7.0 and `V7_FEATURE_BACKLOG.md`.
+   Parity cards on existing pages for post-6.1 status data are part of the
+   bug-fix batch, provided the page has a data-contract test.
 4. The release commit is the only commit tagged `v6.2.0`. Verify with
    `git tag --points-at HEAD` before and after pushing.
 
@@ -60,18 +62,21 @@
 
 1. Confirm the branch is `arena/de11bd2d-chickenbots` and the tree is clean.
 2. Re-read the diff and confirm every change is a bug fix or documentation.
-3. Run `npm run validate` (expect all tests, consistency, secrets, lint,
+3. For every user-visible backend/API change, update the corresponding
+   website page and add a render/data-contract test. The website is part of the
+   delivered system, not an optional follow-up.
+4. Run `npm run validate` (expect all tests, consistency, secrets, lint,
    schematics).
-4. Run `npm run deploy:check`; confirm every check passes.
-5. Run `node scripts/command-audit.js`; confirm zero failures.
-6. Bump the version in `package.json`, `package-lock.json`, README, terminal
+5. Run `npm run deploy:check`; confirm every check passes.
+6. Run `node scripts/command-audit.js`; confirm zero failures.
+7. Bump the version in `package.json`, `package-lock.json`, README, terminal
    banner/build identity, `CHANGELOG.md` and a new `V6_2_RELEASE_NOTES.md`.
-7. Add the release date and the measured gate results to the changelog.
-8. Run the full gate again on the release commit.
-9. Commit the release metadata separately from the bug fixes.
-10. Create tag `v6.2.0` on that release commit, push the branch and the tag, and
+8. Add the release date and the measured gate results to the changelog.
+9. Run the full gate again on the release commit.
+10. Commit the release metadata separately from the bug fixes.
+11. Create tag `v6.2.0` on that release commit, push the branch and the tag, and
     verify `git tag --points-at HEAD` equals `v6.2.0`.
-11. Report honestly if a push, tag or release could not be completed.
+12. Report honestly if a push, tag or release could not be completed.
 
 ## Not in scope
 

@@ -18,6 +18,10 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
 
 ### Fixed
 
+- The Inventory page now has an **Overflow storage** card showing the nearby
+  double-chest policy, run/drop counts and the last overflow result (nearby or
+  home storage, items moved, verification, resume and error). The backend
+  exposes a bounded overflow summary on every inventory status row.
 - A full bot now checks for a real double chest within eight blocks of its
   work-site position and deposits surplus there before walking home. A missing
   or unusable nearby chest falls back to the existing home double-chest
@@ -105,7 +109,7 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
 
 ### Verification
 
-- Full suite **724/724**; see `V6_ROUND_71_REPORT.md` for the current gates,
+- Full suite **726/726**; see `V6_ROUND_71_REPORT.md` for the current gates,
   `V6_ROUND_70_REPORT.md` and `V6_ROUND_69_REPORT.md` for earlier rounds.
 - No live Paper server and no browser engine were available. Dashboard evidence
   remains local HTTP plus DOM-free module harness.
