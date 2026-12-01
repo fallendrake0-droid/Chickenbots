@@ -105,6 +105,7 @@ test('the farming page explains the stay-at-farm policy and shows the plot ancho
   assert.match(page, /Farm stay policy/, 'the farming page must explain that farm work stays local');
   assert.match(page, /row\.activeFarm && row\.activeFarm\.origin/, 'the farming card must show the remembered farm anchor');
   assert.match(page, /activeFarm\.boundary/, 'the farming card must show the farm boundary');
+  assert.match(page, /activeFarm\.restored/, 'the farming card must say when the plot came from team memory');
   assert.match(page, /row\.state \|\| 'IDLE'/, 'the farming card must show the controller state');
   assert.match(page, /never sends a surface farmer home/i, 'the copy must describe the relocation fix');
 });

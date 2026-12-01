@@ -1144,6 +1144,7 @@ export const farmingPage = {
                 <span>${icon('map')} ${num((row.farms || []).length)} farms</span>
                 <span>${icon('flag')} anchor ${row.activeFarm && row.activeFarm.origin ? `${row.activeFarm.origin.x}, ${row.activeFarm.origin.y}, ${row.activeFarm.origin.z}` : row.plot && row.plot.origin ? `${row.plot.origin.x}, ${row.plot.origin.y}, ${row.plot.origin.z}` : '—'}</span>
                 <span>${icon('grid')} ${row.activeFarm && row.activeFarm.boundary ? `${row.activeFarm.boundary.min.x}..${row.activeFarm.boundary.max.x} × ${row.activeFarm.boundary.min.z}..${row.activeFarm.boundary.max.z}` : 'no boundary'}</span>
+                ${row.activeFarm && row.activeFarm.restored ? `<span>${icon('refresh')} restored from team memory</span>` : ''}
                 <span>${icon('package')} ${num(sum(row.seeds || [], (seed) => seed.count))} seeds</span>
               </div>
               <div class="divider"></div>

@@ -89,6 +89,8 @@ class FarmingController {
       crop: plot.crop || null,
       cells: cells.length,
       watered: Boolean(plot.watered),
+      restored: Boolean(plot.restored),
+      preparedAt: plot.preparedAt || null,
       boundary: cells.length ? {
         min: { x: Math.min(...xs), y: Math.min(...cells.map((cell) => Number(cell.y))), z: Math.min(...zs) },
         max: { x: Math.max(...xs), y: Math.max(...cells.map((cell) => Number(cell.y))), z: Math.max(...zs) }
