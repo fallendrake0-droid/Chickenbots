@@ -248,6 +248,7 @@ export const inventoryPage = {
                 <div class="meta-list" style="margin-top:12px">
                   <span>${icon('refresh')} ${num(overflow ? overflow.runs : 0)} runs</span>
                   <span>${icon('trash')} ${num(overflow ? overflow.dropped : 0)} sacrificial drops</span>
+                  <span>${icon('scan')} ${overflow && overflow.scan ? `${num(overflow.scan.budgetMs)} ms / ${num(overflow.scan.radius)} block scan` : 'bounded scan'}</span>
                 </div>
                 ${lastOverflow ? `<div class="divider"></div>${kvRows([
                   ['Last run', timeAgo(lastOverflow.at)],

@@ -22,7 +22,8 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
   last slot. Nearby storage discovery accepts single/double chests, trapped
   chests, barrels and shulker boxes, skips full or busy candidates, records
   the real container, capacity and every attempt, and uses a time-budgeted
-  scanner instead of a private triple loop. Container leases carry a
+  scanner instead of a private triple loop; the Inventory card reports that
+  scan budget. Container leases carry a
   per-acquisition token so a stale connection cannot release a replacement
   lease, and a disconnect sweep hands its leases to waiting bots immediately. Excavation uses the same pressure predicate. See
   `V6_ROUND_73_REPORT.md`.

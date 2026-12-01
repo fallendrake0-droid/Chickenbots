@@ -81,6 +81,7 @@ class InventoryManager {
       overflow: {
         strategy: 'nearby-container',
         nearbyRadius: this.nearbyStorageRadius,
+        scan: { radius: this.nearbyStorageRadius, ySpan: 7, budgetMs: 8, method: 'findBlocks' },
         triggerFreeSlots: this.overflowFreeSlots,
         triggerRatio: this.overflowRatio,
         containers: [...CONTAINER_BLOCKS],

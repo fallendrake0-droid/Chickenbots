@@ -1027,6 +1027,8 @@ function registerAll(services, registry) {
         maxDrop: Math.min(nav.maxDrop === undefined ? 3 : Number(nav.maxDrop), modeProfile.maxDrop),
         allowWater: nav.allowWater !== false && modeProfile.allowWater,
         allowHazard: false,
+        allowJump: nav.allowParkour !== false,
+        sprint: nav.sprint !== false,
         mode,
         openDoors: nav.openDoors === true,
         deadline: startedAt + Math.max(500, Number(nav.previewBudgetMs) || 15000),
@@ -1041,7 +1043,7 @@ function registerAll(services, registry) {
         path: (route.path || []).slice(0, 200),
         terrain: route.terrain || null,
         terrainSummary: route.terrain
-          ? `${route.terrain.steps} steps · walk ${route.terrain.walk}/diag ${route.terrain.diagonal} · up ${route.terrain.stepUp}/climb ${route.terrain.climb}/drop ${route.terrain.drop} · water ${route.terrain.waterSteps} · doors ${route.terrain.doors} · max drop ${route.terrain.maxDrop}`
+          ? `${route.terrain.steps} steps · walk ${route.terrain.walk}/diag ${route.terrain.diagonal} · up ${route.terrain.stepUp}/jump ${route.terrain.jump}/climb ${route.terrain.climb}/drop ${route.terrain.drop} · water ${route.terrain.waterSteps} · doors ${route.terrain.doors} · max drop ${route.terrain.maxDrop}`
           : null,
         expanded: route.expanded || 0, visited: route.visited || 0, ms: route.ms || 0,
         planning: {

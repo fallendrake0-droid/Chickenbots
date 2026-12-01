@@ -470,6 +470,11 @@ class MockBot extends BotAdapter {
     const allowWater = context.allowWater === undefined ? mode.allowWater : context.allowWater;
     const allowHazard = false;
     const openDoors = config.navigation.openDoors === true;
+    // Honour the same parkour/sprint switches as the live pathfinder. Without
+    // this the simulator could claim a jump route that NAV_ALLOW_PARKOUR=false
+    // explicitly disabled.
+    const allowJump = !(config.navigation && config.navigation.allowParkour === false);
+    const sprint = !(config.navigation && config.navigation.sprint === false);
     const avoid = this._fleetAvoidance();
     const goalVerdict = standableAt(scan, goal, { maxDrop, allowWater });
     // A target in a tree canopy or on a high ledge is resolved through the
@@ -548,7 +553,7 @@ class MockBot extends BotAdapter {
         const trial = await planRouteAsync({
           reader: scan, from: this.position, to: candidate.position, range: 0,
           maxNodes: trialNodes, maxDrop, allowWater, deadline: planDeadline,
-          mode: mode.name, openDoors, avoid, dimension: this.dimension || 'overworld'
+          mode: mode.name, openDoors, avoid, allowJump, sprint, dimension: this.dimension || 'overworld'
         });
         expanded += trial.expanded || 0;
         if (trial.ok) { chosen = { candidate, plan: trial }; break; }
@@ -608,6 +613,8 @@ class MockBot extends BotAdapter {
         mode: mode.name,
         openDoors,
         avoid,
+        allowJump,
+        sprint,
         dimension: this.dimension || 'overworld'
       });
       expanded += planned.expanded || 0;
@@ -622,7 +629,7 @@ class MockBot extends BotAdapter {
           const trial = await planRouteAsync({
             reader: scan, from: cursor, to: candidate.position, range: 0,
             maxNodes: trialNodes, maxDrop, allowWater, allowHazard, deadline: planDeadline,
-            mode: mode.name, openDoors, avoid, dimension: this.dimension || 'overworld'
+            mode: mode.name, openDoors, avoid, allowJump, sprint, dimension: this.dimension || 'overworld'
           });
           expanded += trial.expanded || 0;
           if (!trial.ok || (trial.path.length === 0
@@ -658,7 +665,7 @@ class MockBot extends BotAdapter {
             reader: scan, from: cursor, to: stand.position, range: 0,
             maxNodes: Math.max(1200, Math.floor(maxNodes / 2)),
             maxDrop, allowWater, allowHazard, deadline: planDeadline,
-            mode: mode.name, openDoors, avoid, dimension: this.dimension || 'overworld'
+            mode: mode.name, openDoors, avoid, allowJump, sprint, dimension: this.dimension || 'overworld'
           });
           expanded += trial.expanded || 0;
           if (!trial.ok || trial.path.length === 0) continue;

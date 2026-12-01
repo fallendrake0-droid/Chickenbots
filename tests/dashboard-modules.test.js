@@ -89,6 +89,7 @@ test('the inventory page surfaces the nearby-container pressure policy and last 
   assert.match(page, /nearbyRadius/, 'the card must show the real nearby search radius');
   assert.match(page, /triggerFreeSlots/, 'the card must show the early-organisation threshold');
   assert.match(page, /barrel or shulker box/, 'the copy must name the real container types');
+  assert.match(page, /overflow\.scan/, 'the card must report the bounded scan');
   assert.match(page, /Nearby \$\{lastOverflow\.nearbyContainer/, 'the last-result label must use the real nearby container');
   assert.match(page, /lastOverflow\.moved/, 'the card must show how many items moved');
 });
