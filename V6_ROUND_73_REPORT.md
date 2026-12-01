@@ -26,6 +26,8 @@
 - Command audit: **48/49 executed or help-audited, 0 failures** (`stop` remains intentionally skipped).
 - `scripts/bench-status.js --duration 4`: p50 **2 ms**, p95 **6 ms**, max **6 ms**, target 50 ms — local simulation only.
 - `node --check` clean on every edited backend module; browser modules checked as ES modules.
+- Local deterministic dashboard (`--simulate --port 3199`) returned HTTP 200 from `/api/state` with 5 inventory rows, `pressure.reason:'slot-ratio'` at 33/36, `overflow.strategy:'nearby-container'`, all four container names, `scan:{radius:8,ySpan:7,budgetMs:8,method:'findBlocks'}`, farming `state:'IDLE'`, and `navigation.policy.allowParkour:true`. This is a local HTTP check, not a browser or live server.
+- Pre-fix control on `86c9b9b`: the new pressure/parkour suite is **9 failures / 12**, the farm restore test fails (`activeFarm` absent), and both lease tests fail. The three passing parkour cases are the negative controls (ceiling rejection, unsafe landing, jumps disabled), which must pass on old code too.
 
 ## Not verified / open
 
