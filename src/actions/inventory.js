@@ -130,8 +130,8 @@ class InventoryManager {
       const crafted = await this.craftAt('furnace', 1);
       if (!crafted.ok) return { ok: false, error: `cannot craft a furnace: ${crafted.error}` };
     }
-    const site = this._freeChestSites(this.home, 6)[0];
-    if (!site) return { ok: false, error: 'no free site for a furnace near home' };
+    const site = this._freeChestSites(near, 6)[0];
+    if (!site) return { ok: false, error: 'no free site for a furnace near the bot' };
     const move = await this.bot.goTo(site, { range: 4, timeoutMs: 12000 });
     if (move && move.ok === false) return { ok: false, error: `cannot reach the furnace site: ${move.error}` };
     const placed = await this.bot.placeBlock(site, 'furnace');

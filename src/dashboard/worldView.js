@@ -779,6 +779,12 @@ async function worldSnapshot(services, query = {}) {
     }
   }
 
+  // A scan yields many times; the selected bot can disconnect, respawn or
+  // lose its position while the terrain job is in flight. Do not return that
+  // terrain as a LIVE frame for a bot that is no longer inspectable.
+  const afterScan = botAvailabilityError(bot);
+  if (afterScan) return errorResult(source, afterScan.code, afterScan.error, { bot: bot.name });
+
   const fleet = buildFleet(services, bot, center, radius, dimension);
   const entities = buildEntities(services, bot, center, radius, dimension);
   const fleetRevision = fnv(rawFleetParts(bots));

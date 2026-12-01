@@ -132,6 +132,25 @@ test('a requested unknown or offline bot is refused instead of silently substitu
   assert.equal(empty.code, 'NO_BOT');
 });
 
+test('a bot that disconnects during a yielding scan is reported offline, not live', async () => {
+  let reads = 0;
+  const bot = fakeBot('flapping', {
+    world: {
+      blockNameAt: () => {
+        reads += 1;
+        if (reads > 20) bot.connected = false;
+        return 'stone';
+      }
+    }
+  });
+  const services = { mode: 'live', bots: new Map([['flapping', bot]]), logger: { warn() {} } };
+  const snap = await worldSnapshot(services, { bot: 'flapping', radius: 8, height: 24 });
+  assert.ok(reads > 20, 'the scan must have started before the disconnect');
+  assert.equal(snap.ok, false);
+  assert.equal(snap.code, 'BOT_OFFLINE');
+  assert.equal(snap.columns, undefined);
+});
+
 test('a dead-but-present bot is dead, not offline and not replaced', async () => {
   const dead = fakeBot('dead', { health: 0, world: { blockNameAt: () => 'air' } });
   const alive = fakeBot('alive', { position: { x: 100, y: 70, z: 100 } });

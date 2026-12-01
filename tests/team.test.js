@@ -267,6 +267,31 @@ test('allocation refuses disconnected and dying bots', () => {
   assert.ok(scoreTaskForBot(task, { name: 'z', health: 2, food: 2, inventory: {} }).score < 0);
 });
 
+test('completed work feeds the scoring variety history instead of a dead field', () => {
+  const c = clock();
+  const coordinator = new TeamCoordinator({ autoPlan: false, now: c.now });
+  coordinator.enable();
+  const name = '01010100';
+  for (const botName of BOT_NAMES) {
+    coordinator.updateBot(botName, {
+      connected: true, spawned: true, health: 20, food: 20,
+      position: { x: 0, y: 64, z: 0 }, inventory: { bread: 5 },
+      equipment: { sword: 1, armor: 0 }, capabilities: ['mine']
+    });
+  }
+  const task = coordinator.board.addTask({ type: 'MINE_ORE', units: { target: 4 } }).task;
+  assert.equal(coordinator.assignTask(name, task.id).ok, true);
+  coordinator.clearAssignment(name, { completed: true });
+  const row = coordinator.getState().bots.find((bot) => bot.name === name);
+  assert.deepEqual(row.recentTaskTypes, ['MINE_ORE']);
+  const active = coordinator.activeBots().find((bot) => bot.name === name);
+  assert.deepEqual(active.recentTaskTypes, ['MINE_ORE'], 'the allocator must receive the history');
+  const other = coordinator.activeBots().find((bot) => bot.name === '11001100');
+  const scoreTask = { type: 'MINE_ORE', priority: 50, units: { target: 4 }, requires: {}, metadata: {} };
+  assert.ok(scoreTaskForBot(scoreTask, active).score < scoreTaskForBot(scoreTask, other).score,
+    'recently repeated work must score lower than fresh work');
+});
+
 test('resource ledger tracks real inventories, reserves and shortages', () => {
   const ledger = new ResourceLedger({ reserves: { oak_log: 128, iron_ingot: 32, food: 64 } });
   ledger.updateBotInventory('10101000', { oak_log: 100, iron_ingot: 8, bread: 10 });
@@ -581,6 +606,28 @@ test('a resolved emergency releases its rescuer for allocation again', () => {
   assert.equal(third.assignments.some((row) => row.bot === rescuer && row.taskId === task.id), true);
 });
 
+
+test('rescue scoring sees a busy bot\'s real assignment instead of null', () => {
+  const c = clock();
+  const coordinator = new TeamCoordinator({ autoPlan: false, now: c.now });
+  coordinator.enable();
+  const victim = '10101000';
+  const busy = '________';
+  for (const name of BOT_NAMES) {
+    coordinator.updateBot(name, {
+      connected: true, spawned: true, health: name === victim ? 4 : 20, food: 20,
+      position: { x: name === victim ? 0 : 10, y: 64, z: 0 },
+      inventory: { bread: 5, iron_sword: 1 }, equipment: { sword: 3, armor: 4 },
+      threats: 0, capabilities: ['mine']
+    });
+  }
+  const task = coordinator.board.addTask({ type: 'FIND_SITE', label: 'busy work', units: { target: 1 } }).task;
+  assert.equal(coordinator.assignTask(busy, task.id).ok, true);
+  const summary = coordinator.tick();
+  assert.ok(summary.rescues.length >= 1, JSON.stringify(summary));
+  assert.ok(!summary.rescues.some((row) => row.responder === busy),
+    'a bot already holding work should not win an otherwise equal rescue race');
+});
 
 test('a disconnected victim\'s emergency expires and frees its rescuer', () => {
   const c = clock(1000000);

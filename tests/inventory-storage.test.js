@@ -168,3 +168,31 @@ test('a thrown withdraw closes the container window instead of leaking it', asyn
   );
   assert.equal(closed, 1, 'the window must be closed even when withdraw throws');
 });
+
+test('furnace placement uses the bot position when no home is configured', async () => {
+  const placed = [];
+  const world = {
+    blockNameAt(x, y, z) {
+      if (y === 63) return 'stone';
+      if (placed.some((pos) => pos.x === x && pos.y === y && pos.z === z)) return 'furnace';
+      return 'air';
+    }
+  };
+  const bot = {
+    name: '10101000',
+    ready: true,
+    position: { x: 0, y: 64, z: 0 },
+    inventory: { furnace: 1 },
+    world,
+    countItem(name) { return this.inventory[name] || 0; },
+    getBlock(pos) { return { name: world.blockNameAt(pos.x, pos.y, pos.z) }; },
+    goTo: async () => ({ ok: true }),
+    placeBlock: async (pos) => { placed.push({ ...pos }); return { ok: true }; }
+  };
+  const inventory = new InventoryManager({ bot, home: null });
+  const result = await inventory.ensureFurnace();
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.placed, true);
+  assert.equal(placed.length, 1, 'the furnace must be placed at the chosen free site');
+  assert.equal(world.blockNameAt(placed[0].x, placed[0].y, placed[0].z), 'furnace');
+});

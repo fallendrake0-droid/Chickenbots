@@ -68,6 +68,10 @@ class TeamCoordinator {
     this.assignments = new Map();
     this.rescues = new Map();
     this.roles = new Map();
+    // Bounded recent-work history per bot. The allocator's variety penalty
+    // reads this field, but nothing populated it before, so the penalty was
+    // dead and the same bot could keep drawing the same task type.
+    this.recentTaskTypes = new Map();
     this.formation = config.team.formation;
     this.autoPlan = autoPlan;
     // Consecutive failed plans, not the number of plans ever created. Counting
@@ -227,6 +231,8 @@ class TeamCoordinator {
       this.board.release(task.id, name, reason);
       this.comms.send('TASK_RELEASED', name, { taskId: task.id, reason });
     }
+    const existing = this.assignments.get(name);
+    if (existing) this._rememberRecentTask(name, existing.type);
     this.assignments.delete(name);
     this.rescues.delete(name);
     // The published role must match the cleared work. Leaving MINER/RESCUER
@@ -236,8 +242,34 @@ class TeamCoordinator {
     this.ledger.releaseOwner(name);
   }
 
+  /**
+   * Allocation and rescue scoring run on coordinator state, while the current
+   * assignment lives in `this.assignments`. Copy the real task id into the
+   * state used by those scorers; otherwise every state reports
+   * `currentTaskId: null` and the "already busy" penalties never apply.
+   */
+  _stateForScoring(state) {
+    const assignment = state && state.name ? this.assignments.get(state.name) : null;
+    const recent = state && state.name ? this.recentTaskTypes.get(state.name) : null;
+    return {
+      ...state,
+      currentTaskId: assignment ? assignment.taskId : (state.currentTaskId || null),
+      recentTaskTypes: recent ? recent.slice() : (Array.isArray(state.recentTaskTypes) ? state.recentTaskTypes : [])
+    };
+  }
+
+  _rememberRecentTask(name, type) {
+    if (!name || !type) return;
+    const list = this.recentTaskTypes.get(name) || [];
+    list.push(type);
+    while (list.length > 8) list.shift();
+    this.recentTaskTypes.set(name, list);
+  }
+
   activeBots() {
-    return [...this.botStates.values()].filter((s) => s.connected !== false && s.spawned !== false && s.authenticated !== false && s.ready !== false && (s.health === undefined || s.health > 0));
+    return [...this.botStates.values()]
+      .filter((s) => s.connected !== false && s.spawned !== false && s.authenticated !== false && s.ready !== false && (s.health === undefined || s.health > 0))
+      .map((state) => this._stateForScoring(state));
   }
 
   /** Release a bot's current work without marking the whole bot offline. */
@@ -249,6 +281,7 @@ class TeamCoordinator {
       this.board.release(task.id, name, reason);
       this.comms.send('TASK_RELEASED', name, { taskId: task.id, reason });
     }
+    this._rememberRecentTask(name, assignment.type);
     this.assignments.delete(name);
     this.roles.set(name, 'IDLE');
     return { ok: true, released: true, taskId: assignment.taskId, reason };
@@ -289,6 +322,7 @@ class TeamCoordinator {
 
   clearAssignment(name, { completed = false } = {}) {
     const assignment = this.assignments.get(name);
+    if (assignment) this._rememberRecentTask(name, assignment.type);
     this.assignments.delete(name);
     this.roles.set(name, 'IDLE');
     if (assignment && completed) {
@@ -415,7 +449,7 @@ class TeamCoordinator {
     summary.expired = this.board.expire(now);
 
     // 2. Detect and triage emergencies.
-    const states = [...this.botStates.values()];
+    const states = [...this.botStates.values()].map((state) => this._stateForScoring(state));
     for (const state of states) {
       if (state.connected === false) continue;
       const created = this.emergencies.report(state);
@@ -529,6 +563,7 @@ class TeamCoordinator {
       // by this bot so the next allocation step can re-claim or replace it.
       const owned = task && ['CLAIMED', 'ACTIVE'].includes(task.status) && task.claimedBy === name;
       if (terminal || !owned) {
+        this._rememberRecentTask(name, assignment.type);
         this.assignments.delete(name);
         this.roles.set(name, 'IDLE');
         summary.released = summary.released || [];
@@ -672,6 +707,7 @@ class TeamCoordinator {
         // The allocator and rescue scorer read this field. It was declared on
         // the adapter but never populated, so both penalties were dead.
         currentTaskId: (this.assignments.get(name) && this.assignments.get(name).taskId) || null,
+        recentTaskTypes: (this.recentTaskTypes.get(name) || []).slice(),
         assignment: this.assignments.get(name) || null,
         rescue: this.rescues.get(name) || null,
         task: this.assignments.get(name) ? this.assignments.get(name).label : null,
