@@ -981,10 +981,10 @@ class BotActions {
     const position = this.bot.position;
     const home = this.home;
     if (!position || !home) return null;
-    const dx = position.x - home.x;
-    const dz = position.z - home.z;
-    const horizontal = Math.sqrt(dx * dx + dz * dz);
-    if (position.y >= Number(home.y) - 6 && horizontal <= 64) return null;
+    // Only an underground bot needs to come up. A surface farmer whose farm is
+    // more than 64 blocks from home used to be sent home here on every empty
+    // scan, which is exactly how the fleet abandoned a working farm.
+    if (position.y >= Number(home.y) - 6) return null;
     const move = await this.bot.goTo(home, { range: 3, timeoutMs: 20000 });
     return {
       pending: true,

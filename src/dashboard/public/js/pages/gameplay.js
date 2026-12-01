@@ -1123,7 +1123,7 @@ export const farmingPage = {
     return `
       <div class="page">
         ${pageHeader({
-          eyebrow: 'Gameplay', title: 'Farming', description: 'Crop plots, seed stocks and animal counts reported by the farming action, per bot.',
+          eyebrow: 'Gameplay', title: 'Farming', description: 'Crop plots, seed stocks and animal counts reported by the farming action, per bot. Farm work stays local: a surface farmer extends the existing plot instead of walking home.',
           actions: `<button class="button button--primary" type="button" data-fleet-command="farm">${icon('sprout')} Harvest all</button><button class="button" type="button" data-fleet-command="farm plant wheat 16">${icon('leaf')} Plant wheat</button><button class="button" type="button" data-fleet-command="farm maintain">${icon('refresh')} Maintain farms</button>`
         })}
         <div class="grid grid--stats">
@@ -1142,6 +1142,7 @@ export const farmingPage = {
                 <span>${icon('leaf')} ${num(row.cropCount)} crop blocks</span>
                 <span>${icon('heart')} ${num(row.animals)} animals</span>
                 <span>${icon('map')} ${num((row.farms || []).length)} farms</span>
+                <span>${icon('flag')} anchor ${row.plot && row.plot.origin ? `${row.plot.origin.x}, ${row.plot.origin.y}, ${row.plot.origin.z}` : '—'}</span>
                 <span>${icon('package')} ${num(sum(row.seeds || [], (seed) => seed.count))} seeds</span>
               </div>
               <div class="divider"></div>
@@ -1152,7 +1153,7 @@ export const farmingPage = {
             </div>
           </section>`).join('') : `<div class="card">${emptyState('No farming status', 'The farming action has not reported yet.', 'sprout')}</div>`}
         </div>
-        <div class="callout callout--info">${icon('info')}<div>Farm plots and animal counts are discovered by live world scans; the dashboard does not invent fixed plots.</div></div>
+        <div class="callout callout--info">${icon('info')}<div><strong>Farm stay policy.</strong> An empty harvest, immature crops or a local planting attempt never sends a surface farmer home. The bot keeps working from its anchor and only walks back when it is genuinely underground; the dashboard shows the remembered anchor so a moved plot is visible.</div></div>
       </div>`;
   }
 };

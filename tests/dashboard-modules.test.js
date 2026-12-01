@@ -89,3 +89,10 @@ test('the inventory page surfaces the nearby double-chest overflow policy and la
   assert.match(page, /Nearby double chest/, 'the last-result label must distinguish nearby from home');
   assert.match(page, /lastOverflow\.moved/, 'the card must show how many items moved');
 });
+
+test('the farming page explains the stay-at-farm policy and shows the plot anchor', () => {
+  const page = fs.readFileSync(path.join(ROOT, 'pages', 'gameplay.js'), 'utf8');
+  assert.match(page, /Farm stay policy/, 'the farming page must explain that farm work stays local');
+  assert.match(page, /row\.plot && row\.plot\.origin/, 'the farming card must show the remembered farm anchor');
+  assert.match(page, /never sends a surface farmer home/i, 'the copy must describe the relocation fix');
+});

@@ -123,6 +123,94 @@ test('builds a tilled and watered plot, plants verified crops and keeps harvesti
   assert.ok(bot.countItem('wheat') >= 18);
 });
 
+test('a farmer standing on a far plot plants locally instead of walking home', async () => {
+  const world = new MockWorld({ flat: true });
+  const home = { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 };
+  const farm = { x: 40, y: home.y, z: 40 };
+  world.setBlock({ x: farm.x, y: farm.y - 1, z: farm.z }, 'farmland', { moisture: 7 });
+  const bot = new MockBot({ name: '00110000', world, inventory: { wheat_seeds: 4 }, position: farm });
+  const farming = new FarmingController({ bot, home });
+
+  const planted = await farming.plantCrops({ crop: 'wheat', count: 1 });
+
+  assert.equal(planted.ok, true, JSON.stringify(planted));
+  assert.equal(planted.planted, 1);
+  assert.equal(world.getBlock({ x: farm.x, y: farm.y, z: farm.z }).name, 'wheat');
+  assert.ok(Math.hypot(bot.position.x - farm.x, bot.position.z - farm.z) < 4, 'the bot must not abandon the far plot for home');
+});
+
+test('a full far plot is extended next to the farm, not next to home', async () => {
+  const world = new MockWorld({ flat: true });
+  const home = { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 };
+  const farm = { x: 40, y: home.y, z: 40 };
+  // The flat fixture is sandy; make a clear grassy plot area around the farm.
+  for (let x = farm.x - 12; x <= farm.x + 12; x++) {
+    for (let z = farm.z - 12; z <= farm.z + 12; z++) {
+      world.setBlock({ x, y: farm.y - 1, z }, 'grass_block');
+      world.setBlock({ x, y: farm.y, z }, 'air');
+      world.setBlock({ x, y: farm.y + 1, z }, 'air');
+    }
+  }
+  for (let x = farm.x - 1; x <= farm.x + 1; x++) {
+    for (let z = farm.z - 1; z <= farm.z + 1; z++) {
+      world.setBlock({ x, y: farm.y - 1, z }, 'farmland', { moisture: 7 });
+      world.setBlock({ x, y: farm.y, z }, 'wheat', { age: 0 });
+    }
+  }
+  const bot = new MockBot({
+    name: '00110000', world, position: farm,
+    inventory: { wheat_seeds: 20, wooden_hoe: 1, water_bucket: 2 }
+  });
+  const farming = new FarmingController({ bot, home });
+
+  const planted = await farming.plantCrops({ crop: 'wheat', count: 9 });
+
+  assert.equal(planted.ok, true, JSON.stringify(planted));
+  assert.equal(planted.planted, 9);
+  assert.ok(Math.hypot(bot.position.x - farm.x, bot.position.z - farm.z) < 16, 'the extension must stay at the farm');
+  assert.ok(Math.hypot(bot.position.x - home.x, bot.position.z - home.z) > 16, 'the bot must not prepare the extension near home');
+});
+
+test('a farmer away from home returns to the remembered plot instead of starting a new farm', async () => {
+  const world = new MockWorld({ flat: true });
+  const home = { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 };
+  const plot = { x: 48, y: home.y, z: 48 };
+  world.setBlock({ x: plot.x, y: plot.y - 1, z: plot.z }, 'farmland', { moisture: 7 });
+  const bot = new MockBot({
+    name: '00110000', world, position: { x: 80, y: home.y, z: 80 },
+    inventory: { wheat_seeds: 4, wooden_hoe: 1 }
+  });
+  const farming = new FarmingController({ bot, home });
+  farming.lastPlot = {
+    layout: 'plot', origin: { x: plot.x - 1, y: plot.y - 1, z: plot.z - 1 },
+    cells: [{ x: plot.x, y: plot.y - 1, z: plot.z }]
+  };
+
+  const planted = await farming.plantCrops({ crop: 'wheat', count: 1 });
+
+  assert.equal(planted.ok, true, JSON.stringify(planted));
+  assert.equal(planted.planted, 1);
+  assert.ok(Math.hypot(bot.position.x - plot.x, bot.position.z - plot.z) < 4, 'the bot must return to the remembered plot');
+  assert.ok(Math.hypot(bot.position.x - home.x, bot.position.z - home.z) > 8, 'the bot must not start a plot beside home');
+});
+
+test('an empty surface farm scan does not send the farmer home from a far plot', async () => {
+  const world = new MockWorld({ flat: true });
+  const home = { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 };
+  const farm = { x: 80, y: home.y, z: 80 };
+  const bot = new MockBot({ name: '00110000', world, inventory: {}, position: farm });
+  const actions = new BotActions({ bot, taskBoard: new TaskBoard({ now: () => 1000 }), home });
+
+  const result = await actions.performTask({
+    id: 'farm-stay', type: 'FARM_CROP', params: { crop: 'wheat', count: 4 },
+    units: { target: 4, current: 0 }
+  });
+
+  assert.equal(result.pending, true);
+  assert.notEqual(result.relocated, true);
+  assert.ok(Math.hypot(bot.position.x - farm.x, bot.position.z - farm.z) < 2, 'a surface farmer must stay at the farm');
+});
+
 test('planting is honest when there is no hoe, no seed or no soil', async () => {
   const { bot } = worldBot({ inventory: { wheat_seeds: 3 } });
   const farming = new FarmingController({ bot, home: { ...bot.position } });

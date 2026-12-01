@@ -640,7 +640,10 @@ class FarmingController {
     const baseY = Math.floor(origin.y) - 1;
     const half = Math.floor(side / 2);
     const anchors = [];
-    const centre = this.home || origin;
+    // Anchor a new plot at the farmer's farm origin. Using home here re-searched
+    // the ground around home even when plantCrops had deliberately chosen a
+    // farm far away, so the bot walked home to prepare a second plot.
+    const centre = origin || this.home;
     for (let r = Math.max(3, side); r <= radius; r += 2) {
       for (let dz = -r; dz <= r; dz += 2) {
         for (let dx = -r; dx <= r; dx += 2) {
@@ -840,9 +843,30 @@ class FarmingController {
     const results = [];
     let planted = 0;
     let origin = this.home || this.bot.position;
-    if (this.home && distance(this.home, this.bot.position) > Math.max(8, radius / 2)) {
-      const back = await this.bot.goTo(this.home, { range: 3, timeoutMs: 20000 });
-      if (!back || back.ok !== false) origin = { ...this.bot.position };
+    if (this.home && this.bot.position && distance(this.home, this.bot.position) > Math.max(8, radius / 2)) {
+      // A farmer already standing on a plot must not be sent home to start a
+      // second one. Check for local soil or standing crops first; only walk
+      // home when there is genuinely no farm at the current position. The
+      // local scans are bounded like every other planting preparation.
+      const localRadius = Math.min(radius, 12);
+      const localSoil = this._localSoil(this.bot.position, localRadius, 24, { budgetMs: FARM_SCAN_BUDGET_MS })
+        .filter((cell) => cell.soil === 'farmland');
+      const localCrops = localSoil.length
+        ? []
+        : this.scanCrops({ radius: localRadius, budgetMs: FARM_SCAN_BUDGET_MS });
+      if (localSoil.length || localCrops.length) {
+        origin = { ...this.bot.position };
+      } else if (this.lastPlot && Array.isArray(this.lastPlot.cells) && this.lastPlot.cells.length) {
+        // The controller remembers the plot it prepared. Return to that plot
+        // rather than opening a new farm wherever the bot happens to be.
+        const centre = this.lastPlot.cells[Math.floor(this.lastPlot.cells.length / 2)];
+        const target = { x: centre.x, y: centre.y + 1, z: centre.z };
+        const backToPlot = await this.bot.goTo(target, { range: 3, timeoutMs: 20000 });
+        if (!backToPlot || backToPlot.ok !== false) origin = target;
+      } else {
+        const back = await this.bot.goTo(this.home, { range: 3, timeoutMs: 20000 });
+        if (!back || back.ok !== false) origin = { ...this.bot.position };
+      }
     }
 
     // First use real, already-tilled farmland instead of building a new plot.
