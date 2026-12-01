@@ -43,6 +43,9 @@
   retention on owner release (`67.1`–`67.3`).
 - Round 68: lease renewal on re-claim, terminal progress protection and lock
   waiter cleanup (`68.1`–`68.3`).
+- Round 69: mid-scan Live World disconnect reporting, real `currentTaskId` for
+  rescue/allocation scoring, bounded task-type variety history and furnace
+  placement from the bot position (`69.1`–`69.4`).
 - Any further V6.x bug fixes accepted before the release gate.
 - Live World dashboard work already committed after `v6.1.0` must be described
   honestly in the release notes; it is dashboard integration work, not live

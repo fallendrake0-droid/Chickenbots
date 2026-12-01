@@ -78,10 +78,21 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
   completed, failed or cancelled task.
 - Expiring a contended lock now removes its wait-table entry, so unique lock
   names cannot accumulate waiter state for the process lifetime.
+- Live World rejects a snapshot when the selected bot disconnects, loses its
+  position or stops being ready during the yielding terrain scan, instead of
+  returning stale terrain as a live frame.
+- Team rescue and allocation scoring now receive the coordinator's real
+  `currentTaskId`, so an already-busy bot no longer wins an otherwise equal
+  rescue race.
+- The allocator's repeated-task-type variety penalty now works: the coordinator
+  keeps a bounded per-bot history of released/completed task types and exposes
+  it to scoring and the dashboard.
+- Furnace placement uses the bot's current position when no home is configured,
+  instead of discarding the fallback and reporting no free site near home.
 
 ### Verification
 
-- Full suite **714/714**; see `V6_ROUND_68_REPORT.md` for the measured gates.
+- Full suite **718/718**; see `V6_ROUND_69_REPORT.md` for the measured gates.
 - No live Paper server and no browser engine were available. Dashboard evidence
   remains local HTTP plus DOM-free module harness.
 

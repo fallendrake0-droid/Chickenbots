@@ -691,3 +691,18 @@ Paper server and no browser engine were available.
 Remaining observations: `BUG-27-10` (live event-loop blocking), fleet combat
 target leasing, container serialisation, browser E2E and live Paper acceptance
 remain open.
+
+## Round 69 — mid-scan disconnects, busy-bot rescue scoring, variety history and furnace placement
+
+**Starting head:** `da1bec2`
+**Version:** `6.1.0` unchanged; post-release hardening, not a release claim.
+**Evidence boundary:** unit tests, failure injection and deterministic simulation only. No live Paper server and no browser engine were available.
+
+| # | Sev | Component | Symptom / reproduction | Root cause | Fix | Regression |
+|---|-----|-----------|------------------------|------------|-----|------------|
+| 69.1 | P2 | Live World snapshot | A selected bot disconnects after the yielding terrain scan has begun. The scan finishes and `/api/world` returns `ok:true` with `LIVE` freshness for an offline bot. | Availability was checked before the asynchronous scan only; there was no post-scan re-check. | Re-check `botAvailabilityError()` after the terrain job and return the explicit offline/not-ready/no-position error. | `tests/world-view.test.js` — disconnect after 20 block reads returns `BOT_OFFLINE` and no columns. |
+| 69.2 | P2 | Team rescue scoring | A busy bot wins an otherwise equal rescue race despite the `currentTaskId` penalty. | `getState()` synthesised `currentTaskId`, but `activeBots()` and the tick's emergency state passed raw `botStates` with a null field. | `_stateForScoring()` injects the real assignment id into `activeBots()` and emergency tick state. | `tests/team.test.js` — an assigned bot at equal health/distance is not chosen as the rescue responder. |
+| 69.3 | P3 | Team variety history | The allocator's repeated-task-type penalty never fires; `recentTaskTypes` stays empty. | No coordinator code populated the adapter-declared field. | Maintain a bounded eight-entry per-bot history on assignment release/completion/disconnect/reconciliation and expose it in the scoring view and `getState()`. | `tests/team.test.js` — completed `MINE_ORE` work appears in the scoring state and scores lower for another `MINE_ORE` task. |
+| 69.4 | P3 | Furnace placement | `ensureFurnace()` with no `home` but a valid bot position reports no free site, even though the area around the bot is usable. | The search used `this.home || this.bot.position`, but placement used `this.home` directly. | Use the same `near` origin for site selection. | `tests/inventory-storage.test.js` — no-home bot places and verifies a furnace near its position. |
+
+Remaining observations: `BUG-27-10` (live event-loop blocking), fleet combat target leasing, container serialisation, browser E2E and live Paper acceptance remain open. The first full-suite run after the changes reported one uncaptured transient failure (717/718); two subsequent full runs and `npm run validate` passed 718/718.
