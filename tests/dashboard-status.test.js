@@ -88,6 +88,22 @@ test('a cold snapshot contains no null controller rows for the browser to derefe
   }
 });
 
+test('the warmed inventory snapshot exposes the nearby double-chest policy for the website', async () => {
+  const runtime = await createRuntime({ simulate: true, dashboard: false });
+  try {
+    await runtime._warmStatusCaches();
+    const snapshot = statusSnapshot(runtime.services);
+    assert.equal(snapshot.inventory.bots.length, 5);
+    for (const row of snapshot.inventory.bots) {
+      assert.equal(row.overflow.strategy, 'nearby-double-chest');
+      assert.equal(row.overflow.nearbyRadius, 8);
+      assert.equal(row.overflow.last, null, 'no overflow run has happened yet');
+    }
+  } finally {
+    await runtime.shutdown('test');
+  }
+});
+
 test('the snapshot never reports a kicked or failed bot as online', async () => {
   const runtime = await createRuntime({ simulate: true, dashboard: false });
   try {

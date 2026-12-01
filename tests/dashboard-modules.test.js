@@ -79,3 +79,13 @@ test('the renderer imports shared geometry instead of keeping a duplicate copy',
   assert.doesNotMatch(viewer, /function pushVertex\(/, 'vertex packing must live in viewerGeometry only');
   assert.doesNotMatch(viewer, /function rebuildTerrain\(\) \{\s*const palette = paletteMap/, 'terrain building must live in viewerGeometry only');
 });
+
+test('the inventory page surfaces the nearby double-chest overflow policy and last result', () => {
+  const page = fs.readFileSync(path.join(ROOT, 'pages', 'gameplay.js'), 'utf8');
+  const view = fs.readFileSync(path.join(ROOT, 'pages', 'inventoryView.js'), 'utf8');
+  assert.match(view, /overflow:\s*\(inv && inv\.overflow\)/, 'inventorySummary must expose the overflow status');
+  assert.match(page, /Overflow storage/, 'the inventory page must show an overflow card');
+  assert.match(page, /nearbyRadius/, 'the card must show the real nearby search radius');
+  assert.match(page, /Nearby double chest/, 'the last-result label must distinguish nearby from home');
+  assert.match(page, /lastOverflow\.moved/, 'the card must show how many items moved');
+});

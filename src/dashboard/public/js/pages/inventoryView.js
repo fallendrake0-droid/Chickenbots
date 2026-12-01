@@ -21,6 +21,7 @@ export function inventorySummary(name) {
     blocks: (inv && inv.blocks) || 0,
     tools: (inv && inv.tools) || [],
     reserves: (inv && inv.reserves) || null,
+    overflow: (inv && inv.overflow) || null,
     full: Boolean(inv && inv.full)
   };
 }

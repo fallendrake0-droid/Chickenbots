@@ -216,6 +216,11 @@ export const inventoryPage = {
     if (!name) return `<div class="page">${emptyState('No bots', 'The runtime has not reported a roster.', 'package')}</div>`;
     const summary = inventorySummary(name);
     const data = ledger();
+    const overflow = summary.overflow || null;
+    const lastOverflow = (overflow && overflow.last) || null;
+    const overflowTag = lastOverflow
+      ? (lastOverflow.nearbyChest ? 'NEARBY' : lastOverflow.doubleChest ? 'HOME' : 'FALLBACK')
+      : 'READY';
     return `
       <div class="page">
         ${pageHeader({
@@ -236,6 +241,23 @@ export const inventoryPage = {
             <div class="card-body">${inventoryPanel(name)}</div>
           </section>
           <aside class="stack gap-4">
+            <section class="card">
+              <div class="card-header"><div class="card-title">${icon('box')} Overflow storage</div>${badge(overflowTag, lastOverflow && lastOverflow.ok === false ? 'warn' : 'ok')}</div>
+              <div class="card-body">
+                <div class="callout callout--info">${icon('info')}<div>When this bot's inventory fills during resource work, it deposits surplus into a real double chest within <strong>${num(overflow ? overflow.nearbyRadius : 8)} blocks</strong>, then returns to work. If no nearby double chest is usable, the home double-chest path is the fallback.</div></div>
+                <div class="meta-list" style="margin-top:12px">
+                  <span>${icon('refresh')} ${num(overflow ? overflow.runs : 0)} runs</span>
+                  <span>${icon('trash')} ${num(overflow ? overflow.dropped : 0)} sacrificial drops</span>
+                </div>
+                ${lastOverflow ? `<div class="divider"></div>${kvRows([
+                  ['Last run', timeAgo(lastOverflow.at)],
+                  ['Storage', lastOverflow.nearbyChest ? 'Nearby double chest' : lastOverflow.doubleChest ? 'Home double chest' : 'Single/fallback'],
+                  ['Moved', `${num(lastOverflow.moved)} items${lastOverflow.verified ? ' · verified' : ''}`],
+                  ['Resumed', lastOverflow.resumed ? 'Work site' : 'Not resumed'],
+                  ...(lastOverflow.error ? [['Error', lastOverflow.error]] : [])
+                ])}` : emptyState('No overflow run yet', 'The next full resource trip will record its nearby/home storage result here.', 'box')}
+              </div>
+            </section>
             <section class="card">
               <div class="card-header"><div class="card-title">${icon('shield')} Protected items</div></div>
               <div class="card-body">

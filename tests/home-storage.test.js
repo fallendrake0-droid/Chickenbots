@@ -114,6 +114,22 @@ test('a full bot stores surplus in a nearby double chest before walking home', a
   assert.equal(contents.cobblestone, 64 * 27);
   assert.equal(contents.dirt, 64 * 4);
   assert.ok(Math.hypot(bot.position.x - work.x, bot.position.z - work.z) < 4, 'bot resumes at the work site');
+
+  // The dashboard reads this bounded summary from the inventory status; the
+  // full report contains live item maps and must not be serialised per poll.
+  const status = inventory.status();
+  assert.equal(status.overflow.strategy, 'nearby-double-chest');
+  assert.equal(status.overflow.nearbyRadius, 8);
+  assert.equal(status.overflow.runs, 1);
+  assert.equal(status.overflow.last.nearbyChest, true);
+  assert.equal(status.overflow.last.doubleChest, true);
+  assert.equal(status.overflow.last.moved, 64 * 27 + 64 * 4 + 16);
+  assert.equal(status.overflow.last.verified, true);
+  assert.equal(status.overflow.last.resumed, true);
+  assert.match(status.overflow.last.storage.id, /^warehouse:nearby:/);
+  assert.equal(status.overflow.last.storage.position.x, pair[0].x);
+  assert.equal(status.overflow.last.storage.position.y, pair[0].y);
+  assert.equal(status.overflow.last.storage.position.z, pair[0].z);
 });
 
 test('an overflow run before a resource task keeps the assignment and resumes it next tick', async () => {

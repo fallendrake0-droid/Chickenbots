@@ -44,6 +44,7 @@ class InventoryManager {
     this.containerLeases = containerLeases || sharedContainerLeases;
     this.containerLeaseTimeoutMs = Math.max(100, Number(containerLeaseTimeoutMs) || CONTAINER_LEASE_TIMEOUT_MS);
     this.stats = { deposited: 0, withdrawn: 0, shared: 0, crafted: 0, junkDropped: 0, overflowRuns: 0, overflowDropped: 0 };
+    this.lastOverflow = null;
   }
 
   snapshot() {
@@ -61,7 +62,14 @@ class InventoryManager {
       food: items.filter((i) => FOODS[i.name]).reduce((s, i) => s + i.count, 0),
       tools: items.filter((i) => ['pickaxe', 'axe', 'shovel', 'sword', 'hoe'].includes(i.category)),
       blocks: items.filter((i) => i.category === 'block').reduce((s, i) => s + i.count, 0),
-      full: this.bot.isInventoryFull ? this.bot.isInventoryFull() : false
+      full: this.bot.isInventoryFull ? this.bot.isInventoryFull() : false,
+      overflow: {
+        strategy: 'nearby-double-chest',
+        nearbyRadius: NEARBY_STORAGE_RADIUS,
+        runs: this.stats.overflowRuns,
+        dropped: this.stats.overflowDropped,
+        last: this.lastOverflow
+      }
     };
   }
 
@@ -632,6 +640,31 @@ class InventoryManager {
     return { ok: true, dropped: { item: pick[0], count: 1 } };
   }
 
+  /** A bounded, dashboard-safe summary. The full report contains live item
+   * maps and window contents; those must not be serialised on every poll. */
+  _overflowSummary(report) {
+    const deposit = report.deposit || null;
+    return {
+      at: Date.now(),
+      reason: report.reason || null,
+      ok: Boolean(report.ok),
+      nearbyChest: Boolean(report.nearbyChest),
+      doubleChest: Boolean(report.doubleChest),
+      crafted: (report.crafted || []).length,
+      placed: (report.placed || []).length,
+      dropped: (report.dropped || []).length,
+      moved: Number(deposit && deposit.moved) || 0,
+      verified: Boolean(deposit && deposit.verified),
+      resumed: Boolean(report.resumed),
+      storage: report.storage ? {
+        id: report.storage.id || null,
+        position: report.storage.positions && report.storage.positions[0] ? { ...report.storage.positions[0] } : null,
+        capacity: report.storage.capacity || null
+      } : null,
+      error: report.error ? String(report.error) : null
+    };
+  }
+
   _registerHomeStorage(positions, contents, { label = 'home overflow', idPrefix = 'warehouse:home' } = {}) {
     if (!this.ledger || !positions.length) return null;
     const canonical = [...positions].sort((a, b) => (a.x - b.x) || (a.z - b.z))[0];
@@ -693,13 +726,20 @@ class InventoryManager {
   }
 
   /**
-   * The requested survival behaviour: when a resource task fills the bot, walk
-   * home, place a real double chest beside the spawn point (crafting the chests
+   * The requested survival behaviour: when a resource task fills the bot, use a
+   * real nearby double chest first; otherwise walk home and place one beside the
+   * spawn point (crafting the chests
    * from logs/planks when necessary), deposit everything except tools/gear/
    * food/light, then return to the work site. The caller keeps its assignment;
    * this method never touches the task board.
    */
-  async makeRoomAtHome({ home = this.home, resumeAt = null, reason = 'inventory full' } = {}) {
+  async makeRoomAtHome(options = {}) {
+    const report = await this._makeRoomAtHome(options);
+    if (report && report.attempted) this.lastOverflow = this._overflowSummary(report);
+    return report;
+  }
+
+  async _makeRoomAtHome({ home = this.home, resumeAt = null, reason = 'inventory full' } = {}) {
     const usage = this.slots();
     if (usage.used < usage.capacity) {
       return { attempted: false, ok: true, reason: 'inventory not full', slots: usage };
