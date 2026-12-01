@@ -24,12 +24,13 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
   the real container, capacity and every attempt, and uses a time-budgeted
   scanner instead of a private triple loop. Container leases carry a
   per-acquisition token so a stale connection cannot release a replacement
-  lease. Excavation uses the same pressure predicate. See
+  lease, and a disconnect sweep hands its leases to waiting bots immediately. Excavation uses the same pressure predicate. See
   `V6_ROUND_73_REPORT.md`.
 - Farming has an explicit state (`SCANNING`, `PLANTING`, `MAINTENANCE`,
   `WAITING_FOR_GROWTH`, `IDLE`, `FAILED`) and restores the prepared plot and
   boundary from team memory after a reconnect. The Farming page shows the state,
-  anchor and boundary.
+  anchor, boundary and restored badge; the Team page has a Storage logistics
+  card for per-bot pressure and the real container used.
 - The deterministic planner can jump a bounded one- or two-block gap when the
   take-off has headroom, the gap is clear and the landing is standable. Parkour
   is reported in route diagnostics and enabled for Mineflayer via

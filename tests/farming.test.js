@@ -150,6 +150,7 @@ test('a prepared farm is restored from team memory with a bounded active anchor'
   assert.ok(status.activeFarm, 'status must expose the active farm anchor');
   assert.deepEqual(status.activeFarm.origin, saved.origin);
   assert.equal(status.activeFarm.cells, saved.cells.length);
+  assert.equal(status.activeFarm.restored, true, 'the dashboard can distinguish a restored plot');
   assert.ok(status.activeFarm.boundary, 'the dashboard anchor includes a real bounding box');
   assert.equal(typeof status.state, 'string');
 });
@@ -254,10 +255,19 @@ test('planting is honest when there is no hoe, no seed or no soil', async () => 
   const sandy = new MockWorld({ flat: true });
   const sandY = sandy.surfaceY(0, 0) + 1;
   const sandBot = new MockBot({ name: '00110000', world: sandy, inventory: { wheat_seeds: 4, wooden_hoe: 1, water_bucket: 1 }, position: { x: 0, y: sandY, z: 0 } });
-  const noSoil = await new FarmingController({ bot: sandBot, home: { ...sandBot.position } }).plantCrops({ crop: 'wheat', count: 4 });
+  const facts = new Map();
+  const memory = {
+    getFact: (key, fallback = null) => (facts.has(key) ? facts.get(key) : fallback),
+    setFact: (key, value) => { facts.set(key, value); return value; }
+  };
+  const sandFarm = new FarmingController({ bot: sandBot, home: { ...sandBot.position }, memory });
+  const noSoil = await sandFarm.plantCrops({ crop: 'wheat', count: 4 });
   assert.equal(noSoil.ok, false);
   assert.equal(noSoil.planted, 0);
   assert.match(noSoil.error, /ground|soil|farmland/i);
+  assert.equal(sandFarm.farmState, 'FAILED', 'a failed plot must be a state, not a silent PLANTING');
+  assert.equal(facts.has('farm_plot'), false, 'a plot with no usable farmland must not become the remembered farm');
+  assert.equal(sandFarm.lastPlot, null);
 
   const { bot: noSeed } = worldBot({ inventory: { wooden_hoe: 1, water_bucket: 1 } });
   const noSeedFarming = new FarmingController({ bot: noSeed, home: { ...noSeed.position } });

@@ -1569,6 +1569,13 @@ class TeamRuntime {
    */
   _releaseBotLeases(name) {
     if (this.reservations) this.reservations.releaseOwner(name);
+    // Container leases live on the inventory manager and are shared across
+    // the process. A disconnected holder must not pin a chest until its TTL.
+    const leaseActions = this.actions && typeof this.actions.get === 'function' ? this.actions.get(name) : null;
+    if (leaseActions && leaseActions.inventory && leaseActions.inventory.containerLeases
+      && typeof leaseActions.inventory.containerLeases.releaseOwner === 'function') {
+      leaseActions.inventory.containerLeases.releaseOwner(name);
+    }
     // A disconnected bot must not remain a listed participant in a combat
     // target lock; releaseBot also drops its flank bearing.
     if (this.combatTeam && typeof this.combatTeam.releaseBot === 'function') this.combatTeam.releaseBot(name);

@@ -271,6 +271,20 @@ test('a stale owner token cannot release a reconnect replacement lease', async (
   assert.equal(leases.status().held.length, 0);
 });
 
+test('a disconnect sweep releases every container lease held by that bot', async () => {
+  const leases = new ContainerLease({ ttlMs: 5000 });
+  const a = { x: 10, y: 64, z: 0 };
+  const b = { x: 11, y: 64, z: 0 };
+  assert.equal((await leases.acquire(a, { owner: '10101000' })).ok, true);
+  assert.equal((await leases.acquire(b, { owner: '10101000' })).ok, true);
+  const waiter = leases.acquire(a, { owner: '01010100', timeoutMs: 100 });
+  const swept = leases.releaseOwner('10101000');
+  assert.equal(swept.released, 2);
+  const handed = await waiter;
+  assert.equal(handed.ok, true, 'the waiter must receive the freed container');
+  assert.equal(leases.status().held.every((entry) => entry.owner !== '10101000'), true);
+});
+
 test('a close failure still releases the container lease for the next bot', async () => {
   const leases = new ContainerLease({ ttlMs: 5000 });
   const pos = { x: 4, y: 64, z: 0 };

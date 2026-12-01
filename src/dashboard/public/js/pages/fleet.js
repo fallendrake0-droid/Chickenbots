@@ -603,6 +603,7 @@ export const teamPage = {
     const tasks = tasksForAll();
     const objectives = (state.snapshot && state.snapshot.taskManager && state.snapshot.taskManager.objectives) || [];
     const ledger = (state.snapshot && state.snapshot.inventory && state.snapshot.inventory.ledger) || {};
+    const inventoryBots = (state.snapshot && state.snapshot.inventory && state.snapshot.inventory.bots) || [];
     const leader = stateTeam.leader || overview().leader;
     const planning = stateTeam.planning || {};
     const plannerOn = planning.autoPlan === true;
@@ -667,6 +668,29 @@ export const teamPage = {
                   </tbody>
                 </table>
               </div>
+            </section>
+
+            <section class="card">
+              <div class="card-header"><div class="card-title">${icon('archive')} Storage logistics</div><span class="tiny muted">${num(inventoryBots.filter((row) => row.pressure && row.pressure.pressure).length)} under pressure</span></div>
+              <div class="table-wrap">
+                <table class="table table--compact">
+                  <thead><tr><th>Bot</th><th>Slots</th><th>Trigger</th><th>Last overflow</th><th>Container</th></tr></thead>
+                  <tbody>
+                    ${inventoryBots.length ? inventoryBots.map((row) => {
+                      const last = row.overflow && row.overflow.last;
+                      const pressure = row.pressure || {};
+                      return `<tr>
+                        <td><a class="link" href="#/bots/${encodeURIComponent(row.bot)}/inventory">${esc(row.bot)}</a></td>
+                        <td class="mono">${num(row.slotsUsed)} / ${num(row.capacity || 36)}${pressure.pressure ? ` ${badge('pressure', 'warn')}` : ''}</td>
+                        <td class="tiny">${pressure.pressure ? esc(pressure.reason || 'slots') : `organises at ${num(row.overflow && row.overflow.triggerFreeSlots)} free`}</td>
+                        <td class="tiny">${last ? `${num(last.moved)} moved · ${last.verified ? badge('verified', 'ok') : badge(last.error ? 'failed' : 'unverified', last.error ? 'danger' : 'warn')}` : 'never'}</td>
+                        <td class="tiny">${last && last.nearbyContainer ? `${esc(humanize(last.nearbyContainer.name))}${last.nearbyContainer.capacity ? ` · ${num(last.nearbyContainer.capacity)}` : ''}` : last && last.doubleChest ? 'home double chest' : '—'}</td>
+                      </tr>`;
+                    }).join('') : `<tr><td colspan="5">${emptyState('No inventory rows', 'The inventory controller has not published a status yet.', 'archive')}</td></tr>`}
+                  </tbody>
+                </table>
+              </div>
+              <div class="card-body tiny muted">The same pressure predicate drives mining, woodcutting, farming, fishing and excavation. A full or busy container is skipped for the next real chest, trapped chest, barrel or shulker box; the token-checked lease prevents a stale connection from releasing a replacement lease.</div>
             </section>
 
             <section class="card">

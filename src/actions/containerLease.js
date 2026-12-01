@@ -134,6 +134,23 @@ class ContainerLease {
     return { ok: true, released: true, owner: releasedBy, token: entry.token };
   }
 
+  /**
+   * Drop every lease held by one bot name. A disconnect can otherwise pin a
+   * chest until the TTL even though the holder will never close its window;
+   * waiters are handed off immediately. The token still protects the release
+   * path: this is an ownership sweep, not a stale finally.
+   */
+  releaseOwner(owner) {
+    let released = 0;
+    for (const [key, entry] of [...this.held.entries()]) {
+      if (!owner || entry.owner !== owner) continue;
+      this.stats.released += 1;
+      this._handoff(key, entry);
+      released += 1;
+    }
+    return { ok: true, owner: owner || null, released };
+  }
+
   status() {
     for (const key of [...this.held.keys()]) this._expire(key);
     return {

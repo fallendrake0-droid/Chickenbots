@@ -100,6 +100,14 @@ test('the navigation page reports the parkour policy and jump count', () => {
   assert.match(page, /terrain\.jump/, 'the route result must count jump edges');
 });
 
+test('the team page surfaces per-bot storage pressure and the real overflow container', () => {
+  const page = fs.readFileSync(path.join(ROOT, 'pages', 'fleet.js'), 'utf8');
+  assert.match(page, /Storage logistics/, 'the team page must include a logistics card');
+  assert.match(page, /row\.pressure && row\.pressure\.pressure/, 'the card must use the real pressure predicate');
+  assert.match(page, /last\.nearbyContainer/, 'the card must name the real nearby container');
+  assert.match(page, /triggerFreeSlots/, 'the card must show the early trigger');
+});
+
 test('the farming page explains the stay-at-farm policy and shows the plot anchor', () => {
   const page = fs.readFileSync(path.join(ROOT, 'pages', 'gameplay.js'), 'utf8');
   assert.match(page, /Farm stay policy/, 'the farming page must explain that farm work stays local');
