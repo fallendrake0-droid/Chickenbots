@@ -287,6 +287,29 @@ test('operator commands for one bot queue in FIFO order instead of racing', asyn
   assert.equal(runtime.commandWaiters.size, 0);
 });
 
+test('a command refuses to overlap work that ignores cancellation', async () => {
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, commandCancelGraceMs: 20 });
+  runtime.bots = new Map([['________', { name: '________', cancelAction: () => {} }]]);
+  runtime.botSteps.set('________', new Promise(() => {}));
+  // The grace timer is intentionally unref'ed, so keep the test process alive
+  // while the command decides whether the stuck step settled.
+  const keepAlive = setInterval(() => {}, 50);
+  try {
+    let ran = false;
+    const result = await runtime.runExclusive('________', async () => {
+      ran = true;
+      return { ok: true };
+    });
+    assert.equal(ran, false, 'the command must not run beside the stuck step');
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'BOT_BUSY');
+    assert.equal(runtime.commandLocks.has('________'), false, 'the failed command still releases its lock');
+  } finally {
+    clearInterval(keepAlive);
+    runtime.eventLoopDelay.disable();
+  }
+});
+
 test('an operator command also cancels an in-flight safety task', async () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
   const cancelled = [];
@@ -459,9 +482,10 @@ test('disconnecting a bot releases its resource and bed leases', async () => {
     get: (name) => (name === '________' ? { sleep: { release: () => released.push('bed') } } : null)
   };
   runtime.reservations = { releaseOwner: (name) => released.push(`resources:${name}`) };
+  runtime.combatTeam = { releaseBot: (name) => released.push(`combat:${name}`) };
   const result = await runtime.disconnectBot('________');
   assert.equal(result.ok, true, result.error);
-  assert.deepEqual(released, ['resources:________', 'bed'], 'both lease owners are released');
+  assert.deepEqual(released, ['resources:________', 'combat:________', 'bed'], 'every lease owner is released');
   if (runtime.eventLoopDelay) runtime.eventLoopDelay.disable();
 });
 

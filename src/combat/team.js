@@ -174,6 +174,9 @@ class TeamCombatCoordinator {
       if (!next.length) this.locks.delete(id);
     }
     delete this.flankBearing[name];
+    // With no participants left the old focus is not a lease at all; keeping it
+    // made the dashboard claim a target nobody was engaging.
+    if (removed && this.locks.size === 0) { this.focus = null; this.focusSince = 0; }
     return { ok: true, bot: name, removed };
   }
 

@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { InventoryManager } = require('../src/actions/inventory');
+const { ContainerLease } = require('../src/actions/containerLease');
 const { ResourceLedger } = require('../src/team/resourceLedger');
 const { MockWorld } = require('../src/bot/mockWorld');
 const { MockBot } = require('../src/bot/mockBot');
@@ -195,4 +196,83 @@ test('furnace placement uses the bot position when no home is configured', async
   assert.equal(result.placed, true);
   assert.equal(placed.length, 1, 'the furnace must be placed at the chosen free site');
   assert.equal(world.blockNameAt(placed[0].x, placed[0].y, placed[0].z), 'furnace');
+});
+
+function leaseBot(name, active) {
+  return {
+    name,
+    dimension: 'overworld',
+    position: { x: 0, y: 64, z: 0 },
+    inventory: { cobblestone: 8 },
+    countItem(item) { return this.inventory[item] || 0; },
+    addItem(item, count = 1) { this.inventory[item] = (this.inventory[item] || 0) + count; },
+    removeItem(item, count = 1) { this.inventory[item] = Math.max(0, (this.inventory[item] || 0) - count); },
+    goTo: async () => ({ ok: true }),
+    async openContainer() {
+      active.now += 1;
+      active.max = Math.max(active.max, active.now);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return {
+        ok: true,
+        items: () => ({ cobblestone: 64 }),
+        deposit: async (item, count) => {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          return { ok: true, item, count };
+        },
+        close: async () => { active.now -= 1; return { ok: true }; }
+      };
+    }
+  };
+}
+
+test('two bots cannot open and transfer through the same chest concurrently', async () => {
+  const leases = new ContainerLease({ ttlMs: 2000 });
+  const active = { now: 0, max: 0 };
+  const pos = { x: 2, y: 64, z: 0 };
+  const a = new InventoryManager({ bot: leaseBot('10101000', active), containerLeases: leases, containerLeaseTimeoutMs: 1000 });
+  const b = new InventoryManager({ bot: leaseBot('01010100', active), containerLeases: leases, containerLeaseTimeoutMs: 1000 });
+  const [ra, rb] = await Promise.all([
+    a.deposit('cobblestone', 1, pos),
+    b.deposit('cobblestone', 1, pos)
+  ]);
+  assert.equal(ra.ok, true, JSON.stringify(ra));
+  assert.equal(rb.ok, true, JSON.stringify(rb));
+  assert.equal(active.max, 1, 'the second transfer must wait for the first window to close');
+  assert.equal(active.now, 0, 'both windows must be closed');
+  assert.equal(leases.status().held.length, 0, 'the lease must be released');
+});
+
+test('a container waiter times out with CONTAINER_BUSY instead of opening concurrently', async () => {
+  const leases = new ContainerLease({ ttlMs: 5000 });
+  const pos = { x: 3, y: 64, z: 0 };
+  const first = await leases.acquire(pos, { owner: '10101000', timeoutMs: 100 });
+  assert.equal(first.ok, true);
+  const second = await leases.acquire(pos, { owner: '01010100', timeoutMs: 20 });
+  assert.equal(second.ok, false);
+  assert.equal(second.code, 'CONTAINER_BUSY');
+  leases.release(pos, '10101000');
+  const third = await leases.acquire(pos, { owner: '01010100', timeoutMs: 100 });
+  assert.equal(third.ok, true, 'the release must hand the container to the next waiter');
+  leases.release(pos, '01010100');
+});
+
+test('a close failure still releases the container lease for the next bot', async () => {
+  const leases = new ContainerLease({ ttlMs: 5000 });
+  const pos = { x: 4, y: 64, z: 0 };
+  const bot = {
+    name: '10101000',
+    position: { x: 0, y: 64, z: 0 },
+    inventory: { cobblestone: 8 },
+    countItem(item) { return this.inventory[item] || 0; },
+    goTo: async () => ({ ok: true }),
+    openContainer: async () => ({
+      ok: true,
+      items: () => ({}),
+      deposit: async () => { throw new Error('deposit lost'); },
+      close: async () => { throw new Error('close lost'); }
+    })
+  };
+  const inventory = new InventoryManager({ bot, containerLeases: leases, containerLeaseTimeoutMs: 200 });
+  await assert.rejects(() => inventory.deposit('cobblestone', 1, pos), /deposit lost/);
+  assert.equal(leases.status().held.length, 0, 'a close error must not pin the chest until the TTL');
 });

@@ -61,7 +61,7 @@ function shouldPauseAuthRetry(result) {
 }
 
 class TeamRuntime {
-  constructor({ simulate = config.sim.enabled, connect = true, dashboard = true, port = config.dashboard.port, host = config.dashboard.host, logger = null, autoPlan = config.autonomy.autoPlan, resolveVersion = resolveServerVersion, now = Date.now, monoNow = monotonicMs, random = Math.random, createDashboard: dashboardFactory = createDashboard } = {}) {
+  constructor({ simulate = config.sim.enabled, connect = true, dashboard = true, port = config.dashboard.port, host = config.dashboard.host, logger = null, autoPlan = config.autonomy.autoPlan, resolveVersion = resolveServerVersion, now = Date.now, monoNow = monotonicMs, random = Math.random, createDashboard: dashboardFactory = createDashboard, commandCancelGraceMs = 3000 } = {}) {
     this.simulate = Boolean(simulate);
     this.shouldConnect = connect;
     this.wantDashboard = dashboard;
@@ -119,6 +119,7 @@ class TeamRuntime {
     // mineflayer pathfinders from starving tick_end and keep-alive.
     this.botSteps = new Map();
     this.botSafety = new Map();
+    this.commandCancelGraceMs = Math.max(0, Number(commandCancelGraceMs) || 0);
     // Team rescue/healing are dispatched, never awaited by the runtime tick.
     this.teamDispatches = new Set();
     this.safetyStages = new Map();
@@ -1330,14 +1331,26 @@ class TeamRuntime {
         this._cancelBotWork(name, 'operator command');
         const cancelStartedAt = Date.now();
         const grace = new Promise((resolve) => {
-          const timer = setTimeout(resolve, 3000);
+          const timer = setTimeout(() => resolve(false), this.commandCancelGraceMs);
           if (timer.unref) timer.unref();
         });
-        await Promise.race([
-          Promise.allSettled([prior, safety].filter(Boolean)),
+        const settled = await Promise.race([
+          Promise.allSettled([prior, safety].filter(Boolean)).then(() => true),
           grace
         ]);
         cancelWaitMs = Date.now() - cancelStartedAt;
+        if (!settled) {
+          // Never run an operator command alongside an autonomous step or
+          // safety pass that ignored cancellation. The old code proceeded
+          // after the grace timer, creating two movement owners on one bot.
+          return {
+            ok: false,
+            code: 'BOT_BUSY',
+            error: `${name} is still cancelling its previous work; retry the command`,
+            bot: name,
+            cancelWaitMs
+          };
+        }
       }
       const execStartedAt = Date.now();
       const value = await fn();
@@ -1552,6 +1565,9 @@ class TeamRuntime {
    */
   _releaseBotLeases(name) {
     if (this.reservations) this.reservations.releaseOwner(name);
+    // A disconnected bot must not remain a listed participant in a combat
+    // target lock; releaseBot also drops its flank bearing.
+    if (this.combatTeam && typeof this.combatTeam.releaseBot === 'function') this.combatTeam.releaseBot(name);
     const actions = this.actions && typeof this.actions.get === 'function' ? this.actions.get(name) : null;
     if (actions && actions.sleep && typeof actions.sleep.release === 'function') {
       actions.sleep.release();

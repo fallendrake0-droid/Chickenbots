@@ -438,6 +438,18 @@ test('a blocked formation follow is bounded and backs off instead of holding the
   assert.equal(controller._followBackoffUntil, 0);
 });
 
+test('releasing the last participant clears the focus instead of leaving a phantom target lease', () => {
+  const coordinator = new TeamCombatCoordinator({ controllers: [] });
+  coordinator.focus = { id: 'zombie-1', name: 'zombie', type: 'mob' };
+  coordinator.focusSince = 1234;
+  coordinator.locks.set('zombie-1', [NAMES[0]]);
+  const released = coordinator.releaseBot(NAMES[0]);
+  assert.equal(released.removed, 1);
+  assert.equal(coordinator.locks.size, 0);
+  assert.equal(coordinator.focus, null, 'no participant may leave the dashboard claiming a live focus');
+  assert.equal(coordinator.focusSince, 0);
+});
+
 test('follow keeps distance without granting PvP, and death clears target before respawn', async () => {
   const { bot } = flatBot(NAMES[0], { iron_sword: 1 });
   const leader = flatBot(NAMES[1], { iron_sword: 1 }, { x: 0, y: 64, z: 12 }).bot;

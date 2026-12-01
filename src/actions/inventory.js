@@ -5,6 +5,7 @@ const { config } = require('../config');
 const { distance } = require('../util/vec');
 const { categoryOf, bestTool, FOODS, LOGS, PLANKS, BED_NAMES, inventorySlotUsage } = require('../world/items');
 const { findBlocks } = require('./common');
+const { containerLeases: sharedContainerLeases, DEFAULT_TIMEOUT_MS: CONTAINER_LEASE_TIMEOUT_MS } = require('./containerLease');
 
 const TOOL_MATERIALS = {
   wooden_pickaxe: { oak_planks: 3, stick: 2 },
@@ -28,7 +29,7 @@ const CONTAINER_NAMES = new Set(CONTAINER_BLOCKS);
  * teammates is a real toss (recorded as a ledger transfer).
  */
 class InventoryManager {
-  constructor({ bot, ledger = null, memory = null, logger = null, home = null } = {}) {
+  constructor({ bot, ledger = null, memory = null, logger = null, home = null, containerLeases = null, containerLeaseTimeoutMs = CONTAINER_LEASE_TIMEOUT_MS } = {}) {
     if (!bot) throw new Error('InventoryManager requires a bot');
     this.bot = bot;
     this.ledger = ledger;
@@ -36,6 +37,8 @@ class InventoryManager {
     this.logger = logger || new Logger({ level: 'warn' });
     this.home = home ? { ...home } : null;
     this.homeStorage = null;
+    this.containerLeases = containerLeases || sharedContainerLeases;
+    this.containerLeaseTimeoutMs = Math.max(100, Number(containerLeaseTimeoutMs) || CONTAINER_LEASE_TIMEOUT_MS);
     this.stats = { deposited: 0, withdrawn: 0, shared: 0, crafted: 0, junkDropped: 0, overflowRuns: 0, overflowDropped: 0 };
   }
 
@@ -247,6 +250,25 @@ class InventoryManager {
   }
 
   /**
+   * Serialise a transfer against every other bot by physical container. The
+   * lease is released in finally, after window.close(), so a throw cannot keep
+   * the chest locked. A waiter that exceeds the timeout returns a retryable
+   * CONTAINER_BUSY instead of opening the same chest concurrently.
+   */
+  async _withContainerLease(position, action) {
+    const lease = await this.containerLeases.acquire(position, {
+      owner: this.bot.name,
+      timeoutMs: this.containerLeaseTimeoutMs
+    });
+    if (!lease.ok) return { ok: false, code: lease.code || 'CONTAINER_BUSY', error: lease.error || 'container is busy', position: { ...position } };
+    try {
+      return await action();
+    } finally {
+      this.containerLeases.release(position, this.bot.name);
+    }
+  }
+
+  /**
    * Run one container transfer and always close its window. A live Mineflayer
    * window holds inventory listeners and a server-side open container; a
    * thrown adapter call used to skip close() and leave that state behind.
@@ -277,12 +299,14 @@ class InventoryManager {
     if (!storage) return { ok: false, error: 'no verified storage' };
     const reach = await this._reachContainer(storage.position);
     if (!reach.ok) return { ok: false, error: reach.error };
-    const window = await this.bot.openContainer(storage.position);
-    if (!window.ok) return window;
-    const { result, remaining } = await this._runContainerTransfer(window, () => window.deposit(itemName, count));
-    if (this.ledger) this.ledger.updateStorage(storage.id, { position: storage.position, counts: remaining });
-    if (result.ok) this.stats.deposited += Number(result.count) || 0;
-    return result;
+    return this._withContainerLease(storage.position, async () => {
+      const window = await this.bot.openContainer(storage.position);
+      if (!window.ok) return window;
+      const { result, remaining } = await this._runContainerTransfer(window, () => window.deposit(itemName, count));
+      if (this.ledger) this.ledger.updateStorage(storage.id, { position: storage.position, counts: remaining });
+      if (result.ok) this.stats.deposited += Number(result.count) || 0;
+      return result;
+    });
   }
 
   async withdraw(itemName, count, position = null) {
@@ -290,12 +314,14 @@ class InventoryManager {
     if (!storage) return { ok: false, error: 'no verified storage' };
     const reach = await this._reachContainer(storage.position);
     if (!reach.ok) return { ok: false, error: reach.error };
-    const window = await this.bot.openContainer(storage.position);
-    if (!window.ok) return window;
-    const { result, remaining } = await this._runContainerTransfer(window, () => window.withdraw(itemName, count));
-    if (this.ledger) this.ledger.updateStorage(storage.id, { position: storage.position, counts: remaining });
-    if (result.ok) this.stats.withdrawn += Number(result.count) || 0;
-    return result;
+    return this._withContainerLease(storage.position, async () => {
+      const window = await this.bot.openContainer(storage.position);
+      if (!window.ok) return window;
+      const { result, remaining } = await this._runContainerTransfer(window, () => window.withdraw(itemName, count));
+      if (this.ledger) this.ledger.updateStorage(storage.id, { position: storage.position, counts: remaining });
+      if (result.ok) this.stats.withdrawn += Number(result.count) || 0;
+      return result;
+    });
   }
 
   /**
@@ -325,16 +351,24 @@ class InventoryManager {
       // older than its real contents.
       const reach = await this._reachContainer(candidate.position, { timeoutMs: 8000 });
       if (!reach.ok) { lastError = reach.error; searched.push({ position: candidate.position, error: reach.error }); continue; }
-      const window = await this.bot.openContainer(candidate.position);
-      if (!window.ok) {
-        lastError = window.error || 'cannot open storage';
+      const lease = await this.containerLeases.acquire(candidate.position, {
+        owner: this.bot.name, timeoutMs: this.containerLeaseTimeoutMs
+      });
+      if (!lease.ok) {
+        lastError = lease.error || 'container is busy';
         searched.push({ position: candidate.position, error: lastError });
         continue;
       }
-      let bedName = null;
+      let window = null;
       try {
+        window = await this.bot.openContainer(candidate.position);
+        if (!window.ok) {
+          lastError = window.error || 'cannot open storage';
+          searched.push({ position: candidate.position, error: lastError });
+          continue;
+        }
         const contents = { ...window.items() };
-        bedName = Object.keys(contents).find((name) => BED_NAMES.has(name) && Number(contents[name]) > 0) || null;
+        const bedName = Object.keys(contents).find((name) => BED_NAMES.has(name) && Number(contents[name]) > 0) || null;
         if (!bedName) { searched.push({ position: candidate.position, beds: 0 }); continue; }
         const taken = await window.withdraw(bedName, 1);
         if (!taken.ok) return { ok: false, error: taken.error || 'could not withdraw a bed', item: bedName, storage: candidate.position };
@@ -344,10 +378,17 @@ class InventoryManager {
           storage: candidate.position, searched: searched.length + 1
         };
       } finally {
-        // Read before closing: a live mineflayer window is unreadable afterwards.
-        const remaining = { ...window.items() };
-        await window.close();
-        if (this.ledger) this.ledger.updateStorage(candidate.id, { position: candidate.position, counts: remaining });
+        try {
+          // Read before closing: a live mineflayer window is unreadable afterwards.
+          if (window && window.ok) {
+            const remaining = { ...window.items() };
+            await window.close();
+            if (this.ledger) this.ledger.updateStorage(candidate.id, { position: candidate.position, counts: remaining });
+          }
+        } finally {
+          // A close failure must not pin the chest until the lease TTL.
+          this.containerLeases.release(candidate.position, this.bot.name);
+        }
       }
     }
     return {
@@ -601,33 +642,35 @@ class InventoryManager {
   async _depositSurplusAt(position, { exclude = null } = {}) {
     const reach = await this._reachContainer(position);
     if (!reach.ok) return { ok: false, error: reach.error };
-    const window = await this.bot.openContainer(position);
-    if (!window.ok) return window;
-    const before = { ...(this.bot.inventory || {}) };
-    const movedItems = {};
-    const failed = [];
-    let moved = 0;
-    try {
-      const entries = Object.entries(before)
-        .filter(([name, count]) => count > 0 && !this.protectedItem(name) && !(exclude && exclude.has(name)))
-        .sort((a, b) => b[1] - a[1]);
-      for (const [name, count] of entries) {
-        const result = await window.deposit(name, count);
-        if (result && result.ok) {
-          movedItems[name] = result.count;
-          moved += result.count;
-        } else {
-          failed.push({ item: name, error: result && result.error ? result.error : 'deposit failed' });
+    return this._withContainerLease(position, async () => {
+      const window = await this.bot.openContainer(position);
+      if (!window.ok) return window;
+      const before = { ...(this.bot.inventory || {}) };
+      const movedItems = {};
+      const failed = [];
+      let moved = 0;
+      try {
+        const entries = Object.entries(before)
+          .filter(([name, count]) => count > 0 && !this.protectedItem(name) && !(exclude && exclude.has(name)))
+          .sort((a, b) => b[1] - a[1]);
+        for (const [name, count] of entries) {
+          const result = await window.deposit(name, count);
+          if (result && result.ok) {
+            movedItems[name] = result.count;
+            moved += result.count;
+          } else {
+            failed.push({ item: name, error: result && result.error ? result.error : 'deposit failed' });
+          }
         }
+        const contents = { ...window.items() };
+        const after = { ...(this.bot.inventory || {}) };
+        const verified = Object.entries(movedItems).every(([name, count]) => Number(before[name] || 0) - Number(after[name] || 0) >= count
+          && Number(contents[name] || 0) >= Number(before[name] || 0) - Number(after[name] || 0));
+        return { ok: moved > 0 && verified, moved, items: movedItems, failed, verified, contents, before, after };
+      } finally {
+        await window.close();
       }
-      const contents = { ...window.items() };
-      const after = { ...(this.bot.inventory || {}) };
-      const verified = Object.entries(movedItems).every(([name, count]) => Number(before[name] || 0) - Number(after[name] || 0) >= count
-        && Number(contents[name] || 0) >= Number(before[name] || 0) - Number(after[name] || 0));
-      return { ok: moved > 0 && verified, moved, items: movedItems, failed, verified, contents, before, after };
-    } finally {
-      await window.close();
-    }
+    });
   }
 
   /** Pull construction materials back out of home storage before a build phase. */
