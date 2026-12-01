@@ -19,6 +19,10 @@ const TOOL_MATERIALS = {
 };
 
 const CONTAINER_BLOCKS = Object.freeze(['chest', 'trapped_chest', 'barrel', 'shulker_box']);
+// A full bot should use a real double chest at the work site before walking
+// home. The scan is deliberately bounded: overflow is rare, but it must not
+// become a full-column world walk on the autonomy tick.
+const NEARBY_STORAGE_RADIUS = 8;
 const CONTAINER_NAMES = new Set(CONTAINER_BLOCKS);
 
 /**
@@ -482,8 +486,8 @@ class InventoryManager {
     return chests;
   }
 
-  _findDoubleChest(home) {
-    const chests = this._chestsNear(home);
+  _findDoubleChest(origin, radius = 7) {
+    const chests = this._chestsNear(origin, radius);
     for (const chest of chests) {
       for (const [dx, dz] of [[1, 0], [0, 1]]) {
         const other = chests.find((entry) => entry.name === chest.name && entry.x === chest.x + dx && entry.y === chest.y && entry.z === chest.z + dz);
@@ -628,11 +632,11 @@ class InventoryManager {
     return { ok: true, dropped: { item: pick[0], count: 1 } };
   }
 
-  _registerHomeStorage(positions, contents) {
+  _registerHomeStorage(positions, contents, { label = 'home overflow', idPrefix = 'warehouse:home' } = {}) {
     if (!this.ledger || !positions.length) return null;
     const canonical = [...positions].sort((a, b) => (a.x - b.x) || (a.z - b.z))[0];
-    const id = `warehouse:home:${canonical.x},${canonical.y},${canonical.z}`;
-    const entry = { position: { ...canonical }, counts: { ...contents }, label: 'home overflow' };
+    const id = `${idPrefix}:${canonical.x},${canonical.y},${canonical.z}`;
+    const entry = { position: { ...canonical }, counts: { ...contents }, label };
     this.ledger.updateStorage(id, entry);
     this.homeStorage = { id, positions: positions.map((pos) => ({ ...pos })), capacity: positions.length * 27, counts: { ...contents } };
     if (this.memory) this.memory.setFact('home_storage', { ...this.homeStorage, verifiedAt: Date.now() });
@@ -700,14 +704,45 @@ class InventoryManager {
     if (usage.used < usage.capacity) {
       return { attempted: false, ok: true, reason: 'inventory not full', slots: usage };
     }
-    if (!home) return { attempted: false, ok: false, error: 'no home position to build storage at' };
     const origin = resumeAt || (this.bot.position ? { ...this.bot.position } : null);
     const report = {
-      attempted: true, reason, home: { ...home }, origin, slotsBefore: usage,
+      attempted: true, reason, home: home ? { ...home } : null, origin, slotsBefore: usage,
       crafted: [], placed: [], dropped: [], deposit: null, doubleChest: false, resumed: false
     };
     this.stats.overflowRuns++;
     try {
+      // Work-site storage first: a full bot should not walk home past a usable
+      // double chest that is standing next to it. This also works when no home
+      // has been configured yet. Only a real transfer with verified contents
+      // counts; an empty/full chest falls through to the home overflow path.
+      const nearbyPair = this.bot.position ? this._findDoubleChest(this.bot.position, NEARBY_STORAGE_RADIUS) : null;
+      if (nearbyPair) {
+        const nearbyDeposit = await this._depositSurplusAt(nearbyPair[0]);
+        report.nearbyDeposit = nearbyDeposit;
+        if (nearbyDeposit && nearbyDeposit.moved > 0) {
+          report.nearbyChest = true;
+          report.doubleChest = true;
+          report.deposit = nearbyDeposit;
+          report.storage = this._registerHomeStorage(nearbyPair, nearbyDeposit.contents || {}, {
+            label: 'nearby overflow', idPrefix: 'warehouse:nearby'
+          });
+          this.stats.deposited += Object.values(nearbyDeposit.items || {}).reduce((sum, count) => sum + count, 0);
+          report.slotsAfter = this.slots();
+          report.kept = this.protectedItems();
+          if (report.slotsAfter.free > 0) {
+            if (origin && this.bot.position && distance(origin, this.bot.position) > 4) {
+              const back = await this.bot.goTo(origin, { range: 3, timeoutMs: 20000 });
+              report.resumed = !(back && back.ok === false);
+              report.resumeError = back && back.ok === false ? back.error : undefined;
+            } else {
+              report.resumed = true;
+            }
+            this.logger.info(`[${this.bot.name}] nearby double chest at ${nearbyPair[0].x},${nearbyPair[0].y},${nearbyPair[0].z}; deposited ${nearbyDeposit.moved} items, kept ${Object.keys(report.kept).length} protected stacks`);
+            return { ...report, ok: true };
+          }
+        }
+      }
+      if (!home) return { ...report, ok: false, error: 'no home position to build storage at' };
       let pair = this._findDoubleChest(home);
       if (!pair) {
         const existing = this._chestsNear(home);

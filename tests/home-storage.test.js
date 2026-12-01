@@ -84,6 +84,38 @@ test('a full resource bot crafts and places a double chest at home, keeps gear, 
   assert.ok(Math.hypot(bot.position.x - workSite.x, bot.position.z - workSite.z) < 4, 'bot walks back to the work site');
 });
 
+test('a full bot stores surplus in a nearby double chest before walking home', async () => {
+  const world = new MockWorld({ flat: true });
+  const home = { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 };
+  const work = { x: 20, y: home.y, z: 20 };
+  const pair = [
+    { x: 18, y: home.y, z: 20 },
+    { x: 19, y: home.y, z: 20 }
+  ];
+  for (const position of pair) world.setBlock(position, 'chest', {});
+  const bot = new MockBot({ name: '10101000', world, inventory: fullResourceInventory(), position: work });
+  const ledger = new ResourceLedger({ now: () => 1000 });
+  const inventory = new InventoryManager({ bot, ledger, home });
+
+  const report = await inventory.makeRoomAtHome({ home, resumeAt: work, reason: 'work-site overflow' });
+
+  assert.equal(report.ok, true, JSON.stringify(report));
+  assert.equal(report.nearbyChest, true, 'the work-site double chest is used first');
+  assert.equal(report.doubleChest, true);
+  assert.equal(report.placed.length, 0, 'no home chest is needed when a nearby double chest exists');
+  assert.equal(report.crafted.length, 0);
+  assert.equal(inventory._chestsNear(home).length, 0, 'nothing was placed at home');
+  assert.equal(bot.countItem('cobblestone'), 0);
+  assert.equal(bot.countItem('iron_pickaxe'), 1);
+  assert.ok(bot.inventorySlots().free > 0);
+  const window = await bot.openContainer(pair[0]);
+  const contents = window.items();
+  await window.close();
+  assert.equal(contents.cobblestone, 64 * 27);
+  assert.equal(contents.dirt, 64 * 4);
+  assert.ok(Math.hypot(bot.position.x - work.x, bot.position.z - work.z) < 4, 'bot resumes at the work site');
+});
+
 test('an overflow run before a resource task keeps the assignment and resumes it next tick', async () => {
   const world = new MockWorld({ flat: true });
   const home = { x: 0, y: world.surfaceY(0, 2) + 1, z: 2 };
