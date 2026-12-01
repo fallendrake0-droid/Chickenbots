@@ -46,6 +46,9 @@
 - Round 69: mid-scan Live World disconnect reporting, real `currentTaskId` for
   rescue/allocation scoring, bounded task-type variety history and furnace
   placement from the bot position (`69.1`–`69.4`).
+- Round 70: process-wide container-transfer leases, `BOT_BUSY` instead of
+  overlapping an uncancellable step, and combat target/focus cleanup on
+  disconnect (`70.1`–`70.3`).
 - Any further V6.x bug fixes accepted before the release gate.
 - Live World dashboard work already committed after `v6.1.0` must be described
   honestly in the release notes; it is dashboard integration work, not live

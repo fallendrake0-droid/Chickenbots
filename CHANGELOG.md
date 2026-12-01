@@ -18,6 +18,15 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
 
 ### Fixed
 
+- Concurrent container transfers from two bots are now serialised by a
+  process-wide lease keyed by block position, with FIFO waiting, a retryable
+  `CONTAINER_BUSY` timeout, expiry handoff and release even when `close()`
+  throws. This covers deposits, withdrawals, surplus deposits and bed retrieval.
+- An operator command no longer runs beside an autonomous step or safety pass
+  that ignored cancellation; after the grace window it returns `BOT_BUSY`
+  instead of creating two movement owners on one bot.
+- Disconnecting a bot now releases its team-combat target lock and flank
+  bearing, and releasing the last participant clears the phantom focus target.
 - Shared world scans no longer cancel a peer when one waiter detaches; the
   scan is aborted only when the last waiter leaves.
 - Live World no longer calls `getBoundingClientRect()` every animation frame.
@@ -92,7 +101,8 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
 
 ### Verification
 
-- Full suite **718/718**; see `V6_ROUND_69_REPORT.md` for the measured gates.
+- Full suite **723/723**; see `V6_ROUND_70_REPORT.md` for the current gates and
+  `V6_ROUND_69_REPORT.md` for the previous round.
 - No live Paper server and no browser engine were available. Dashboard evidence
   remains local HTTP plus DOM-free module harness.
 
