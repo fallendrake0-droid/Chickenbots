@@ -53,6 +53,9 @@
   disconnect (`70.1`–`70.3`).
 - Round 71: full bots use a real nearby work-site double chest before walking
   home, with the home overflow path retained as fallback (`71.1`).
+- Round 72: surface farmers stay anchored to the existing plot; empty/immature
+  harvests, local planting and plot extensions no longer trigger a home trip,
+  and the Farming page shows the plot anchor and stay policy (`72.1`–`72.4`).
 - Any further V6.x bug fixes accepted before the release gate.
 - Live World dashboard work already committed after `v6.1.0` must be described
   honestly in the release notes; it is dashboard integration work, not live

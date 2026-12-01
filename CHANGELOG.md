@@ -18,6 +18,11 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
 
 ### Fixed
 
+- Farm work now stays on the farm. A surface farmer with a nearby plot no longer
+  walks home on an empty or immature harvest, `plantCrops` checks local soil and
+  standing crops before any home trip, and a new plot is extended beside the
+  existing farm instead of beside `home`. The Farming page shows the remembered
+  plot anchor and explains the stay-at-farm policy. See `V6_ROUND_72_REPORT.md`.
 - The Inventory page now has an **Overflow storage** card showing the nearby
   double-chest policy, run/drop counts and the last overflow result (nearby or
   home storage, items moved, verification, resume and error). The backend
