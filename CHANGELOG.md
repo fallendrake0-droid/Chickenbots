@@ -18,6 +18,10 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
 
 ### Fixed
 
+- A full bot now checks for a real double chest within eight blocks of its
+  work-site position and deposits surplus there before walking home. A missing
+  or unusable nearby chest falls back to the existing home double-chest
+  creation, and the bot returns to its saved work position afterwards.
 - Concurrent container transfers from two bots are now serialised by a
   process-wide lease keyed by block position, with FIFO waiting, a retryable
   `CONTAINER_BUSY` timeout, expiry handoff and release even when `close()`
@@ -101,8 +105,8 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
 
 ### Verification
 
-- Full suite **723/723**; see `V6_ROUND_70_REPORT.md` for the current gates and
-  `V6_ROUND_69_REPORT.md` for the previous round.
+- Full suite **724/724**; see `V6_ROUND_71_REPORT.md` for the current gates,
+  `V6_ROUND_70_REPORT.md` and `V6_ROUND_69_REPORT.md` for earlier rounds.
 - No live Paper server and no browser engine were available. Dashboard evidence
   remains local HTTP plus DOM-free module harness.
 

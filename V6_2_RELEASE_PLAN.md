@@ -49,6 +49,8 @@
 - Round 70: process-wide container-transfer leases, `BOT_BUSY` instead of
   overlapping an uncancellable step, and combat target/focus cleanup on
   disconnect (`70.1`–`70.3`).
+- Round 71: full bots use a real nearby work-site double chest before walking
+  home, with the home overflow path retained as fallback (`71.1`).
 - Any further V6.x bug fixes accepted before the release gate.
 - Live World dashboard work already committed after `v6.1.0` must be described
   honestly in the release notes; it is dashboard integration work, not live
