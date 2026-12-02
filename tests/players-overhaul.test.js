@@ -187,6 +187,23 @@ test('defensive mode only engages an authorised player after that player really 
   combat.pvp.setMode('EXPLICIT');
 });
 
+test('a lost boat never hands a still-mounted bot to the walking pathfinder', async () => {
+  const { bot, controller } = fixture();
+  let walked = 0;
+  const goNear = bot.goNear.bind(bot);
+  bot.goNear = async (...args) => { walked++; return goNear(...args); };
+  assert.equal(controller.follow('Alex').ok, true);
+  // Simulate the authoritative vehicle packet disagreeing with the cached
+  // entity for one tick: the bot is still seated, but the boat is gone.
+  bot.vehicle = { id: 'boat-ghost', name: 'oak_boat', type: 'boat' };
+  bot.boatStatus = () => ({ mounted: false, item: 'oak_boat', water: false, vehicle: null });
+  const tick = await controller.tick();
+  assert.equal(tick.movement, 'boat');
+  assert.equal(tick.ok, false);
+  assert.equal(walked, 0, 'the walker must not fight an authoritative vehicle');
+  assert.equal(controller.boat.isMounted(), true);
+});
+
 test('team bots are rejected as teammates, not reported as malformed player names', () => {
   const { controller } = fixture();
   const result = controller.follow('________');

@@ -13,6 +13,16 @@ public command/dashboard contracts.
 
 ### Added
 
+- Player follow/escort now switches to a real boat when the watched player is
+  on water. The bot docks within placement reach, places and verifies a hull on
+  an observed water block, boards that exact entity, paddles with
+  collision-aware waypoints and steps ashore when the player reaches land.
+  Destroyed, beached, missing or unconfirmed boats are reported and fall back
+  to walking instead of leaving movement pressed into terrain. `players boat
+  [status|on|off] [bot|all]` reports or toggles the capability; the Players page
+  shows a Boat follow stat and per-watch phase, and the Fleet detail shows the
+  live vehicle. Simulated bots start with two oak boats; with none held the
+  watch crafts one from five planks or mills matching logs into planks first.
 - Mining scans now use `ExposedScanSession`: bounded work slices, preserved
   scan position across yields, resumable exposed-face checks, bounded top-N
   candidates and truthful `pending` / `completed` / `truncated` / `cancelled` /

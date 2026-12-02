@@ -170,3 +170,20 @@ test('rendered mining markup contains a selector per scope and server-provided o
   assert.ok(gameplay.includes('scanMaxSliceMs') && gameplay.includes('Worst scan slice'), 'mining page must expose the largest uninterrupted scan slice');
   assert.ok(gameplay.includes('staleTargets'), 'mining page must expose stale-target rejections');
 });
+
+test('the Players page renders honest boat-follow state and exposes the boat command', () => {
+  const players = fs.readFileSync(path.join(PUBLIC_JS, 'pages', 'players.js'), 'utf8');
+  assert.ok(players.includes('Boat follow'), 'players summary must surface the boat-follow phase');
+  assert.ok(players.includes('row.boat'), 'players page must read the per-watch boat status');
+  assert.ok(players.includes('boatCell'), 'watch table must have a dedicated boat cell');
+  assert.ok(players.includes('No boat') && players.includes('Unsupported'), 'boat cell must distinguish a missing item from an adapter with no boat support');
+  assert.ok(players.includes('Paddling') && players.includes('Holding') && players.includes('Landing'), 'boat cell must distinguish paddling, holding and landing');
+  assert.ok(players.includes("data-command=\"players boat status all\""), 'boat status must be reachable from the page');
+
+  const fleet = fs.readFileSync(path.join(PUBLIC_JS, 'pages', 'fleet.js'), 'utf8');
+  assert.ok(fleet.includes("['Vehicle'") && fleet.includes('bot.vehicle'), 'fleet connection detail must show the live vehicle instead of guessing on foot');
+
+  const metadata = require('../src/commands/metadata').COMMAND_METADATA || require('../src/commands/metadata');
+  const playersMeta = metadata.players;
+  assert.ok(playersMeta.subcommands.some((entry) => (typeof entry === 'string' ? entry : entry.name) === 'boat'), 'players metadata must list the boat subcommand');
+});

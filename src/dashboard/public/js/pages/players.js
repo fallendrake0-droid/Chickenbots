@@ -92,6 +92,8 @@ function summaryStrip() {
   const guarding = watches().filter((row) => row.mode === 'GUARD' || row.mode === 'ESCORT');
   const following = watches().filter((row) => row.mode === 'FOLLOW' || row.mode === 'ESCORT');
   const observing = watches().filter((row) => row.mode === 'OBSERVE');
+  const boatRows = watches().filter((row) => row.boat && (row.boat.mounted || row.boat.state !== 'idle'));
+  const boating = watches().filter((row) => row.boat && row.boat.mounted);
   return `<div class="grid grid--stats">
     ${statCard({ label: 'Players seen', value: num(data.count || list.length), iconName: 'users', tone: list.length ? 'accent' : 'neutral', context: `${online.length} online · ${num(cats.unknown || 0)} unclassified` })}
     ${statCard({ label: 'Targets', value: num(cats.target || 0), iconName: 'target', tone: (cats.target || 0) ? 'danger' : 'neutral', context: 'Explicit PvP authorisations' })}
@@ -99,6 +101,7 @@ function summaryStrip() {
     ${statCard({ label: 'Following / escorting', value: num(following.length), iconName: 'route', tone: following.length ? 'info' : 'neutral', context: following.length ? following.map((row) => `${row.bot}→${row.target}`).join(', ') : 'No follow watch active' })}
     ${statCard({ label: 'Guarding', value: num(guarding.length), iconName: 'shield', tone: guarding.length ? 'success' : 'neutral', context: guarding.length ? guarding.map((row) => `${row.bot}→${row.target}`).join(', ') : 'No guard watch active' })}
     ${statCard({ label: 'Observing', value: num(observing.length), iconName: 'eye', tone: observing.length ? 'info' : 'neutral', context: observing.length ? observing.map((row) => `${row.bot}→${row.target}`).join(', ') : 'Passive watches only report presence' })}
+    ${statCard({ label: 'Boat follow', value: num(boating.length), iconName: 'navigation', tone: boating.length ? 'info' : boatRows.length ? 'warning' : 'neutral', context: boating.length ? boating.map((row) => `${row.bot} on water`).join(', ') : boatRows.length ? boatRows.map((row) => `${row.bot} ${humanize(row.boat.state || 'boat')}`).join(', ') : 'No boat phase active' })}
   </div>`;
 }
 
@@ -115,6 +118,7 @@ function controlBar() {
         <label class="tiny muted" for="player-distance">Follow distance</label>
         <input class="input input--sm" id="player-distance" data-player-distance type="number" min="1" max="8" value="3" aria-label="Follow distance">
         <button class="button button--sm" type="button" data-command="players stop all" data-danger="true" data-confirm-title="Stop all watches" data-confirm-message="Clear follow, guard, escort and observe watches on every bot?">${icon('stop')} Stop all watches</button>
+        <button class="button button--sm" type="button" data-command="players boat status all" title="Report boat item, hull, water and steering state for every watch">${icon('navigation')} Boat status</button>
         <button class="button button--sm" type="button" data-command="players refresh">${icon('refresh')} Refresh</button>
       </div>
     </div>
@@ -267,10 +271,26 @@ function watchTable() {
     const detail = [ok ? 'moved' : 'blocked', move.durationMs ? duration(move.durationMs) : null, move.attempts ? `${move.attempts} attempt${move.attempts === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ');
     return `<span class="tiny ${ok ? '' : 'muted'}" title="${esc(move.error || '')}">${badge(ok ? 'OK' : 'Failed', ok ? 'success' : 'warning')} ${esc(detail)}${row.lastMoveAt ? ` · ${timeAgo(row.lastMoveAt)}` : ''}</span>`;
   };
-  return `<div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Bot</th><th>Mode</th><th>Target</th><th>Distance</th><th>Presence</th><th>Intercept</th><th>Last move</th><th>Last action</th><th></th></tr></thead><tbody>
+  const boatCell = (row) => {
+    const boat = row.boat;
+    if (!boat) return '<span class="tiny muted">—</span>';
+    if (!boat.supported) return `<span title="This adapter has no boat primitives">${badge('Unsupported', 'warning')}</span>`;
+    if (boat.mounted) {
+      const phase = boat.state === 'boating' ? 'Paddling' : boat.state === 'holding' ? 'Holding' : boat.state === 'dismounting' ? 'Landing' : 'Mounted';
+      return `<span title="${esc(boat.lastError || boat.lastAction || '')}">${badge(phase, 'info')}${boat.item ? ` <span class="tiny muted">${esc(boat.item)}</span>` : ''}</span>`;
+    }
+    if (boat.state === 'no-boat' || (!boat.item && /boat item|planks/i.test(boat.lastError || ''))) {
+      return `<span title="${esc(boat.lastError || 'No boat item and no planks or logs to craft one')}">${badge('No boat', 'warning')}</span>`;
+    }
+    if (boat.enabled === false) return `<span title="Boat following is disabled for this bot">${badge('Off', 'neutral')}</span>`;
+    if (boat.state && boat.state !== 'idle') return `<span title="${esc(boat.lastError || boat.lastAction || '')}">${badge(humanize(boat.state), 'info')}</span>`;
+    return `<span class="tiny muted">Ready${boat.item ? ` · ${esc(boat.item)}` : ''}</span>`;
+  };
+  return `<div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Bot</th><th>Mode</th><th>Boat</th><th>Target</th><th>Distance</th><th>Presence</th><th>Intercept</th><th>Last move</th><th>Last action</th><th></th></tr></thead><tbody>
     ${list.map((row) => `<tr>
       <td class="mono">${esc(row.bot)}</td>
       <td>${badge(row.mode || 'IDLE', row.mode ? 'info' : 'neutral')}${row.followCatchUp ? ` ${badge('Catch-up', 'warning')}` : ''}</td>
+      <td>${boatCell(row)}</td>
       <td>${esc(row.target || '—')}</td>
       <td>${row.distance === null || row.distance === undefined ? '—' : num(row.distance)}</td>
       <td>${row.visible ? badge('Visible', 'success') : row.targetOnline ? badge('Online', 'info') : badge('Offline', 'neutral')}</td>
@@ -433,6 +453,7 @@ export const playersPage = {
           <div class="card card--pad" style="margin-top:12px">
             <div class="card-title">Follow diagnostics</div>
             <p class="muted tiny"><span class="mono">Intercept</span> is the lead used to meet a moving player, capped at 4 blocks and derived from per-tick velocity (or a positional delta under 2.5 s). <span class="mono">Catch-up</span> starts when the gap exceeds follow distance + 6 and shortens the movement cadence to 500 ms. A failed move is retried after an 800 ms penalty rather than every tick.</p>
+            <p class="muted tiny" style="margin-top:8px"><span class="mono">Boat</span> engages only for follow/escort while the player is on water and a boat item, five planks or log-milled planks are available. The bot docks within placement reach, places and verifies the hull, boards the exact entity, then steers with collision-aware waypoints. A beached, destroyed or unconfirmed boat is reported and the bot steps ashore instead of pressing forward.</p>
           </div>
           <div class="card card--pad" style="margin-top:12px">
             <div class="card-title">Safety model</div>

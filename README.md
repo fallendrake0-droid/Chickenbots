@@ -115,6 +115,8 @@ src/
   players/
     registry.js             seen-player directory: entity sightings + server player list, no PvP authority
     controller.js           follow, guard, escort, come, greet, give, drop-loot and message controls
+  navigation/
+    boat.js                 dock, place/verify, board, collision-aware paddle and shore landing for player follow
   builder/builder.js        cooperative phased construction with real material transfers
   actions/                  survival, combat, mining, woodcutting, farming, fishing, sleep, exploration, inventory, home base
   commands/                 registry.js (validation/confirmation) + index.js (all commands)
@@ -322,6 +324,13 @@ pops, no hidden aim assist.
   player from measured velocity (or the last two sightings), switches to a 500 ms / 3.2 s catch-up pass
   once the gap exceeds distance + 6, keeps closing a fresh last-known position when the entity briefly
   leaves render distance, and reports lead, catch-up and last-move state on the Players page.
+  When the watched player is on water, follow/escort automatically switches to boat mode: the bot
+  docks within placement reach, places and verifies a real hull, boards that exact entity, paddles
+  with collision-aware waypoints and steps ashore when the player reaches land. A disabled, missing,
+  beached, destroyed or unconfirmed boat is reported honestly and never leaves the bot pressing
+  forward into terrain. With no boat item the controller crafts one from five planks, or mills
+  matching logs into planks first; a boat already carrying the player or another bot is never stolen.
+  `players boat status|on|off` reports or toggles the capability per bot.
   `follow stop` clears both the player watch and combat follow. Following never authorises PvP by
   itself. Death clears the stale target and releases that bot's target locks before respawn recovery.
 * **Action priority.** Dead → totem emergency → critical heal → teammate rescue → retreat → dodge →
@@ -333,7 +342,7 @@ Commands (all real state):
 combat [status|on|off|start|stop|mode <TEAM_FIGHT|DEFENSIVE|GUARD|FOLLOW|ARENA|BOSS|ESCORT|RETREAT>|guard x y z|duel <player>|rescue|heal]
 pve [on|off|status]            pvp [on|off|status]         target [add|remove|protect|unprotect|clear|list] <player>
 follow <player|bot> [distance 2-16] | follow stop
-players [list [category]|near [radius]|info <player>|history <player>|events|refresh|follow <player> [bot|all] [distance]|unfollow [player] [bot|all]|guard <player> [bot|all] [radius]|escort <player> [bot|all]|observe <player> [bot|all]|unwatch [player] [bot|all]|come <player> [bot|all]|stop [bot|all]|give <player> <item> [count] [bot|all]|drop <player> [loot|item] [count] [bot|all]|message <player> <text>|greet <player>|note <player> <text>|tag <player> <tag>|untag <player> <tag>|forget <player>|pvp [status|on|off]|mode <EXPLICIT|ARENA|DEFENSIVE>|target [add|remove|list] [player]|protect|trust|unprotect|untrust <player>|arena [list|on [radius] [name]|add <name> <x1 y1 z1 x2 y2 z2>|remove <name>|clear]]
+players [list [category]|near [radius]|info <player>|history <player>|events|refresh|follow <player> [bot|all] [distance]|unfollow [player] [bot|all]|guard <player> [bot|all] [radius]|escort <player> [bot|all]|observe <player> [bot|all]|boat [status|on|off] [bot|all]|unwatch [player] [bot|all]|come <player> [bot|all]|stop [bot|all]|give <player> <item> [count] [bot|all]|drop <player> [loot|item] [count] [bot|all]|message <player> <text>|greet <player>|note <player> <text>|tag <player> <tag>|untag <player> <tag>|forget <player>|pvp [status|on|off]|mode <EXPLICIT|ARENA|DEFENSIVE>|target [add|remove|list] [player]|protect|trust|unprotect|untrust <player>|arena [list|on [radius] [name]|add <name> <x1 y1 z1 x2 y2 z2>|remove <name>|clear]]
 gear [status|optimise|durability|progression|layout] [bot]         totem [status|reserve [n]|refill]
 food [status] [bot]            potions [status] [bot]        guard x y z [bot] | guard stop
 duel <player> confirm          arena on [radius] | arena off
@@ -569,7 +578,7 @@ defend [bot|stop]              explore [bot] [steps] | explore stop [bot|all]
 combat [status|on|off|start|stop|mode|guard|duel|rescue]   pve [on|off|status]   pvp [on|off|status]
 target [add|remove|protect|unprotect|clear|list] <player>                   arena on [radius]|off
 follow <player|bot> [distance 2-16] | follow stop
-players [list [category]|near [radius]|info <player>|history <player>|events|refresh|follow <player> [bot|all] [distance]|unfollow [player] [bot|all]|guard <player> [bot|all] [radius]|escort <player> [bot|all]|observe <player> [bot|all]|unwatch [player] [bot|all]|come <player> [bot|all]|stop [bot|all]|give <player> <item> [count] [bot|all]|drop <player> [loot|item] [count] [bot|all]|message <player> <text>|greet <player>|note <player> <text>|tag <player> <tag>|untag <player> <tag>|forget <player>|pvp [status|on|off]|mode <EXPLICIT|ARENA|DEFENSIVE>|target [add|remove|list] [player]|protect|trust|unprotect|untrust <player>|arena [list|on [radius] [name]|add <name> <x1 y1 z1 x2 y2 z2>|remove <name>|clear]]
+players [list [category]|near [radius]|info <player>|history <player>|events|refresh|follow <player> [bot|all] [distance]|unfollow [player] [bot|all]|guard <player> [bot|all] [radius]|escort <player> [bot|all]|observe <player> [bot|all]|boat [status|on|off] [bot|all]|unwatch [player] [bot|all]|come <player> [bot|all]|stop [bot|all]|give <player> <item> [count] [bot|all]|drop <player> [loot|item] [count] [bot|all]|message <player> <text>|greet <player>|note <player> <text>|tag <player> <tag>|untag <player> <tag>|forget <player>|pvp [status|on|off]|mode <EXPLICIT|ARENA|DEFENSIVE>|target [add|remove|list] [player]|protect|trust|unprotect|untrust <player>|arena [list|on [radius] [name]|add <name> <x1 y1 z1 x2 y2 z2>|remove <name>|clear]]
 gear [status|optimise|durability|progression|layout] [bot]    totem [status|reserve [n]|refill]   food|potions [status] [bot]
 guard x y z [bot] | guard stop             duel <player> confirm
 team combat [status|on|off|retreat|regroup|rescue|heal|attack <player>]
@@ -643,7 +652,9 @@ that related tasks sit together rather than in one long tab strip:
   The PvP policy panel edits the explicit target list, protection/trust and arena bounds, and
   selects EXPLICIT, ARENA or DEFENSIVE mode. A dedicated **Following players & watches** section
   lists active follows, guards, escorts and passive observations with per-row cancel actions;
-  unfollow clears only follow watches, never guard or escort.
+  unfollow clears only follow watches, never guard or escort. A **Boat follow** stat and per-watch
+  Boat cell show paddling/holding/landing, no-boat and unsupported states, and the Fleet connection
+  detail shows the live vehicle instead of guessing on foot.
 * **Gameplay** – survival, inventory, mining, excavation, woodcutting, farming, fishing,
   exploration and sleep. The Woodcutting section shows per-bot role, axe, verified log/sapling
   counts, reservations, support requests and catalogue data, with live scan, chop, store, relocate,

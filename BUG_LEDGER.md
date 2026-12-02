@@ -846,3 +846,23 @@ longer than its caller's budget when a caller requests an unbounded query; the
 budgeted path now avoids large indexes but a single cold index call remains
 outside JavaScript's preemption control. `BUG-27-10` is fixed in deterministic
 tests and unit coverage, not proven on a live server.
+
+## Round 76 — boat-following player watch
+
+| ID | Priority | Area | Problem | Cause | Change | Evidence |
+|---|---|---|---|---|---|---|
+| 76.1 | P1 | Player follow | Following a player onto water either swam slowly, lost the player or refused the route. There was no vehicle awareness anywhere in the player watch. | `PlayerController.tick()` only called `bot.goNear()`; no adapter exposed mount/dismount/vehicle/placeEntity, and the mock had no boat primitives. | Added `BoatController` in `navigation/boat.js` with explicit dock, place, board, paddle, hold, unstick, dismount and release phases plus a bounded water-surface BFS when a local heading fan is blocked. It runs inside the existing FOLLOW/ESCORT tick and only when the target is on water and a boat is available; otherwise the walking controller is unchanged. | `tests/boat-follow.test.js` — shore-to-water placement/mount, distance closure, island routing, planks/log milling, occupied-boat avoidance, render-distance loss, land dismount and PlayerController `movement: 'boat'`. |
+| 76.2 | P1 | Bot adapters | Mineflayer boat calls were unused, and a mock-only implementation would not prove the live call order. | `RealBot` had no boat methods; `MockBot` lacked a deterministic water vehicle model. | `RealBot`: `placeBoat()` equips one boat item, clicks the top face of an observed water block through `placeEntity`, waits for the returned Boat entity, `mountVehicle()` waits for `bot.vehicle`, `steerBoat()` uses `lookAt` + `moveVehicle(strafe, forward)`, and `dismountVehicle()` waits for the server to clear the vehicle. `MockBot` models the consumed item, hull entity, water-only steps, blocked-axis sliding and nearest standable dismount. Both publish `boatStatus()`. | RealBot fake-adapter test asserts the water reference, top face `(0,1,0)`, equip order, mount confirmation, `moveVehicle` argument order and dismount; MockBot primitive test covers place, steer and dry landing. |
+| 76.3 | P1 | Failure recovery | A missing boat, rejected placement, unconfirmed mount, beached hull or destroyed entity could leave a watch reporting success while the bot stood still or pressed into land. | No honest reason states or fallback path existed. | Every phase has a coded state and error (`no-boat`, `placement-failed`, `mount-failed`, `boat-lost`, `blocked`, `dismounted`). Placement failures back off up to 15 s, stale vehicle references are cleared, beached/blocked hulls are left at a verified landing, and a failed boat tick falls back to walking. Stop/unfollow/guard/target-offline releases the boat. | `tests/boat-follow.test.js` — destroyed hull returns `boat-lost`, missing item returns `no-boat`, a boat with passengers is left alone, and stopping a watch awaits the release. `tests/players-overhaul.test.js` — a lost boat never hands a still-mounted bot to the walking pathfinder. |
+| 76.4 | P2 | Website and command parity | Operators could not see or control the boat phase. | The Players and Fleet pages had no vehicle fields, and `players` had no boat subcommand. | Added `players boat [status|on|off] [bot|all]` (metadata mirror included). Players page: Boat follow stat card, per-watch Boat cell with Paddling/Holding/Landing/No boat/Unsupported, Boat status control. Fleet connection detail: live Vehicle row. | `tests/dashboard-controls.test.js` render/metadata assertions; boat command test executes status/off/on against a simulated runtime. |
+| 76.5 | P3 | Acceptance honesty | Boats are a new gameplay capability and could be over-claimed from a mock. | No live Paper session or browser-engine E2E was available. | Documented the deterministic coverage and the live gap. Synthetic bots start with two boats so the simulator can exercise the path; real bots need a carried boat, planks or logs, plus a table. | Full suite and lint gates; no live-server claim. |
+
+### Remaining limitations
+
+Boat placement, mount confirmation, steering and landing are proven against
+MockWorld and a fake Mineflayer adapter, not a live Paper/Aternos server. Real
+boat physics, server anti-cheat, chunks unloading mid-lake, two boats colliding
+and a live player's inventory were not exercised. The `RealBot` placement call
+relies on Mineflayer's `placeEntity` water-click semantics and its 5 s entity
+wait; a server that rejects boat placement reports `placement-failed` and the
+watch continues on foot.

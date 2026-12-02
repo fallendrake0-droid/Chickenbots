@@ -3,6 +3,7 @@
 const { BOT_NAMES, config } = require('../config');
 const { isHostile } = require('../actions/common');
 const { cleanName } = require('./registry');
+const { BoatController } = require('../navigation/boat');
 
 const FOLLOW_DISTANCE = 3;
 const GUARD_RADIUS = 8;
@@ -51,7 +52,24 @@ class PlayerController {
     this.lastMessage = null;
     this.offlineSince = null;
     this.observing = null;
-    this.stats = { follows: 0, guards: 0, escorts: 0, observations: 0, drops: 0, delivered: 0, messages: 0, defences: 0, autoStops: 0 };
+    // Boat following is part of the player watch, not a separate task. It
+    // engages only for FOLLOW/ESCORT while the target is on water and a boat
+    // is available; otherwise the walking controller below stays authoritative.
+    this.boat = new BoatController({ bot, logger });
+    this.stats = { follows: 0, guards: 0, escorts: 0, observations: 0, drops: 0, delivered: 0, messages: 0, defences: 0, autoStops: 0, boatFollows: 0 };
+  }
+
+  _releaseBoat(reason) {
+    if (!this.boat || typeof this.boat.release !== 'function') return null;
+    if (!this.boat.isMounted() && this.boat.state === 'idle') {
+      this._boatRelease = null;
+      return null;
+    }
+    this._boatRelease = this.boat.release({ reason }).catch((err) => {
+      this.lastError = err.message;
+      return { ok: false, error: err.message };
+    });
+    return this._boatRelease;
   }
 
   isActive() { return Boolean(this.mode && this.target); }
@@ -68,6 +86,7 @@ class PlayerController {
     }
     const target = this._target(name);
     if (!target.ok) return target;
+    this._releaseBoat('switching to observe');
     this.mode = 'OBSERVE';
     this.target = target.name;
     this.followDistance = Math.max(4, this.followDistance);
@@ -181,6 +200,9 @@ class PlayerController {
     // The top-level `follow` command supports 2-16; `players follow` keeps its
     // narrower 1-8 UI range. Do not silently clamp an explicit operator value.
     const dist = Math.max(1, Math.min(16, Number(distance) || FOLLOW_DISTANCE));
+    if (this.mode !== 'FOLLOW' || String(this.target || '').toLowerCase() !== target.name.toLowerCase()) {
+      this._releaseBoat('follow target changed');
+    }
     this.mode = 'FOLLOW';
     this.target = target.name;
     this.followDistance = dist;
@@ -196,6 +218,7 @@ class PlayerController {
   guard(name, { radius = GUARD_RADIUS, distance = FOLLOW_DISTANCE } = {}) {
     const target = this._target(name);
     if (!target.ok) return target;
+    this._releaseBoat('switching to guard');
     this.mode = 'GUARD';
     this.target = target.name;
     if (this.combat && this.combat.mode === 'FOLLOW' && typeof this.combat.stopFollow === 'function') this.combat.stopFollow();
@@ -216,6 +239,9 @@ class PlayerController {
   escort(name, { distance = 2, radius = 10 } = {}) {
     const target = this._target(name);
     if (!target.ok) return target;
+    if (this.mode !== 'ESCORT' || String(this.target || '').toLowerCase() !== target.name.toLowerCase()) {
+      this._releaseBoat('escort target changed');
+    }
     this.mode = 'ESCORT';
     this.target = target.name;
     this.followDistance = Math.max(1, Math.min(4, Number(distance) || 2));
@@ -238,6 +264,7 @@ class PlayerController {
     if (typeof this.bot.cancelMotion === 'function') {
       try { this.bot.cancelMotion('player watch stopped'); } catch (_) { /* optional */ }
     }
+    this._releaseBoat('player watch stopped');
     this.observing = null;
     this.offlineSince = null;
     this._syncActivity();
@@ -276,6 +303,7 @@ class PlayerController {
     if (typeof this.bot.cancelMotion === 'function') {
       try { this.bot.cancelMotion('player unfollowed'); } catch (_) { /* optional */ }
     }
+    this._releaseBoat('player unfollowed');
     this._syncActivity();
     this._note(`unfollow ${previousTarget}`);
     return {
@@ -297,7 +325,10 @@ class PlayerController {
   }
 
   async tick({ deadlineAt = 0 } = {}) {
-    if (!this.isActive()) return { ok: true, active: false, status: this.status() };
+    if (!this.isActive()) {
+      if (this.boat && this.boat.isMounted()) this._releaseBoat('player watch cleared');
+      return { ok: true, active: false, status: this.status() };
+    }
     if (!this.bot.position) return { ok: true, active: true, visible: false, error: 'bot has no position', status: this.status() };
     // Snapshot the watch identity for this pass. stop()/unfollow() can run
     // while a movement await is in flight (the safety watchdog cancels the
@@ -341,6 +372,7 @@ class PlayerController {
           this.observing = null;
           this.offlineSince = null;
           this.stats.autoStops++;
+          this._releaseBoat('target offline');
           this._syncActivity();
           this._note('auto-stop: target offline', `${previous} target was offline for 60s`);
           return { ok: true, active: false, visible: false, online: false, autoStopped: true, previous, status: this.status() };
@@ -353,6 +385,49 @@ class PlayerController {
       // instead of standing still until they reappear.
       const fresh = Boolean(seen && seen.online && seen.positionFresh && seen.position);
       const gap = fresh ? Math.hypot(seen.position.x - this.bot.position.x, seen.position.y - this.bot.position.y, seen.position.z - this.bot.position.z) : Infinity;
+      // A mounted boat must keep its own controls while the entity is briefly
+      // out of render distance. Calling the pathfinder here would fight the
+      // hull and could leave the boat behind. A fresh last-known water position
+      // may also start a boat phase; a stale one only holds or releases.
+      if (this.boat && (this.boat.isMounted() || (fresh && gap > this.followDistance + 1.5))) {
+        const pseudo = {
+          name: target, username: target,
+          position: fresh ? { ...seen.position } : { ...this.bot.position },
+          velocity: null
+        };
+        const boat = await this.boat.tick({
+          entity: pseudo,
+          targetPosition: pseudo.position,
+          distance: this.followDistance,
+          deadlineAt,
+          fresh
+        });
+        if (!stillActive()) {
+          if (boat && boat.engaged) this._releaseBoat('watch cleared during a boat step');
+          return cancelled();
+        }
+        if (boat && boat.engaged) {
+          this.lastMoveAt = Date.now();
+          this._note(`boat ${boat.phase || 'hold'} ${target}`, boat.error || null);
+          return {
+            ok: boat.ok !== false, active: true, visible: false, online,
+            target, mode, movement: 'boat', boat,
+            positionFresh: fresh, lastSeenPursuit: fresh,
+            status: this.status()
+          };
+        }
+        if (this.boat.isMounted()) {
+          // The vehicle is still authoritative: never hand the bot to the
+          // walker while it is sitting in a hull.
+          this._note('boat hold while the target is unseen', boat ? boat.reason || null : null);
+          return {
+            ok: false, active: true, visible: false, online,
+            target, mode, movement: 'boat', boat,
+            positionFresh: fresh, lastSeenPursuit: false,
+            status: this.status()
+          };
+        }
+      }
       if (fresh && gap > this.followDistance + 1.5 && Date.now() >= this.lastMoveAt + 900) {
         const moveBudget = budgetFor(1800);
         if (moveBudget >= 500) {
@@ -391,7 +466,7 @@ class PlayerController {
       if (this.observing) this.observing.lastPosition = seen && seen.position ? { ...seen.position } : { ...entity.position };
       return { ok: true, active: true, visible: true, target, mode, distance: dist, observation: true, status: this.status() };
     }
-    if ((mode === 'GUARD' || mode === 'ESCORT') && this.combat) {
+    if ((mode === 'GUARD' || mode === 'ESCORT') && this.combat && !(this.boat && this.boat.isMounted())) {
       const threats = (typeof this.bot.entitiesNear === 'function' ? this.bot.entitiesNear(this.guardRadius, entity.position) : [])
         .filter((candidate) => isHostile(candidate)
           || (Boolean(candidate && (candidate.username || candidate.type === 'player'))
@@ -425,6 +500,66 @@ class PlayerController {
     // already in range does not spend the safety pass pathfinding again.
     this.followCatchUp = dist > this.followDistance + 6;
     const cooldown = this.followCatchUp ? 500 : 800;
+    const intercept = this._interceptPoint(entity, { previousPosition, previousAt });
+    // Boats steer more slowly than a sprinting player, so lead by at most half
+    // the walking intercept. A full 4-block lead made the hull orbit the player.
+    const boatTarget = {
+      x: entity.position.x + ((intercept.position ? intercept.position.x : entity.position.x) - entity.position.x) * 0.5,
+      y: entity.position.y,
+      z: entity.position.z + ((intercept.position ? intercept.position.z : entity.position.z) - entity.position.z) * 0.5
+    };
+    if ((mode === 'FOLLOW' || mode === 'ESCORT') && this.boat
+      && (dist > this.followDistance + 1.5 || this.boat.isMounted())) {
+      const beforeDistance = dist;
+      const boat = await this.boat.tick({
+        entity,
+        targetPosition: boatTarget,
+        distance: this.followDistance,
+        deadlineAt,
+        fresh: true
+      });
+      if (!stillActive()) {
+        if (boat && boat.engaged) this._releaseBoat('watch cleared during a boat step');
+        return cancelled();
+      }
+      if (boat && boat.engaged) {
+        this.followLead = intercept.leadMs;
+        this.lastMoveAt = Date.now();
+        if (boat.move) {
+          this.lastMoveResult = {
+            ok: boat.move.ok !== false,
+            error: boat.move.error || null,
+            durationMs: boat.move.durationMs || null,
+            arrived: null
+          };
+        }
+        if (boat.error) this.lastError = boat.error;
+        else if (boat.phase === 'boating') this.lastError = null;
+        if (boat.phase === 'boating' && !this._boatWasBoating) this.stats.boatFollows++;
+        this._boatWasBoating = boat.phase === 'boating';
+        this._note(`boat ${boat.phase || 'follow'} ${target}`, boat.error || null);
+        const afterDistance = Math.hypot(
+          entity.position.x - this.bot.position.x,
+          entity.position.y - this.bot.position.y,
+          entity.position.z - this.bot.position.z
+        );
+        return {
+          ok: boat.ok !== false, active: true, visible: true, target, mode,
+          movement: 'boat', boat, distance: afterDistance,
+          closedTo: afterDistance < beforeDistance,
+          status: this.status()
+        };
+      }
+      if (this.boat.isMounted()) {
+        this._note('boat hold while the target is out of reach', boat ? boat.reason || null : null);
+        return {
+          ok: false, active: true, visible: true, target, mode,
+          movement: 'boat', boat, distance: dist,
+          closedTo: false, status: this.status()
+        };
+      }
+      this._boatWasBoating = false;
+    }
     if (dist > this.followDistance + 1.5 && Date.now() >= this.lastMoveAt + cooldown) {
       const moveBudget = budgetFor(this.followCatchUp ? 3200 : 2400);
       if (moveBudget < 600) {
@@ -434,7 +569,6 @@ class PlayerController {
           error: 'safety budget too low for another player-watch move', status: this.status()
         };
       }
-      const intercept = this._interceptPoint(entity, { previousPosition, previousAt });
       this.followLead = intercept.leadMs;
       const goal = { ...entity, position: intercept.position || entity.position };
       this.lastMoveAt = Date.now();
@@ -658,6 +792,7 @@ class PlayerController {
       lastError: this.lastError,
       lastDrop: this.lastDrop,
       lastMessage: this.lastMessage,
+      boat: this.boat ? this.boat.status() : null,
       stats: { ...this.stats }
     };
   }

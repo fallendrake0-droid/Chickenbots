@@ -60,6 +60,12 @@
 - Round 72: surface farmers stay anchored to the existing plot; empty/immature
   harvests, local planting and plot extensions no longer trigger a home trip,
   and the Farming page shows the plot anchor and stay policy (`72.1`–`72.4`).
+- Round 75: bounded cooperative mining scans; Mining page aggregates fleet
+  slice/yield/read health and stale-target rejections (`75.1`–`75.6`).
+- Round 76 (operator-requested): boat-following player watch. A bounded
+  `navigation/boat.js` phase module, additive adapter primitives, the
+  `players boat` command and Players/Fleet status parity (`76.1`–`76.5`). This
+  is a capability inside the existing player-watch contract, not a new page.
 - Any further V6.x bug fixes accepted before the release gate.
 - Live World dashboard work already committed after `v6.1.0` must be described
   honestly in the release notes; it is dashboard integration work, not live

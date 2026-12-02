@@ -2372,7 +2372,7 @@ function registerCombat(registry, services) {
   });
 
   registry.register({
-    name: 'follow', category: 'combat', summary: 'Follow a player with a persistent verified watch, or a teammate in formation', usage: 'follow <player|bot> [distance] | follow stop',
+    name: 'follow', category: 'combat', summary: 'Follow a player with a persistent verified watch (boats included), or a teammate in formation', usage: 'follow <player|bot> [distance] | follow stop',
     execute: async (args) => {
       const requested = String(args[0] || '').trim();
       if (!requested) throw new CommandError('usage: follow <bot|player> [distance] | follow stop');
@@ -2518,7 +2518,7 @@ function registerPlayers(registry, services) {
   registry.register({
     name: 'players', aliases: ['player'], category: 'players', maxArgs: 64,
     summary: 'Player directory, presence, teams/trust, follow/escort/observe, gifts and messages',
-    usage: 'players [list [category]|near [radius]|info <player>|history <player>|events|refresh|follow <player> [bot|all] [distance]|escort <player> [bot|all]|guard <player> [bot|all] [radius]|observe <player> [bot|all]|unwatch [player] [bot|all]|unfollow [player] [bot|all]|come <player> [bot|all]|stop [bot|all]|give <player> <item> [count] [bot|all]|drop <player> [loot|item] [count] [bot|all]|message <player> <text>|greet <player>|note <player> <text>|tag <player> <tag>|untag <player> <tag>|forget <player>|pvp [status|on|off]|mode <EXPLICIT|ARENA|DEFENSIVE>|target [add|remove|list] [player]|protect|trust|unprotect|untrust <player>]',
+    usage: 'players [list [category]|near [radius]|info <player>|history <player>|events|refresh|follow <player> [bot|all] [distance]|escort <player> [bot|all]|guard <player> [bot|all] [radius]|observe <player> [bot|all]|boat [status|on|off] [bot|all]|unwatch [player] [bot|all]|unfollow [player] [bot|all]|come <player> [bot|all]|stop [bot|all]|give <player> <item> [count] [bot|all]|drop <player> [loot|item] [count] [bot|all]|message <player> <text>|greet <player>|note <player> <text>|tag <player> <tag>|untag <player> <tag>|forget <player>|pvp [status|on|off]|mode <EXPLICIT|ARENA|DEFENSIVE>|target [add|remove|list] [player]|protect|trust|unprotect|untrust <player>]',
     execute: async (args) => {
       const sub = String(args[0] || 'list').toLowerCase();
       const directory = registryForPlayers();
@@ -2672,6 +2672,46 @@ function registerPlayers(registry, services) {
           trustedPlayers: controllers[0] ? controllers[0].combat.pvp.listTrusted() : []
         };
       }
+      if (sub === 'boat' || sub === 'boats') {
+        const first = String(args[1] || '').toLowerCase();
+        const action = ['status', 'on', 'off'].includes(first) ? first : 'status';
+        if (args[1] !== undefined && action === 'status' && first !== 'status' && !targetOrDefault(args[1])) {
+          throw new CommandError('usage: players boat [status|on|off] [bot|all]');
+        }
+        const targetArg = ['status', 'on', 'off'].includes(first) ? args[2] : args[1];
+        if (targetArg !== undefined && !targetOrDefault(targetArg)) {
+          throw new CommandError(`unknown bot or fleet target '${targetArg}'`);
+        }
+        const target = targetOrDefault(targetArg) || 'all';
+        const controllers = targetActions(services, target).filter((actions) => actions.players && actions.players.boat);
+        if (!controllers.length) throw new CommandError('player controller with boat support is unavailable');
+        if (action === 'status') {
+          const rows = controllers.map((actions) => ({
+            bot: actions.bot.name,
+            ...actions.players.boat.status()
+          }));
+          return {
+            ok: true, command: 'players boat', target,
+            enabled: rows.filter((row) => row.enabled).length,
+            mounted: rows.filter((row) => row.mounted).length,
+            rows
+          };
+        }
+        const enabled = action === 'on';
+        const results = [];
+        for (const actions of controllers) {
+          const row = { bot: actions.bot.name, ...actions.players.boat.setEnabled(enabled) };
+          if (!enabled && actions.players.boat.releasePromise) {
+            const released = await actions.players.boat.releasePromise;
+            row.released = Boolean(released && released.ok !== false);
+          }
+          results.push(row);
+        }
+        return {
+          ok: results.every((row) => row.ok !== false),
+          command: `players boat ${action}`, target, enabled, results
+        };
+      }
       if (sub === 'following' || sub === 'watches') {
         if (args[2] !== undefined) throw new CommandError(`usage: players ${sub} [bot|all]`);
         if (args[1] !== undefined && !targetOrDefault(args[1])) throw new CommandError(`unknown bot or fleet target '${args[1]}'`);
@@ -2688,10 +2728,18 @@ function registerPlayers(registry, services) {
         const target = targetOrDefault(args[1]) || 'all';
         // Stop must clear a watch even for a bot that is currently offline;
         // otherwise it would resume following a stale player after reconnect.
-        const results = targetActions(services, target).map((actions) => ({
-          bot: actions.bot.name,
-          ...(actions.players ? actions.players.stop() : { ok: false, error: 'player controller unavailable' })
-        }));
+        const results = [];
+        for (const actions of targetActions(services, target)) {
+          const row = {
+            bot: actions.bot.name,
+            ...(actions.players ? actions.players.stop() : { ok: false, error: 'player controller unavailable' })
+          };
+          if (actions.players && actions.players._boatRelease) {
+            const released = await actions.players._boatRelease;
+            row.boatReleased = Boolean(released && released.ok !== false);
+          }
+          results.push(row);
+        }
         return { command: 'players stop', ok: results.every((row) => row.ok !== false), completed: results.length, results };
       }
       if (sub === 'unfollow') {
@@ -2714,10 +2762,18 @@ function registerPlayers(registry, services) {
           throw new CommandError(`unknown bot or fleet target '${explicitTarget}'`);
         }
         const target = targetOrDefault(explicitTarget) || 'all';
-        const results = targetActions(services, target).map((actions) => ({
-          bot: actions.bot.name,
-          ...(actions.players ? actions.players.unfollow(player) : { ok: false, error: 'player controller unavailable' })
-        }));
+        const results = [];
+        for (const actions of targetActions(services, target)) {
+          const row = {
+            bot: actions.bot.name,
+            ...(actions.players ? actions.players.unfollow(player) : { ok: false, error: 'player controller unavailable' })
+          };
+          if (actions.players && actions.players._boatRelease) {
+            const released = await actions.players._boatRelease;
+            row.boatReleased = Boolean(released && released.ok !== false);
+          }
+          results.push(row);
+        }
         const cancelled = results.filter((row) => row.stopped).length;
         return {
           command: 'players unfollow', target, player,

@@ -47,6 +47,12 @@ class BotAdapter {
     this.pitch = 0;
     this.dimension = 'overworld';
     this.inventory = {};
+    // Set while the bot is a passenger in a boat/minecart. Adapters that do
+    // not support vehicles leave it null and the boat controller degrades.
+    this.vehicle = null;
+    // Base adapters expose honest no-op boat methods, so method presence is
+    // not evidence of support. Concrete adapters opt in explicitly.
+    this.boatSupport = false;
     this.equipment = { pickaxe: 0, axe: 0, shovel: 0, sword: 0, armor: 0, shield: false, bow: false };
     this.isSleeping = false;
     this.effects = {};
@@ -123,6 +129,13 @@ class BotAdapter {
 
   hasItem(name) { return this.countItem(name); }
 
+  /** First usable boat stack in the inventory, or null. */
+  boatItem() {
+    return Object.keys(this.inventory || {})
+      .filter((name) => /(^|_)boat$/.test(name) && Number(this.inventory[name]) > 0)
+      .sort((a, b) => (a === 'oak_boat' ? -1 : b === 'oak_boat' ? 1 : a.localeCompare(b)))[0] || null;
+  }
+
   inventoryCount() { return Object.values(this.inventory).reduce((s, n) => s + n, 0); }
 
   distinctItems() { return Object.keys(this.inventory).filter((k) => this.inventory[k] > 0).length; }
@@ -160,6 +173,8 @@ class BotAdapter {
         // Follow interception needs the raw motion vector. Dropping it here
         // made every entity snapshot look stationary to PlayerController.
         velocity: e.velocity ? { x: Number(e.velocity.x) || 0, y: Number(e.velocity.y) || 0, z: Number(e.velocity.z) || 0 } : null,
+        vehicle: e.vehicle ? { id: e.vehicle.id, name: e.vehicle.name || e.vehicle.type || null, type: e.vehicle.type || null } : null,
+        passengers: Array.isArray(e.passengers) ? e.passengers.map((passenger) => passenger && passenger.id).filter((id) => id !== undefined) : [],
         health: e.health,
         hostile: Boolean(e.hostile),
         alive: e.alive !== false
@@ -171,6 +186,12 @@ class BotAdapter {
   }
 
   distanceTo(pos) { return distance(this.position, pos); }
+
+  /** Optional boat primitives; controllers degrade honestly without them. */
+  async placeBoat() { return { ok: false, error: 'adapter does not support boat placement' }; }
+  async mountVehicle() { return { ok: false, error: 'adapter does not support mounting vehicles' }; }
+  async dismountVehicle() { return { ok: false, error: 'adapter does not support dismounting vehicles' }; }
+  async steerBoat() { return { ok: false, error: 'adapter does not support steering boats' }; }
 
   /** Optional farming primitives; controllers degrade honestly without them. */
   async tillSoil() { return { ok: false, error: 'adapter does not support tilling soil' }; }
@@ -249,6 +270,7 @@ class BotAdapter {
       worldRevision: this.worldRevision,
       inventory: { ...this.inventory },
       equipment: { ...this.equipment },
+      vehicle: this.vehicle ? { id: this.vehicle.id, type: this.vehicle.type || null, name: this.vehicle.name || this.vehicle.type || null } : null,
       armor: this.armorPoints(),
       isSleeping: this.isSleeping,
       effects: { ...this.effects },

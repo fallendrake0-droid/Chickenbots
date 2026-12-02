@@ -28,6 +28,7 @@ const SHOVEL_BLOCKS = new Set(['dirt', 'grass_block', 'coarse_dirt', 'podzol', '
 const AXE_BLOCKS = /_log$|_wood$|_planks$|_fence$|_door$|_trapdoor$|crafting_table|chest|barrel|bookshelf/;
 
 const RECIPES = {
+  oak_boat: { yield: 1, ingredients: { oak_planks: 5 } },
   oak_planks: { yield: 4, ingredients: { oak_log: 1 } },
   stick: { yield: 4, ingredients: { oak_planks: 2 } },
   crafting_table: { yield: 1, ingredients: { oak_planks: 4 } },
@@ -83,6 +84,7 @@ class MockBot extends BotAdapter {
     super({ name, world, logger, speed });
     this.world = world || new MockWorld();
     this.speed = speed;
+    this.boatSupport = true;
     // Construction workers on a real server use scaffolds for roofs; the mock
     // has no scaffold task, so it accepts the same placement from the ground
     // within a slightly larger (but still bounded) working reach.
@@ -1161,6 +1163,184 @@ class MockBot extends BotAdapter {
     const toss = Math.min(count, this.countItem(itemName));
     this.removeItem(itemName, toss);
     return { ok: true, item: itemName, count: toss };
+  }
+
+  /** First usable boat stack in the inventory, or null. */
+  boatItem() {
+    return Object.keys(this.inventory)
+      .filter((name) => /(^|_)boat$/.test(name) && this.inventory[name] > 0)
+      .sort((a, b) => (a === 'oak_boat' ? -1 : b === 'oak_boat' ? 1 : a.localeCompare(b)))[0] || null;
+  }
+
+  /** Top water block under a bobbing hull, mirroring the real adapter. */
+  _surfaceWaterAt(position) {
+    if (!position) return false;
+    const x = Math.floor(position.x);
+    const z = Math.floor(position.z);
+    const top = Math.floor(position.y) + 1;
+    for (let y = top; y >= top - 3; y--) {
+      if (this._waterAt({ x, y, z }) && this._emptyAt({ x, y: y + 1, z })) return true;
+    }
+    return false;
+  }
+
+  _waterAt(pos) {
+    const block = this.getBlock({ x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) });
+    return Boolean(block && block.name === 'water');
+  }
+
+  _emptyAt(pos) {
+    const block = this.getBlock({ x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) });
+    return Boolean(block && ['air', 'cave_air', 'void_air'].includes(block.name));
+  }
+
+  _boatEntity(entityOrId) {
+    const id = entityOrId && typeof entityOrId === 'object' ? entityOrId.id : entityOrId;
+    const entity = this.world.entities.find((entry) => entry.id === id && entry.alive !== false);
+    if (!entity) return null;
+    const kind = String(entity.type || entity.name || '').toLowerCase();
+    return kind === 'boat' || kind.endsWith('_boat') ? entity : null;
+  }
+
+  /**
+   * Place a boat on a water source block. The water block is the placement
+   * reference; the entity sits just above it, matching the server's surface
+   * spawn. Air above is required so the bot itself has room to sit down.
+   */
+  async placeBoat(waterPos, itemName = null) {
+    if (!finiteMockPosition(waterPos)) return { ok: false, error: 'invalid boat placement position' };
+    const water = { x: Math.floor(waterPos.x), y: Math.floor(waterPos.y), z: Math.floor(waterPos.z) };
+    if (!this._waterAt(water)) return { ok: false, error: 'boat placement needs a water block' };
+    if (!this._emptyAt({ x: water.x, y: water.y + 1, z: water.z })
+      || !this._emptyAt({ x: water.x, y: water.y + 2, z: water.z })) {
+      return { ok: false, error: 'no air above the water for a boat and passenger' };
+    }
+    if (distance(this.position, water) > 4.8) return { ok: false, error: 'water is out of placement reach' };
+    const item = itemName && this.countItem(itemName) > 0 ? itemName : this.boatItem();
+    if (!item) return { ok: false, error: 'no boat item in inventory' };
+    this.removeItem(item, 1);
+    this.heldItem = null;
+    const id = this.world.entities.reduce((max, entry) => Math.max(max, Number(entry.id) || 0), 0) + 1;
+    const entity = {
+      id, type: 'boat', name: 'boat', alive: true,
+      position: { x: water.x + 0.5, y: water.y + 0.5, z: water.z + 0.5 },
+      velocity: { x: 0, y: 0, z: 0 }
+    };
+    this.world.entities.push(entity);
+    this.stats.boatsPlaced = (this.stats.boatsPlaced || 0) + 1;
+    await this._wait(100);
+    return { ok: true, entity, item, consumed: 1 };
+  }
+
+  async mountVehicle(entityOrId) {
+    const wantedId = entityOrId && typeof entityOrId === 'object' ? entityOrId.id : entityOrId;
+    if (this.vehicle) {
+      const current = this._boatEntity(this.vehicle);
+      if (!current) return { ok: false, error: 'vehicle is stale' };
+      if (wantedId === undefined || wantedId === null || current.id === wantedId) {
+        return { ok: true, already: true, vehicle: current };
+      }
+      return { ok: false, error: 'already in a different boat' };
+    }
+    const entity = this._boatEntity(entityOrId);
+    if (!entity) return { ok: false, error: 'boat entity not found' };
+    if (distance(this.position, entity.position) > 4.8) return { ok: false, error: 'boat is out of mount reach' };
+    this.vehicle = entity;
+    this.position = { ...entity.position };
+    this.inWater = true;
+    this.stats.boatMounts = (this.stats.boatMounts || 0) + 1;
+    await this._wait(100);
+    return { ok: true, vehicle: entity, verified: true };
+  }
+
+  async dismountVehicle() {
+    if (!this.vehicle) return { ok: true, already: true, vehicle: null };
+    const boat = this.vehicle;
+    this.vehicle = null;
+    const landing = nearestStandable(this, boat.position, { maxNearbyRadius: 3, allowWater: false });
+    if (landing.ok) {
+      this.position = { ...landing.position };
+      this.inWater = false;
+    } else {
+      this.position = { ...boat.position };
+      this.inWater = true;
+    }
+    this.stats.boatDismounts = (this.stats.boatDismounts || 0) + 1;
+    await this._wait(80);
+    return { ok: true, vehicle: null, boat: { id: boat.id, position: { ...boat.position } }, position: { ...this.position }, landed: Boolean(landing.ok) };
+  }
+
+  /**
+   * One deterministic paddle step. The controller supplies a look point; the
+   * mock turns that into a short move so tests can observe progress without a
+   * physics loop. A blocked diagonal slides along a free axis, and a fully
+   * blocked step reports `blocked` instead of teleporting through shore.
+   */
+  async steerBoat({ lookAt = null, forward = 0, strafe = 0 } = {}) {
+    if (!this.vehicle || !this._boatEntity(this.vehicle)) {
+      this.vehicle = null;
+      return { ok: false, error: 'not in a boat' };
+    }
+    const f = Math.max(-1, Math.min(1, Number(forward) || 0));
+    const s = Math.max(-1, Math.min(1, Number(strafe) || 0));
+    this.vehicle.forward = f;
+    this.vehicle.strafe = s;
+    if (!f) return { ok: true, moved: 0, blocked: false, position: { ...this.position } };
+    let dx = 0;
+    let dz = 0;
+    if (lookAt && finiteMockPosition(lookAt)) {
+      dx = lookAt.x - this.position.x;
+      dz = lookAt.z - this.position.z;
+    } else {
+      dx = Math.sin(Number(this.yaw) || 0);
+      dz = Math.cos(Number(this.yaw) || 0);
+    }
+    const length = Math.hypot(dx, dz) || 1;
+    dx /= length;
+    dz /= length;
+    if (s) {
+      const angle = s * 0.42;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const rx = dx * cos - dz * sin;
+      const rz = dx * sin + dz * cos;
+      dx = rx;
+      dz = rz;
+    }
+    const step = 0.55 * (f > 0 ? 1 : 0.6);
+    const move = (mx, mz) => {
+      const next = {
+        x: this.position.x + mx, y: this.position.y, z: this.position.z + mz
+      };
+      if (!this._waterAt({ x: Math.floor(next.x), y: Math.floor(next.y - 0.4), z: Math.floor(next.z) })) return null;
+      return next;
+    };
+    let next = move(dx * step, dz * step);
+    if (!next && Math.abs(dx) > 0.05) next = move(Math.sign(dx) * step, 0);
+    if (!next && Math.abs(dz) > 0.05) next = move(0, Math.sign(dz) * step);
+    if (!next) return { ok: false, blocked: true, moved: 0, position: { ...this.position }, error: 'boat is blocked by terrain' };
+    const moved = Math.hypot(next.x - this.position.x, next.z - this.position.z);
+    this.position = next;
+    this.vehicle.position = { ...next };
+    this.vehicle.velocity = { x: (next.x - (this.vehicle.lastX ?? next.x)), y: 0, z: (next.z - (this.vehicle.lastZ ?? next.z)) };
+    this.vehicle.lastX = next.x;
+    this.vehicle.lastZ = next.z;
+    this.inWater = true;
+    this.stats.boatSteps = (this.stats.boatSteps || 0) + 1;
+    await this._wait(60);
+    return { ok: true, moved: Number(moved.toFixed(3)), blocked: false, position: { ...next } };
+  }
+
+  boatStatus() {
+    if (this.vehicle && !this._boatEntity(this.vehicle)) this.vehicle = null;
+    return {
+      supported: true,
+      mounted: Boolean(this.vehicle),
+      item: this.boatItem(),
+      vehicle: this.vehicle ? { id: this.vehicle.id, position: { ...this.vehicle.position } } : null,
+      water: this._surfaceWaterAt(this.position),
+      stats: { placed: this.stats.boatsPlaced || 0, mounts: this.stats.boatMounts || 0, dismounts: this.stats.boatDismounts || 0, steps: this.stats.boatSteps || 0 }
+    };
   }
 
   async craft(itemName, count = 1) {

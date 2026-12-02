@@ -380,7 +380,7 @@ const COMMAND_METADATA = Object.freeze({
     args: [sub('action', { position: 0 }), text('value', { position: 1 })],
     subcommands: [
       'list', 'near', 'info', 'history', 'events', 'refresh', { name: 'mode', args: [enumArg('mode', [...TARGET_MODES])] },
-      'follow', 'escort', 'guard', 'observe',
+      'follow', 'escort', 'guard', 'observe', 'boat',
       'unwatch', 'unfollow', 'come', 'stop', 'give', 'drop', 'message', 'greet', 'note', 'tag',
       'untag', 'forget', 'pvp', 'target', 'protect', 'trust', 'unprotect', 'untrust', 'arena'
     ],

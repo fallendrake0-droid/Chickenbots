@@ -137,6 +137,7 @@ class RealBot extends BotAdapter {
     this._mineflayer = mineflayer;
     this._createBot = createBot;
     this.bot = null;
+    this.boatSupport = true;
     this.connected = false;
     this.spawned = false;
     this.authenticated = false;
@@ -1234,6 +1235,15 @@ class RealBot extends BotAdapter {
     const generation = this.connection.generation;
     const owns = () => this.bot === bot && this.connection.isCurrent(generation);
     this._ownsEvent = owns;
+    const syncVehicle = () => {
+      if (!owns()) return;
+      this.vehicle = this._vehicleInfo(bot.vehicle);
+      if (this.vehicle && this.vehicle.position) this.position = { ...this.vehicle.position };
+    };
+    bot.on('mount', syncVehicle);
+    bot.on('dismount', syncVehicle);
+    bot.on('spawn', syncVehicle);
+    bot.on('end', () => { if (this.bot === bot) this.vehicle = null; });
     this._installChatCompat(bot);
     bot.on('login', () => {
       if (!owns()) return;
@@ -2529,6 +2539,8 @@ class RealBot extends BotAdapter {
         username: entity.username,
         position: { ...entity.position },
         velocity: entity.velocity ? { x: Number(entity.velocity.x) || 0, y: Number(entity.velocity.y) || 0, z: Number(entity.velocity.z) || 0 } : null,
+        vehicle: entity.vehicle ? { id: entity.vehicle.id, name: entity.vehicle.name || entity.vehicle.type || null, type: entity.vehicle.type || null } : null,
+        passengers: Array.isArray(entity.passengers) ? entity.passengers.map((passenger) => passenger && passenger.id).filter((id) => id !== undefined) : [],
         health: entity.health,
         hostile: Boolean(entity.hostile),
         blocking: Boolean(entity.usingItem || entity.blocking),
@@ -3769,6 +3781,166 @@ class RealBot extends BotAdapter {
     };
   }
 
+  _vehicleInfo(vehicle = this.bot && this.bot.vehicle) {
+    if (!vehicle) return null;
+    return {
+      id: vehicle.id,
+      type: vehicle.type || null,
+      name: vehicle.name || vehicle.type || null,
+      position: vehicle.position ? this._vec(vehicle.position) : null
+    };
+  }
+
+  /**
+   * Place a boat on an observed water block. Mineflayer's placeEntity waits
+   * for the matching Boat entity to appear near the clicked face, so a thrown
+   * placement is reported as a failure instead of a phantom mount.
+   */
+  async placeBoat(waterPos, itemName = null) {
+    const check = this._assertReady();
+    if (check) return check;
+    this._syncInventory();
+    if (!this.bot || typeof this.bot.placeEntity !== 'function') return { ok: false, error: 'mineflayer does not expose placeEntity' };
+    if (this.bot.vehicle) return { ok: false, error: 'already in a vehicle' };
+    if (!finitePosition(waterPos)) return { ok: false, error: 'invalid boat placement position' };
+    const { Vec3 } = require('vec3');
+    const water = new Vec3(Math.floor(waterPos.x), Math.floor(waterPos.y), Math.floor(waterPos.z));
+    const block = this.bot.blockAt(water);
+    if (!block || block.name !== 'water') return { ok: false, error: 'boat placement needs a water block' };
+    const above = this.bot.blockAt(water.offset(0, 1, 0));
+    const above2 = this.bot.blockAt(water.offset(0, 2, 0));
+    if (!above || !above2 || !EMPTY_BLOCKS.has(above.name) || !EMPTY_BLOCKS.has(above2.name)) {
+      return { ok: false, error: 'no air above the water for a boat and passenger' };
+    }
+    const item = itemName && this.countItem(itemName) > 0 ? itemName : this.boatItem();
+    if (!item) return { ok: false, error: 'no boat item in inventory' };
+    const equip = await this.equipItem(item);
+    if (equip.ok === false) return { ok: false, error: equip.error || `could not equip ${item}` };
+    let entity;
+    try {
+      // A water block is the placement reference; a top-face click spawns the
+      // boat in the cell above it, which is exactly where a passenger sits.
+      entity = await this.bot.placeEntity(block, new Vec3(0, 1, 0));
+    } catch (err) {
+      return { ok: false, error: err.message || 'server rejected boat placement' };
+    }
+    if (!entity) return { ok: false, error: 'server did not confirm a boat entity' };
+    this._syncInventory();
+    this.stats.boatsPlaced = (this.stats.boatsPlaced || 0) + 1;
+    return {
+      ok: true, item,
+      entity: { id: entity.id, name: entity.name || 'boat', position: this._vec(entity.position) }
+    };
+  }
+
+  async mountVehicle(entityOrId) {
+    const check = this._assertReady();
+    if (check) return check;
+    if (!this.bot) return { ok: false, error: 'not connected' };
+    if (this.bot.vehicle) {
+      const kind = String(this.bot.vehicle.name || this.bot.vehicle.type || '').toLowerCase();
+      if (kind !== 'boat' && !kind.endsWith('_boat')) {
+        return { ok: false, error: `already in a non-boat vehicle (${kind || 'unknown'})` };
+      }
+      this.vehicle = this._vehicleInfo();
+      return { ok: true, already: true, vehicle: this.vehicle };
+    }
+    const id = entityOrId && typeof entityOrId === 'object' ? entityOrId.id : entityOrId;
+    const entity = this.bot.entities[Number(id)];
+    if (!entity) return { ok: false, error: 'boat entity not found in the client world' };
+    const kind = String(entity.name || entity.type || '').toLowerCase();
+    if (kind !== 'boat' && !kind.endsWith('_boat')) return { ok: false, error: `entity ${kind || 'unknown'} is not a boat` };
+    try {
+      this.bot.mount(entity);
+    } catch (err) {
+      return { ok: false, error: err.message || 'server rejected the mount' };
+    }
+    const deadline = Date.now() + 2500;
+    while (Date.now() < deadline) {
+      if (this.bot.vehicle && Number(this.bot.vehicle.id) === Number(entity.id)) {
+        this.vehicle = this._vehicleInfo();
+        // The passenger position packet can trail the mount confirmation.
+        // Adopt the hull position now so the controller's first water check
+        // does not mistake a successful mount for a beached boat.
+        if (this.vehicle.position) this.position = { ...this.vehicle.position };
+        this.stats.boatMounts = (this.stats.boatMounts || 0) + 1;
+        return { ok: true, vehicle: this.vehicle, verified: true };
+      }
+      await sleep(50);
+    }
+    return { ok: false, error: 'server did not confirm the mount', entity: { id: entity.id } };
+  }
+
+  async dismountVehicle() {
+    const check = this._assertReady();
+    if (check) return check;
+    if (!this.bot || !this.bot.vehicle) {
+      this.vehicle = null;
+      return { ok: true, already: true, vehicle: null };
+    }
+    try {
+      this.bot.dismount();
+    } catch (err) {
+      return { ok: false, error: err.message || 'server rejected the dismount' };
+    }
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      if (!this.bot.vehicle) {
+        this.vehicle = null;
+        this.stats.boatDismounts = (this.stats.boatDismounts || 0) + 1;
+        return { ok: true, vehicle: null, position: this._vec(this.bot.entity && this.bot.entity.position) };
+      }
+      await sleep(50);
+    }
+    return { ok: false, error: 'server did not confirm the dismount' };
+  }
+
+  async steerBoat({ lookAt = null, forward = 0, strafe = 0 } = {}) {
+    const check = this._assertReady();
+    if (check) return check;
+    if (!this.bot || !this.bot.vehicle) return { ok: false, error: 'not in a boat' };
+    const f = Math.max(-1, Math.min(1, Math.round(Number(forward) || 0)));
+    const s = Math.max(-1, Math.min(1, Math.round(Number(strafe) || 0)));
+    if (lookAt && finitePosition(lookAt)) {
+      const { Vec3 } = require('vec3');
+      try {
+        await this.bot.lookAt(new Vec3(Number(lookAt.x), Number(lookAt.y), Number(lookAt.z)), true);
+      } catch (err) {
+        return { ok: false, error: err.message || 'look rejected while steering' };
+      }
+    }
+    this.bot.moveVehicle(s, f);
+    this.stats.boatSteps = (this.stats.boatSteps || 0) + 1;
+    return { ok: true, forward: f, strafe: s, vehicle: this._vehicleInfo() };
+  }
+
+  boatStatus() {
+    this._syncInventory();
+    const vehicle = this._vehicleInfo();
+    const position = this.bot && this.bot.entity ? this.bot.entity.position : null;
+    let water = false;
+    if (position) {
+      const { Vec3 } = require('vec3');
+      // The passenger packet trails the hull by a tick and a bobbing boat sits
+      // above its water block, so scan down instead of trusting y - 0.4.
+      const top = Math.floor(position.y) + 1;
+      for (let y = top; y >= top - 3 && !water; y--) {
+        const block = this.bot.blockAt(new Vec3(Math.floor(position.x), y, Math.floor(position.z)));
+        const above = this.bot.blockAt(new Vec3(Math.floor(position.x), y + 1, Math.floor(position.z)));
+        if (!block || !FLUID_BLOCKS.has(block.name) || block.name === 'lava' || block.name === 'flowing_lava') continue;
+        if (above && ['air', 'cave_air', 'void_air'].includes(above.name)) water = true;
+      }
+    }
+    return {
+      supported: typeof (this.bot && this.bot.placeEntity) === 'function',
+      mounted: Boolean(vehicle),
+      item: this.boatItem(),
+      vehicle,
+      water,
+      stats: { placed: this.stats.boatsPlaced || 0, mounts: this.stats.boatMounts || 0, dismounts: this.stats.boatDismounts || 0, steps: this.stats.boatSteps || 0 }
+    };
+  }
+
   async craft(itemName, count = 1) {
     const check = this._assertReady();
     if (check) return check;
@@ -4055,6 +4227,7 @@ class RealBot extends BotAdapter {
         invalidDrops: this._invalidMovementDrops
       },
       navigation: this._navigation ? this._navigation.status() : null,
+      vehicle: this._vehicleInfo(),
       lastDeath: this.lastDeath,
       lastDeathMessage: this.lastDeathMessage,
       lastDamageAt: this.lastDamageAt,

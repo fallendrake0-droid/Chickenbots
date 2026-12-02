@@ -31,6 +31,30 @@ tool-tier, cave-safety, reservation and task rules are unchanged.
   scan, now in 2 ms slices; it does not treat an earlier `mine stop` as a
   cancellation of a read-only lookup.
 
+## Boat following (operator-requested)
+
+The player watch can now use boats without changing its PvP or safety rules.
+For FOLLOW and ESCORT, a target that is swimming, standing in water or riding a
+boat triggers a bounded boat phase:
+
+- dock at a reachable shore cell when the hull is not yet in placement reach;
+- place one boat item on a verified water block and wait for the server's Boat
+  entity, then mount that exact entity and confirm `bot.vehicle`;
+- paddle with look/steer input, sampling the water ahead and trying alternate
+  headings before reversing; when a headland or island blocks the local fan, a
+  bounded breadth-first search over nearby water cells supplies waypoints;
+- hold position when the player is close or their position is stale;
+- step ashore at a verified landing cell when the player reaches land.
+
+A missing boat item with no planks or logs, a rejected placement, an unconfirmed mount,
+a beached hull, a destroyed entity or repeated lack of progress all produce an
+explicit state and a walking fallback. `players boat [status|on|off] [bot|all]`
+reports or toggles the phase per bot. The Players page shows a Boat follow stat
+and per-watch boat phase; Fleet shows the live vehicle element. Simulated bots
+start with two oak boats; real bots use a carried boat, five matching planks, or
+logs milled into planks when a crafting table is available. A boat that already
+carries the player or another bot is never mounted.
+
 ## Compatibility
 
 No Express route, HTTP method, status code, CLI command, command parameter,
@@ -45,7 +69,14 @@ budget is clamped instead of becoming an unbounded scan. `findOresAsync()` and
   truncation, deterministic heartbeat, five concurrent scans, stale targets,
   generation/dimension changes, reconnect-during-navigation and the zero-budget
   compatibility clamp.
+- `tests/boat-follow.test.js` covers placement on a water reference block,
+  inventory consumption, mount verification, distance closing, shore landing,
+  destroyed-hull recovery, missing-item honesty, planks and log milling,
+  occupied-boat avoidance, unsupported-adapter honesty, PlayerController
+  integration, the `players boat` command and the RealBot adapter's exact call
+  order.
 - Full suite, lint, validation, deployment check, command audit and status
-  benchmark results are recorded in `V6_ROUND_75_REPORT.md`.
+  benchmark results are recorded in `V6_ROUND_75_REPORT.md`; the boat round's
+  deterministic results are in `BUG_LEDGER.md` Round 76.
 - Live Paper/Aternos, real chunk streaming and a real Mineflayer mining session
   were **not** available in this environment. No live claim is made.

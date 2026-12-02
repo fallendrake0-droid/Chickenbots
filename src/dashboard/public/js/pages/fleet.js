@@ -222,6 +222,7 @@ function profileSummary(bot, actions, team, name) {
                 ['Last packet', esc(lastPacket)],
                 ['Dimension', esc(bot.dimension || '—')],
                 ['Position', esc(positionText(bot.position)), true],
+                ['Vehicle', bot.vehicle ? badge(`Boat #${bot.vehicle.id}`, 'info') : badge('On foot', 'neutral')],
                 ['Deaths', num(bot.deaths || 0)],
                 ['Join skin', (() => {
                   const skin = bot.joinSkin;
