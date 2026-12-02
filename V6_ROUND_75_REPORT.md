@@ -108,8 +108,9 @@ class ExposedScanSession {
   connection generation, dimension and (when applicable) the stop latch.
 - `_targetStillValid()` additionally checks the block name, work zone and
   reservation holder.
-- `mineOre()` rechecks before moving, after `goTo()`, after equipping and
-  immediately before the dig, and requires the block name to be unchanged.
+- `mineOre()` accepts the scan generation/dimension from its caller, then
+  rechecks before moving, after `goTo()`, after equipping and immediately
+  before the dig, and requires the block name to be unchanged.
 - `mineBlocks()` rechecks after its yield and after pathfinding; shaft/stair
   and branch digs recheck generation/dimension and the block before digging.
 - Cave scans abort with `world-changed` if generation/dimension changes, do not
@@ -197,8 +198,9 @@ The main new file is `tests/mining-scan.test.js` (13 tests). It covers:
 2. `truncated` / `cancelled` states and no reads after cancellation;
 3. deterministic heartbeat via an injected scheduler (`yieldFn`);
 4. five independent scans and five concurrent `mineNearby()` miners;
-5. removed target, connection generation change, dimension change and a
-   reconnect during `goTo()` (the dig must not happen);
+5. removed target, connection generation change, dimension change, a
+   reconnect before `mineOre()` and a reconnect during `goTo()` (the dig must
+   not happen);
 6. cave scan cancellation on a world change;
 7. read-only `find` scan ignoring a previous `mine stop` latch;
 8. a zero-budget compatibility scan clamped to bounded reads.

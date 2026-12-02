@@ -209,6 +209,10 @@ test('a target removed or invalidated after discovery is not mined', async () =>
   bot.dimension = 'the_nether';
   assert.equal(mining._targetStillValid(target, 7, 'overworld'), false, 'a dimension change must be rejected');
 
+  bot.dimension = 'overworld';
+  const staleStart = await mining.mineOre({ x: 2, y: 64, z: 0 }, { generation: 6, dimension: 'overworld' });
+  assert.equal(staleStart.code, 'STALE_TARGET', 'a reconnect before mineOre() must reject the old scan generation');
+
   mining.stop();
   const cancelled = await mining.mineOre({ x: 2, y: 64, z: 0 });
   assert.equal(cancelled.ok, false);

@@ -757,7 +757,10 @@ class MiningController {
     return { ok: true, tier, tool, crafted: true, have: after };
   }
 
-  async mineOre(pos, { collect = true, claim = true, deadlineAt = 0 } = {}) {
+  async mineOre(pos, {
+    collect = true, claim = true, deadlineAt = 0,
+    generation: expectedGeneration = undefined, dimension: expectedDimension = undefined
+  } = {}) {
     if (this.stopRequested) return { ok: false, code: 'CANCELLED', error: 'mining was cancelled before this ore' };
     if (this.bot.ready === false || this.bot.connected === false) {
       return { ok: false, code: 'NOT_READY', error: 'bot disconnected before this ore' };
@@ -765,10 +768,15 @@ class MiningController {
     const block = this.bot.getBlock(pos);
     if (!block || block.name === 'air') return { ok: false, error: 'block is air' };
     if (!isOreName(block.name)) return { ok: false, error: `not an ore: ${block.name}` };
-    const generation = this.bot.connection && Number.isFinite(this.bot.connection.generation)
-      ? this.bot.connection.generation
-      : null;
-    const dimension = this.bot.dimension ? String(this.bot.dimension) : null;
+    // A caller that discovered this ore in an earlier slice passes its scan
+    // generation/dimension, so a reconnect between the scan check and this
+    // call cannot turn the old coordinates into a dig in the new world.
+    const generation = expectedGeneration !== undefined
+      ? expectedGeneration
+      : (this.bot.connection && Number.isFinite(this.bot.connection.generation) ? this.bot.connection.generation : null);
+    const dimension = expectedDimension !== undefined
+      ? expectedDimension
+      : (this.bot.dimension ? String(this.bot.dimension) : null);
     if (!this._inZone(pos)) return this._zoneError(pos, 'mine');
     const safety = this.checkSafety(pos);
     if (!safety.safe) {
@@ -1140,7 +1148,10 @@ class MiningController {
         this.stats.staleTargets += 1;
         continue;
       }
-      const result = await this.mineOre({ x: ore.x, y: ore.y, z: ore.z }, { collect: false, deadlineAt: deadline });
+      const result = await this.mineOre({ x: ore.x, y: ore.y, z: ore.z }, {
+        collect: false, deadlineAt: deadline,
+        generation: scan.generation, dimension: scan.dimension
+      });
       results.push(result);
       if (result.code === 'ORE_RESERVED' || result.code === 'OUTSIDE_WORK_ZONE') continue;
       if (result.code === 'CANCELLED' || result.code === 'NOT_READY') break;
@@ -1301,7 +1312,7 @@ class MiningController {
         const wanted = !only || block.name === only || block.name === `deepslate_${only}`
           || (only.startsWith('deepslate_') && block.name === only.slice('deepslate_'.length));
         if (ORE_TIERS[block.name] && wanted) {
-          const oreResult = await this.mineOre(pos, { deadlineAt });
+          const oreResult = await this.mineOre(pos, { deadlineAt, generation, dimension });
           if (oreResult.ok) { mined++; ores++; }
           continue;
         }
