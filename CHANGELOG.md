@@ -11,6 +11,21 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
 
 ### Added
 
+- Storage deposits now prove a real transfer: each accepted item must leave the
+  bot's inventory and appear in the opened container. `DEPOSIT_UNVERIFIED`
+  results never register storage, resume a task or count as deposited items;
+  unreachable and unopenable containers have their own codes. See
+  `V6_ROUND_74_REPORT.md`.
+- Farming keeps a bounded `farm_registry` team fact (id, origin, dimension,
+  crop, cells, boundary, workers, state and timestamps) so multiple farms
+  survive reconnects and are visible on the Farming page. Planting into
+  existing farmland is registered too, and `PAUSED` / `TRAVELLING_TO_FARM` /
+  `SELECTING_FARM` states make interruptions explicit.
+- `findBlocks()` can return a bounded diagnostic object (indexed vs fallback,
+  truncation reason, visited count and duration); the Inventory page reports
+  the last nearby-storage scan and the Sleep page reports free beds.
+- Sleep tries every real bed in range, skips teammate reservations, revalidates
+  a held reservation and places a new bed when all visible beds are busy.
 - Live World dashboard rebuilt from real `/api/world` block data, with WebGL2 →
   WebGL1 → 2D fallback, orbit/zoom/pan/presets/overlays/follow, bot/entity/block
   picking, SSE deltas plus a 5 s poll, and cancellable coalesced scans.
@@ -18,6 +33,15 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
 
 ### Fixed
 
+- A container that acknowledged a deposit without moving items was reported as
+  verified success; the old check was `contents >= before - after`, which is
+  true when both sides are unchanged.
+- A farmer planting into already-tilled farmland returned `lastPlot:null` and
+  created no farm identity even though crops were planted.
+- A mid-plant operator stop was overwritten by `IDLE`, and a restored farm
+  record could carry no state because state was initialised after restore.
+- A free second bed was ignored when the nearest bed was reserved; a stale
+  reservation could send a bot to a broken bed.
 - Inventory overflow now starts at **four free slots or 90% used**, not at the
   last slot. Nearby storage discovery accepts single/double chests, trapped
   chests, barrels and shulker boxes, skips full or busy candidates, records

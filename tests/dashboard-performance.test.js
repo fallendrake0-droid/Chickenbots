@@ -38,6 +38,33 @@ test('status scans are hard-bounded instead of walking the whole cube', () => {
   assert.ok(elapsed < 500, `bounded status scan took ${elapsed}ms`);
 });
 
+test('findBlocks explains invalid, empty and indexed scans instead of only returning an array', () => {
+  const { findBlocks } = require('../src/actions/common');
+  const invalid = {};
+  assert.deepEqual(findBlocks({ position: { x: 0, y: 64, z: 0 }, world: null }, ['chest'], { near: { x: NaN, y: 0, z: 0 }, diagnostics: invalid }), []);
+  assert.equal(invalid.reason, 'invalid-centre');
+
+  const empty = {};
+  assert.deepEqual(findBlocks({ position: { x: 0, y: 64, z: 0 }, world: null }, [], { diagnostics: empty }), []);
+  assert.equal(empty.reason, 'no-names');
+
+  const indexed = {};
+  const bot = {
+    position: { x: 0, y: 64, z: 0 },
+    world: {
+      indexedSearch: true,
+      findBlocks() { return [{ x: 2, y: 63, z: 0, name: 'chest' }]; }
+    },
+    getBlock() { throw new Error('fallback must not run'); }
+  };
+  const found = findBlocks(bot, ['chest'], { radius: 8, diagnostics: indexed });
+  assert.equal(found.length, 1);
+  assert.equal(indexed.method, 'indexed');
+  assert.equal(indexed.found, 1);
+  assert.equal(indexed.truncated, false);
+  assert.equal(typeof indexed.durationMs, 'number');
+});
+
 test('findBlocks prefers the indexed world search and filters the y window', () => {
   let calls = 0;
   const bot = {

@@ -111,6 +111,10 @@ test('the overflow summary exposes the pressure trigger and real container type'
   assert.equal(snapshot.overflow.strategy, 'nearby-container');
   assert.deepEqual(snapshot.overflow.containers.sort(), ['barrel', 'chest', 'shulker_box', 'trapped_chest']);
   assert.equal(snapshot.overflow.triggerFreeSlots, 4);
+  assert.ok(snapshot.overflow.scan.last, 'a real storage scan must publish diagnostics');
+  assert.ok(snapshot.overflow.scan.last.found >= 1);
+  assert.equal(typeof snapshot.overflow.scan.last.truncated, 'boolean');
+  assert.ok(Math.abs(snapshot.overflow.scan.last.center.x - work.x) <= 8);
   assert.equal(snapshot.overflow.last.nearbyChest, true);
   assert.equal(snapshot.overflow.last.verified, true);
   assert.equal(snapshot.pressure.pressure, false, 'the run must leave the bot below the pressure threshold');
@@ -169,4 +173,39 @@ test('excavation uses slot pressure rather than waiting for a completely full in
     region: { id: 'r1', min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } }
   });
   assert.equal(legacy._shouldOffload(), true, 'the adapter contract still works without the check');
+});
+
+test('an acknowledged but unverified transfer is never reported as storage success', async () => {
+  const world = new MockWorld({ flat: true });
+  const home = { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 };
+  const work = { x: 20, y: home.y, z: 20 };
+  world.setBlock({ x: 21, y: work.y, z: work.z }, 'barrel', {});
+  const bot = new MockBot({
+    name: '10101000', world, position: work,
+    inventory: { iron_pickaxe: 1, bread: 16, torch: 32, cobblestone: 64 * 31, dirt: 64 }
+  });
+  const inventory = new InventoryManager({ bot, ledger: new ResourceLedger({ now: () => 1000 }), home });
+  const before = bot.countItem('cobblestone');
+  // The window acknowledges every deposit but never changes either side.
+  bot.openContainer = async () => ({
+    ok: true,
+    items: () => ({}),
+    deposit: async (name, count) => ({ ok: true, count }),
+    close: async () => ({ ok: true })
+  });
+
+  const direct = await inventory._depositSurplusAt({ x: 21, y: work.y, z: work.z });
+  assert.equal(direct.ok, false);
+  assert.equal(direct.verified, false);
+  assert.equal(direct.code, 'DEPOSIT_UNVERIFIED');
+  assert.ok(direct.verification.some((row) => row.code === 'INVENTORY_NOT_REDUCED'));
+  assert.equal(bot.countItem('cobblestone'), before);
+
+  const report = await inventory.makeRoomAtHome({ home, resumeAt: work, reason: 'verification test' });
+  assert.equal(report.ok, false, JSON.stringify(report));
+  assert.equal(report.code, 'DEPOSIT_UNVERIFIED');
+  assert.equal(report.storage, null, 'unverified storage must not be registered');
+  assert.equal(report.resumed, false);
+  assert.equal(bot.countItem('cobblestone'), before, 'no item may be silently lost');
+  assert.equal(inventory.status().overflow.last.ok, false);
 });

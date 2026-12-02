@@ -52,6 +52,7 @@ class InventoryManager {
     this.homeStorage = null;
     this.containerLeases = containerLeases || sharedContainerLeases;
     this._containerLeaseSeq = 0;
+    this._lastStorageScan = null;
     this.containerLeaseTimeoutMs = Math.max(100, Number(containerLeaseTimeoutMs) || CONTAINER_LEASE_TIMEOUT_MS);
     this.nearbyStorageRadius = Math.max(1, Math.min(32, Number(nearbyStorageRadius) || NEARBY_STORAGE_RADIUS));
     this.overflowFreeSlots = Math.max(1, Math.min(18, Number(overflowFreeSlots) || DEFAULT_OVERFLOW_FREE_SLOTS));
@@ -81,7 +82,10 @@ class InventoryManager {
       overflow: {
         strategy: 'nearby-container',
         nearbyRadius: this.nearbyStorageRadius,
-        scan: { radius: this.nearbyStorageRadius, ySpan: 7, budgetMs: 8, method: 'findBlocks' },
+        scan: {
+          radius: this.nearbyStorageRadius, ySpan: 7, budgetMs: 8, method: 'findBlocks',
+          last: this._lastStorageScan
+        },
         triggerFreeSlots: this.overflowFreeSlots,
         triggerRatio: this.overflowRatio,
         containers: [...CONTAINER_BLOCKS],
@@ -530,9 +534,21 @@ class InventoryManager {
     // still missed if the loop happened to be truncated by a slow live world.
     // findBlocks uses the adapter's palette index when available and a
     // time-budgeted fallback otherwise.
+    const diagnostics = {};
     const found = findBlocks(this.bot, [...CONTAINER_BLOCKS], {
-      near: origin, radius, limit, yFrom: origin.y - 3, yTo: origin.y + 3, budgetMs
+      near: origin, radius, limit, yFrom: origin.y - 3, yTo: origin.y + 3, budgetMs,
+      diagnostics
     });
+    this._lastStorageScan = {
+      at: Date.now(), center: { ...origin }, radius, limit, budgetMs,
+      found: found.length,
+      method: diagnostics.method || 'none',
+      truncated: Boolean(diagnostics.truncated),
+      reason: diagnostics.reason || null,
+      visited: diagnostics.visited === undefined ? null : diagnostics.visited,
+      durationMs: diagnostics.durationMs === undefined ? null : diagnostics.durationMs,
+      indexedError: Boolean(diagnostics.indexedError)
+    };
     return found
       .map((block) => ({
         x: Math.floor(block.x), y: Math.floor(block.y), z: Math.floor(block.z),
@@ -746,7 +762,10 @@ class InventoryManager {
       placed: (report.placed || []).length,
       dropped: (report.dropped || []).length,
       moved: Number(deposit && deposit.moved) || 0,
+      verifiedMoved: Number(deposit && deposit.verifiedMoved) || 0,
       verified: Boolean(deposit && deposit.verified),
+      partial: Boolean(deposit && deposit.partial),
+      code: report.code || (deposit && deposit.code) || null,
       resumed: Boolean(report.resumed),
       storage: report.storage ? {
         id: report.storage.id || null,
@@ -770,11 +789,16 @@ class InventoryManager {
 
   async _depositSurplusAt(position, { exclude = null } = {}) {
     const reach = await this._reachContainer(position);
-    if (!reach.ok) return { ok: false, error: reach.error };
+    if (!reach.ok) return { ok: false, code: 'CONTAINER_UNREACHABLE', verified: false, error: reach.error };
     return this._withContainerLease(position, async () => {
       const window = await this.bot.openContainer(position);
-      if (!window.ok) return window;
+      if (!window.ok) {
+        return { ...window, ok: false, code: window.code || 'CONTAINER_UNAVAILABLE', verified: false };
+      }
       const before = { ...(this.bot.inventory || {}) };
+      let contentsBefore = {};
+      try { contentsBefore = { ...(window.items ? window.items() : {}) }; }
+      catch (_) { contentsBefore = {}; }
       const movedItems = {};
       const failed = [];
       let moved = 0;
@@ -793,14 +817,36 @@ class InventoryManager {
         }
         const contents = { ...window.items() };
         const after = { ...(this.bot.inventory || {}) };
-        const verified = Object.entries(movedItems).every(([name, count]) => Number(before[name] || 0) - Number(after[name] || 0) >= count
-          && Number(contents[name] || 0) >= Number(before[name] || 0) - Number(after[name] || 0));
+        // Verify both sides independently. The old check only looked at the
+        // chest count and treated an unchanged local inventory as success,
+        // because `contents >= before - after` is 0 >= 0. A server that
+        // acknowledged a deposit without moving it, or a client desync, was
+        // therefore reported as a verified transfer.
+        const verification = [];
+        for (const [name, accepted] of Object.entries(movedItems)) {
+          const inventoryLoss = Number(before[name] || 0) - Number(after[name] || 0);
+          const chestGain = Number(contents[name] || 0) - Number(contentsBefore[name] || 0);
+          if (inventoryLoss < accepted) {
+            verification.push({ item: name, code: 'INVENTORY_NOT_REDUCED', accepted, inventoryLoss, chestGain });
+          } else if (chestGain < accepted) {
+            verification.push({ item: name, code: 'CHEST_NOT_INCREASED', accepted, inventoryLoss, chestGain });
+          }
+        }
+        const verified = moved > 0 && verification.length === 0;
+        const verifiedMoved = verified
+          ? moved
+          : Object.entries(movedItems).reduce((sum, [name, accepted]) => sum + (verification.every((row) => row.item !== name) ? accepted : 0), 0);
         return {
-          ok: moved > 0 && verified,
-          moved, items: movedItems, failed, verified, contents, before, after,
+          ok: verified,
+          moved, verifiedMoved, items: movedItems, failed, verified, verification, contents, contentsBefore, before, after,
+          partial: moved > 0 && failed.length > 0,
           // A container-full rejection used to be reported as `ok:false` with
           // no reason at all, hiding why the next candidate was tried.
-          error: moved > 0 ? undefined : (failed[0] && failed[0].error) || 'no surplus item was accepted'
+          error: verified ? undefined
+            : (verification.length
+              ? `deposit not verified: ${verification.map((row) => `${row.item} (${row.code})`).join(', ')}`
+              : (failed[0] && failed[0].error) || 'no surplus item was accepted'),
+          code: verified ? null : (verification.length ? 'DEPOSIT_UNVERIFIED' : 'DEPOSIT_REJECTED')
         };
       } finally {
         await window.close();
@@ -864,7 +910,19 @@ class InventoryManager {
           moved: nearbyDeposit && nearbyDeposit.moved || 0,
           error: nearbyDeposit && nearbyDeposit.error || null
         });
-        if (nearbyDeposit && nearbyDeposit.moved > 0) {
+        if (nearbyDeposit && nearbyDeposit.moved > 0 && !nearbyDeposit.verified) {
+          // The server accepted a transfer but the two inventories do not
+          // agree. Never register storage or resume as if this succeeded;
+          // leave the task pending so the next bounded attempt can reconcile.
+          report.deposit = nearbyDeposit;
+          report.nearbyContainer = { name: candidate.name, position: { ...candidate.position }, capacity: candidate.capacity };
+          report.slotsAfter = this.slots();
+          report.kept = this.protectedItems();
+          report.nearbyAttempts = nearbyAttempts;
+          report.code = 'DEPOSIT_UNVERIFIED';
+          return { ...report, ok: false, error: nearbyDeposit.error || 'deposit could not be verified' };
+        }
+        if (nearbyDeposit && nearbyDeposit.moved > 0 && nearbyDeposit.verified) {
           report.nearbyChest = true;
           report.doubleChest = candidate.double;
           report.nearbyContainer = { name: candidate.name, position: { ...candidate.position }, capacity: candidate.capacity };
@@ -872,7 +930,9 @@ class InventoryManager {
           report.storage = this._registerHomeStorage(candidate.positions, nearbyDeposit.contents || {}, {
             label: 'nearby overflow', idPrefix: 'warehouse:nearby'
           });
-          this.stats.deposited += Object.values(nearbyDeposit.items || {}).reduce((sum, count) => sum + count, 0);
+          this.stats.deposited += nearbyDeposit.verifiedMoved === undefined
+            ? Object.values(nearbyDeposit.items || {}).reduce((sum, count) => sum + count, 0)
+            : nearbyDeposit.verifiedMoved;
           report.slotsAfter = this.slots();
           report.kept = this.protectedItems();
           if (report.slotsAfter.free > 0) {
@@ -972,8 +1032,11 @@ class InventoryManager {
       report.doubleChest = pair.length === 2;
       const deposit = await this._depositSurplusAt(pair[0]);
       report.deposit = deposit;
-      if (!deposit.ok && !deposit.moved) {
-        return { ...report, ok: false, error: deposit.error || 'could not deposit surplus' };
+      if (!deposit.verified) {
+        return {
+          ...report, ok: false, code: deposit.code || (deposit.moved > 0 ? 'DEPOSIT_UNVERIFIED' : 'DEPOSIT_REJECTED'),
+          error: deposit.error || 'could not verify the home deposit'
+        };
       }
       const storage = this._registerHomeStorage(pair, deposit.contents || {});
       if (deposit.items) this.stats.deposited += Object.values(deposit.items).reduce((sum, count) => sum + count, 0);

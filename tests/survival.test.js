@@ -227,6 +227,51 @@ test('sleep requires night, reserves beds and rejects double reservation', async
   assert.equal(board.locks.size, 0, 'reservation released after waking');
 });
 
+test('a sleeping bot skips a bed reserved by a teammate and takes the next real bed', async () => {
+  const world = new MockWorld({ flat: true });
+  const a = new MockBot({ name: '________', world, position: { x: 0, y: 64, z: 0 } });
+  const b = new MockBot({ name: '10101000', world, position: { x: 0, y: 64, z: 0 } });
+  world.setBlock({ x: 2, y: 64, z: 0 }, 'white_bed');
+  world.setBlock({ x: 6, y: 64, z: 0 }, 'red_bed');
+  world.setTime(14000);
+  const board = new TaskBoard();
+  const memory = new TeamMemory();
+  const sleepA = new SleepController({ bot: a, memory, taskBoard: board });
+  const sleepB = new SleepController({ bot: b, memory, taskBoard: board });
+  assert.equal(sleepA.reserve({ x: 2, y: 64, z: 0 }).ok, true);
+
+  const slept = await sleepB.sleep();
+  assert.equal(slept.ok, true, JSON.stringify(slept));
+  assert.equal(slept.slept, true);
+  assert.equal(slept.bed.x, 6, 'the reserved nearest bed must be skipped');
+  assert.equal(board.locks.size, 1, 'A keeps its own reservation; B releases its bed');
+  assert.equal(board.locks.has('sleep:bed:2,64,0'), true);
+  assert.equal(board.locks.has('sleep:bed:6,64,0'), false);
+});
+
+test('a bot with no free bed places another one when every visible bed is reserved', async () => {
+  const world = new MockWorld({ flat: true });
+  const a = new MockBot({ name: '________', world, position: { x: 0, y: 64, z: 0 } });
+  const b = new MockBot({ name: '10101000', world, position: { x: 0, y: 64, z: 0 } });
+  const c = new MockBot({ name: '01010100', world, position: { x: 0, y: 64, z: 0 }, inventory: { white_bed: 1 } });
+  world.setBlock({ x: 2, y: 64, z: 0 }, 'white_bed');
+  world.setBlock({ x: 4, y: 64, z: 0 }, 'red_bed');
+  world.setTime(14000);
+  const board = new TaskBoard();
+  const memory = new TeamMemory();
+  const sleepA = new SleepController({ bot: a, memory, taskBoard: board });
+  const sleepB = new SleepController({ bot: b, memory, taskBoard: board });
+  const sleepC = new SleepController({ bot: c, memory, taskBoard: board, home: { x: 0, y: 64, z: 0 } });
+  assert.equal(sleepA.reserve({ x: 2, y: 64, z: 0 }).ok, true);
+  assert.equal(sleepB.reserve({ x: 4, y: 64, z: 0 }).ok, true);
+
+  const slept = await sleepC.sleep();
+  assert.equal(slept.ok, true, JSON.stringify(slept));
+  assert.equal(slept.slept, true);
+  assert.ok(![2, 4].includes(slept.bed.x), 'the third bot must not steal a reserved bed');
+  assert.equal(board.locks.size, 2, 'only the two original reservations remain after waking');
+});
+
 test('exploration walks deterministic waypoints and records discoveries', async () => {
   const { bot, world } = flatBot('11001100', {}, 64);
   const memory = new TeamMemory();

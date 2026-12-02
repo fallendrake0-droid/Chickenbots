@@ -90,8 +90,11 @@ test('the inventory page surfaces the nearby-container pressure policy and last 
   assert.match(page, /triggerFreeSlots/, 'the card must show the early-organisation threshold');
   assert.match(page, /barrel or shulker box/, 'the copy must name the real container types');
   assert.match(page, /overflow\.scan/, 'the card must report the bounded scan');
+  assert.match(page, /overflow\.scan\.last/, 'the card must report the last scan method and truncation');
   assert.match(page, /Nearby \$\{lastOverflow\.nearbyContainer/, 'the last-result label must use the real nearby container');
   assert.match(page, /lastOverflow\.moved/, 'the card must show how many items moved');
+  assert.match(page, /lastOverflow\.verified/, 'the card must distinguish a verified transfer');
+  assert.match(page, /lastOverflow\.code/, 'the card must show the real failure code');
 });
 
 test('the navigation page reports the parkour policy and jump count', () => {
@@ -115,6 +118,8 @@ test('the farming page explains the stay-at-farm policy and shows the plot ancho
   assert.match(page, /row\.activeFarm && row\.activeFarm\.origin/, 'the farming card must show the remembered farm anchor');
   assert.match(page, /activeFarm\.boundary/, 'the farming card must show the farm boundary');
   assert.match(page, /activeFarm\.restored/, 'the farming card must say when the plot came from team memory');
+  assert.match(page, /row\.farmRegistry/, 'the farming page must list every registered farm');
+  assert.match(page, /assignedWorkers/, 'the registered farm row must show real workers');
   assert.match(page, /row\.state \|\| 'IDLE'/, 'the farming card must show the controller state');
   assert.match(page, /never sends a surface farmer home/i, 'the copy must describe the relocation fix');
 });

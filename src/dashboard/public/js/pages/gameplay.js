@@ -249,11 +249,14 @@ export const inventoryPage = {
                   <span>${icon('refresh')} ${num(overflow ? overflow.runs : 0)} runs</span>
                   <span>${icon('trash')} ${num(overflow ? overflow.dropped : 0)} sacrificial drops</span>
                   <span>${icon('scan')} ${overflow && overflow.scan ? `${num(overflow.scan.budgetMs)} ms / ${num(overflow.scan.radius)} block scan` : 'bounded scan'}</span>
+                  ${overflow && overflow.scan && overflow.scan.last ? `<span>${icon('search')} last ${esc(overflow.scan.last.method || 'scan')} · ${num(overflow.scan.last.found || 0)} found${overflow.scan.last.truncated ? ` · truncated (${esc(overflow.scan.last.reason || 'budget')})` : ''}${overflow.scan.last.durationMs === null || overflow.scan.last.durationMs === undefined ? '' : ` · ${num(overflow.scan.last.durationMs)} ms`}</span>` : ''}
                 </div>
                 ${lastOverflow ? `<div class="divider"></div>${kvRows([
                   ['Last run', timeAgo(lastOverflow.at)],
                   ['Storage', lastOverflow.nearbyChest ? `Nearby ${lastOverflow.nearbyContainer ? humanize(lastOverflow.nearbyContainer.name) : 'container'}${lastOverflow.nearbyContainer && lastOverflow.nearbyContainer.capacity ? ` · ${num(lastOverflow.nearbyContainer.capacity)} slots` : ''}` : lastOverflow.doubleChest ? 'Home double chest' : 'Single/fallback'],
-                  ['Moved', `${num(lastOverflow.moved)} items${lastOverflow.verified ? ' · verified' : ''}`],
+                  ['Moved', lastOverflow.verified
+                    ? `${num(lastOverflow.moved)} items · verified`
+                    : `${num(lastOverflow.moved)} claimed · ${lastOverflow.code || 'not verified'}`],
                   ['Resumed', lastOverflow.resumed ? 'Work site' : 'Not resumed'],
                   ...(lastOverflow.error ? [['Error', lastOverflow.error]] : [])
                 ])}` : emptyState('No overflow run yet', 'The next full resource trip will record its nearby/home storage result here.', 'box')}
@@ -1151,6 +1154,7 @@ export const farmingPage = {
               <div class="divider"></div>
               ${(row.seeds || []).length ? `<div class="chips">${row.seeds.map((seed) => `<span class="chip">${esc(humanize(seed.crop))} · ${num(seed.count)}</span>`).join('')}</div>` : '<div class="muted small">No seeds in inventory.</div>'}
               ${(row.crops || []).length ? `<div class="table-wrap" style="margin-top:10px"><table class="table table--compact"><thead><tr><th>Crop</th><th>Position</th><th>Mature</th></tr></thead><tbody>${row.crops.slice(0, 8).map((crop) => `<tr><td>${esc(humanize(crop.name || crop.type || 'crop'))}</td><td class="mono tiny">${crop.position ? `${crop.position.x}, ${crop.position.y}, ${crop.position.z}` : '—'}</td><td>${crop.mature === false ? badge('Growing', 'warn') : badge('Mature', 'ok')}</td></tr>`).join('')}</tbody></table></div>` : ''}
+              ${(row.farmRegistry || []).length ? `<div class="divider"></div><div class="tiny muted" style="margin-bottom:6px">Registered farms (persistent team identity)</div><div class="table-wrap"><table class="table table--compact"><thead><tr><th>Farm</th><th>Crop</th><th>Boundary</th><th>Workers</th><th>State</th></tr></thead><tbody>${row.farmRegistry.map((farm) => `<tr><td class="mono tiny">${esc(farm.id || '—')}<div class="tiny muted">${farm.origin ? `${farm.origin.x}, ${farm.origin.y}, ${farm.origin.z}` : '—'} · ${esc(farm.dimension || 'overworld')}</div></td><td>${esc(humanize(farm.crop || 'crop'))}</td><td class="mono tiny">${farm.boundary ? `${farm.boundary.min.x}..${farm.boundary.max.x} × ${farm.boundary.min.z}..${farm.boundary.max.z}` : '—'}</td><td class="tiny">${esc((farm.assignedWorkers || []).join(', ') || '—')}</td><td>${badge(farm.state || 'IDLE', farm.safe === false ? 'danger' : 'neutral')}</td></tr>`).join('')}</tbody></table></div>` : ''}
               ${(row.farms || []).length ? `<div class="divider"></div><div class="tiny muted" style="margin-bottom:6px">Harvested plots remembered by this bot</div><div class="table-wrap"><table class="table table--compact"><thead><tr><th>Crop</th><th>Plot position</th><th>Last harvest</th></tr></thead><tbody>${row.farms.map((plot) => `<tr><td>${esc(humanize(plot.crop || 'crop'))}</td><td class="mono tiny">${plot.position ? `${plot.position.x}, ${plot.position.y}, ${plot.position.z}` : '—'}</td><td class="tiny">${plot.at ? esc(timeAgo(plot.at)) : '—'}</td></tr>`).join('')}</tbody></table></div>` : ''}
               <div class="row gap-2" style="margin-top:10px">${actionButton('Harvest', `farm ${row.bot}`, 'sprout')}${actionButton('Plant', `farm ${row.bot} plant wheat 16`, 'leaf')}${actionButton('Maintain', `farm ${row.bot} maintain`, 'refresh')}<a class="button button--sm" href="#/bots/${encodeURIComponent(row.bot)}/inventory">Inventory</a></div>
             </div>
@@ -1270,7 +1274,7 @@ export const sleepPage = {
         <div class="grid grid--stats">
           ${statCard({ label: 'Sleeping', value: `${sleeping.length}<small> / ${rows.length}</small>`, iconName: 'moon', tone: sleeping.length ? 'info' : 'neutral', context: sleeping.length ? sleeping.map((row) => row.bot).join(', ') : 'No bot is asleep' })}
           ${statCard({ label: 'Night', value: rows.some((row) => row.night) ? 'Yes' : 'No', iconName: 'moon', tone: rows.some((row) => row.night) ? 'info' : 'neutral', context: rows.length ? `World time ${num(rows[0].time)}` : 'No time reported' })}
-          ${statCard({ label: 'Nearby beds', value: num(sum(rows, (row) => (row.nearbyBeds || []).length)), iconName: 'bed', tone: 'neutral', context: `${num(rows.filter((row) => row.spawnSet).length)} bot(s) with a spawn point` })}
+          ${statCard({ label: 'Nearby beds', value: num(sum(rows, (row) => (row.nearbyBeds || []).length)), iconName: 'bed', tone: 'neutral', context: `${num(sum(rows, (row) => (row.nearbyBeds || []).filter((bed) => !bed.reservedBy && !bed.occupied).length))} free · ${num(rows.filter((row) => row.spawnSet).length)} bot(s) with a spawn point` })}
           ${statCard({ label: 'Reservations', value: num(rows.filter((row) => row.reservation).length), iconName: 'lock', tone: 'accent', context: 'Beds locked by the sleep manager' })}
           ${statCard({ label: 'Auto sleep', value: rows.length && rows.every((row) => row.auto !== false) ? 'Enabled' : 'Mixed', iconName: 'moon', tone: rows.length && rows.every((row) => row.auto !== false) ? 'success' : 'warning', context: 'Automatic night routine per bot' })}
         </div>

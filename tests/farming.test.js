@@ -36,6 +36,15 @@ test('crop registry uses vanilla age limits and aliases', () => {
   assert.equal(isMatureCrop({ name: 'pitcher_crop', properties: { age: '4', half: 'upper' } }), false);
 });
 
+test('an operator stop is an explicit PAUSED state, not IDLE', () => {
+  const { bot } = worldBot();
+  const farming = new FarmingController({ bot });
+  const stopped = farming.stop();
+  assert.equal(stopped.state, 'PAUSED');
+  assert.equal(farming.status().state, 'PAUSED');
+  assert.equal(farming.status().stopped, true);
+});
+
 test('scans real block states and harvests only mature crops', async () => {
   const { world, bot, y } = worldBot({ inventory: { wheat_seeds: 3 } });
   world.setBlock({ x: 1, y: y - 1, z: 1 }, 'farmland');
@@ -153,6 +162,47 @@ test('a prepared farm is restored from team memory with a bounded active anchor'
   assert.equal(status.activeFarm.restored, true, 'the dashboard can distinguish a restored plot');
   assert.ok(status.activeFarm.boundary, 'the dashboard anchor includes a real bounding box');
   assert.equal(typeof status.state, 'string');
+});
+
+test('multiple farms are registered persistently with identity and boundary', async () => {
+  const world = new MockWorld();
+  const facts = new Map();
+  const memory = {
+    getFact: (key, fallback = null) => (facts.has(key) ? facts.get(key) : fallback),
+    setFact: (key, value) => { facts.set(key, value); return value; }
+  };
+  const firstY = world.surfaceY(0, 0) + 1;
+  const firstBot = new MockBot({ name: '00110000', world, inventory: { wheat_seeds: 20, wooden_hoe: 1, water_bucket: 2 }, position: { x: 0, y: firstY, z: 0 } });
+  const first = new FarmingController({ bot: firstBot, memory, home: { ...firstBot.position } });
+  assert.equal((await first.plantCrops({ crop: 'wheat', count: 4 })).ok, true);
+  const firstId = first.lastPlot.id;
+
+  const secondY = world.surfaceY(40, 40) + 1;
+  const secondBot = new MockBot({ name: '11001100', world, inventory: { wheat_seeds: 20, wooden_hoe: 1, water_bucket: 2 }, position: { x: 40, y: secondY, z: 40 } });
+  // A second worker that has not yet received the first farm's active pointer
+  // establishes its own plot; the team merge below is what makes both visible.
+  const second = new FarmingController({ bot: secondBot, home: { ...secondBot.position } });
+  assert.equal((await second.plantCrops({ crop: 'wheat', count: 4 })).ok, true);
+  const secondId = second.lastPlot.id;
+  assert.notEqual(firstId, secondId, 'separate plots need separate farm identities');
+
+  facts.set('farm_registry', [...first.farmRegistry, ...second.farmRegistry]);
+  facts.set('farm_plot', second.lastPlot);
+  const registry = facts.get('farm_registry');
+  assert.equal(registry.length >= 2, true, JSON.stringify(registry));
+  const rows = new Map(registry.map((row) => [row.id, row]));
+  assert.ok(rows.get(firstId), 'the first farm must remain registered');
+  assert.ok(rows.get(secondId), 'the second farm must remain registered');
+  assert.ok(rows.get(firstId).boundary && Number.isFinite(rows.get(firstId).boundary.min.x));
+  assert.ok(rows.get(firstId).boundary.max.x >= rows.get(firstId).boundary.min.x);
+  assert.equal(rows.get(secondId).assignedWorkers.includes('11001100'), true);
+
+  const awayBot = new MockBot({ name: '01010100', world, inventory: { wheat_seeds: 4, wooden_hoe: 1 }, position: { x: 80, y: firstY, z: 80 } });
+  const restored = new FarmingController({ bot: awayBot, memory, home: { ...awayBot.position } });
+  const status = restored.status();
+  assert.equal(status.farmRegistry.length >= 2, true, 'the dashboard must see every registered farm');
+  assert.ok(status.farmRegistry.some((row) => row.id === firstId && row.boundary));
+  assert.equal(status.activeFarm.id, secondId, 'the active pointer is the most recently prepared farm');
 });
 
 test('a farmer standing on a far plot plants locally instead of walking home', async () => {

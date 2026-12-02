@@ -53,14 +53,36 @@ class FarmingController {
     };
     this.farmPlots = [];
     this.lastPlot = null;
-    // `_preparePlot` already writes the plot to team memory, but the controller
-    // never read it back after a reconnect or a fresh action object. Restore it
-    // so a farmer cannot start a second farm just because the process restarted.
+    // A farm is a persistent location, not a radius around wherever the bot
+    // happens to stand. Keep a bounded registry of real plots (id, origin,
+    // dimension, boundary, crop, cells, workers and timestamps) in team memory
+    // so multiple farms survive a reconnect and can be inspected by the team.
+    this.farmRegistry = [];
+    this.farmState = 'IDLE';
+    this.lastFarmAction = null;
+    const rememberedRegistry = this.memory && typeof this.memory.getFact === 'function'
+      ? this.memory.getFact('farm_registry')
+      : null;
+    if (Array.isArray(rememberedRegistry)) {
+      this.farmRegistry = rememberedRegistry
+        .filter((record) => record && record.id && record.origin && Array.isArray(record.cells) && record.cells.length)
+        .slice(-16)
+        .map((record) => ({ ...record }));
+    }
+    // `_preparePlot` already writes the active plot to team memory, but the
+    // controller never read it back after a reconnect or a fresh action object.
+    // Restore it so a farmer cannot start a second farm just because the
+    // process restarted.
     const remembered = this.memory && typeof this.memory.getFact === 'function'
       ? this.memory.getFact('farm_plot')
       : null;
     if (remembered && remembered.origin && Array.isArray(remembered.cells) && remembered.cells.length) {
       this.lastPlot = { ...remembered, restored: true, restoredAt: Date.now() };
+      if (!this.farmRegistry.some((record) => record.id === this.lastPlot.id)) this._recordFarm(this.lastPlot);
+    } else if (this.farmRegistry.length) {
+      // No active pointer, but the registry is still evidence of a real farm.
+      const newest = this.farmRegistry[this.farmRegistry.length - 1];
+      this.lastPlot = { ...newest, restored: true, restoredAt: Date.now() };
     }
     this.farmState = 'IDLE';
     this.lastFarmAction = null;
@@ -77,6 +99,58 @@ class FarmingController {
     return this.farmState;
   }
 
+  _farmBoundary(cells) {
+    const list = Array.isArray(cells) ? cells : [];
+    const xs = list.map((cell) => Number(cell.x)).filter(Number.isFinite);
+    const ys = list.map((cell) => Number(cell.y)).filter(Number.isFinite);
+    const zs = list.map((cell) => Number(cell.z)).filter(Number.isFinite);
+    if (!list.length || !xs.length || !ys.length || !zs.length) return null;
+    return {
+      min: { x: Math.min(...xs), y: Math.min(...ys), z: Math.min(...zs) },
+      max: { x: Math.max(...xs), y: Math.max(...ys), z: Math.max(...zs) }
+    };
+  }
+
+  _recordFarm(plot, updates = {}) {
+    if (!plot || !plot.origin || !Array.isArray(plot.cells) || !plot.cells.length) return null;
+    const origin = { x: Number(plot.origin.x), y: Number(plot.origin.y), z: Number(plot.origin.z) };
+    if (![origin.x, origin.y, origin.z].every(Number.isFinite)) return null;
+    const id = plot.id || `farm:${origin.x},${origin.y},${origin.z}`;
+    const existing = this.farmRegistry.find((record) => record.id === id) || {};
+    const cells = plot.cells
+      .filter((cell) => cell && [cell.x, cell.y, cell.z].every((value) => Number.isFinite(Number(value))))
+      .slice(0, 512)
+      .map((cell) => ({ x: Number(cell.x), y: Number(cell.y), z: Number(cell.z) }));
+    const workers = new Set([...(Array.isArray(existing.assignedWorkers) ? existing.assignedWorkers : []), this.bot.name]);
+    const record = {
+      ...existing,
+      id,
+      origin,
+      dimension: plot.dimension || (this.bot && this.bot.dimension) || 'overworld',
+      side: plot.side || existing.side || null,
+      crop: plot.crop || existing.crop || null,
+      cells,
+      cellCount: cells.length,
+      boundary: this._farmBoundary(cells),
+      watered: Boolean(plot.watered || existing.watered),
+      preparedAt: plot.preparedAt || existing.preparedAt || Date.now(),
+      lastSeenAt: Date.now(),
+      lastHarvestAt: existing.lastHarvestAt || null,
+      state: this.farmState,
+      safe: updates.safe === undefined ? (existing.safe === undefined ? true : existing.safe) : Boolean(updates.safe),
+      assignedWorkers: [...workers],
+      ...updates
+    };
+    plot.id = id;
+    this.farmRegistry = this.farmRegistry.filter((row) => row.id !== id);
+    this.farmRegistry.push(record);
+    if (this.farmRegistry.length > 16) this.farmRegistry.splice(0, this.farmRegistry.length - 16);
+    if (this.memory && typeof this.memory.setFact === 'function') {
+      this.memory.setFact('farm_registry', this.farmRegistry.map((row) => ({ ...row })));
+    }
+    return record;
+  }
+
   _farmAnchor() {
     const plot = this.lastPlot;
     if (!plot) return null;
@@ -84,7 +158,9 @@ class FarmingController {
     const xs = cells.map((cell) => Number(cell.x)).filter(Number.isFinite);
     const zs = cells.map((cell) => Number(cell.z)).filter(Number.isFinite);
     return {
+      id: plot.id || null,
       origin: plot.origin ? { ...plot.origin } : null,
+      dimension: plot.dimension || (this.bot && this.bot.dimension) || 'overworld',
       side: plot.side || null,
       crop: plot.crop || null,
       cells: cells.length,
@@ -124,6 +200,21 @@ class FarmingController {
       seeds: Object.entries(CROPS).map(([crop, def]) => ({ crop, seed: def.seed, count: this.bot.countItem(def.seed) })).filter((s) => s.count > 0),
       animals: this._statusCache.animals,
       farms: this.farmPlots.slice(-5),
+      farmRegistry: this.farmRegistry.slice(-8).map((record) => ({
+        id: record.id,
+        origin: record.origin ? { ...record.origin } : null,
+        dimension: record.dimension || null,
+        crop: record.crop || null,
+        cells: record.cellCount || (Array.isArray(record.cells) ? record.cells.length : 0),
+        boundary: record.boundary ? { min: { ...record.boundary.min }, max: { ...record.boundary.max } } : null,
+        watered: Boolean(record.watered),
+        state: record.state || 'IDLE',
+        safe: record.safe !== false,
+        assignedWorkers: Array.isArray(record.assignedWorkers) ? [...record.assignedWorkers] : [],
+        preparedAt: record.preparedAt || null,
+        lastSeenAt: record.lastSeenAt || null,
+        lastHarvestAt: record.lastHarvestAt || null
+      })),
       plot: this.lastPlot,
       state: this.farmState,
       activeFarm: this._farmAnchor(),
@@ -179,7 +270,8 @@ class FarmingController {
 
   stop() {
     this.stopRequested = true;
-    return { ok: true, bot: this.bot.name, stopped: true };
+    const state = this._setFarmState('PAUSED', { reason: 'operator stop' });
+    return { ok: true, bot: this.bot.name, stopped: true, state };
   }
 
   _begin() {
@@ -485,6 +577,7 @@ class FarmingController {
         : contended > 0 ? 'CONTENDED'
           : 'HARVEST_FAILED';
     this._setFarmState(harvested > 0 ? 'IDLE' : (code === 'HARVEST_FAILED' ? 'FAILED' : 'WAITING_FOR_GROWTH'), { code, harvested, standing: scanned.length });
+    if (this.lastPlot) this._recordFarm(this.lastPlot, harvested > 0 ? { lastHarvestAt: Date.now(), safe: true } : {});
     return {
       ok: harvested > 0, code, scanOk: true,
       crop: wanted, harvested, produced, immature: immature.length,
@@ -875,6 +968,7 @@ class FarmingController {
     }
     this.stats.plotsPrepared++;
     this.lastPlot = plot;
+    this._recordFarm(plot);
     if (this.memory && typeof this.memory.setFact === 'function') this.memory.setFact('farm_plot', plot);
     return { ok: true, plot, cells: usable, waterPlaced, hydrated, watered: plot.watered };
   }
@@ -914,8 +1008,12 @@ class FarmingController {
         // rather than opening a new farm wherever the bot happens to be.
         const centre = this.lastPlot.cells[Math.floor(this.lastPlot.cells.length / 2)];
         const target = { x: centre.x, y: centre.y + 1, z: centre.z };
+        this._setFarmState('TRAVELLING_TO_FARM', { farmId: this.lastPlot.id || null, target });
         const backToPlot = await this.bot.goTo(target, { range: 3, timeoutMs: 20000 });
-        if (!backToPlot || backToPlot.ok !== false) origin = target;
+        if (!backToPlot || backToPlot.ok !== false) {
+          origin = target;
+          this._setFarmState('SELECTING_FARM', { farmId: this.lastPlot.id || null });
+        }
       } else {
         const back = await this.bot.goTo(this.home, { range: 3, timeoutMs: 20000 });
         if (!back || back.ok !== false) origin = { ...this.bot.position };
@@ -981,8 +1079,31 @@ class FarmingController {
     this.stats.planted += planted;
     if (this.farmPlots.length > 40) this.farmPlots.splice(0, this.farmPlots.length - 40);
     this._statusCache = null;
-    const farm = plot || (ready.length ? { layout: 'existing', cells: ready.slice(0, target), watered: ready.some((cell) => this._hydrated(cell)) } : null);
-    this._setFarmState(planted > 0 ? 'IDLE' : 'FAILED', { planted, crop: name, target });
+    let farm = plot || (ready.length ? { layout: 'existing', cells: ready.slice(0, target), watered: ready.some((cell) => this._hydrated(cell)) } : null);
+    if (!plot && !farm && planted > 0) {
+      // Uneven ground may have been planted cell-by-cell through the
+      // scattered fallback. Those are still real crops; derive the farm from
+      // the verified planting results instead of losing the location.
+      const cells = results.filter((row) => row && row.ok && row.position)
+        .map((row) => ({ x: Number(row.position.x), y: Number(row.position.y) - 1, z: Number(row.position.z) }))
+        .slice(0, target);
+      if (cells.length) farm = { layout: 'existing', cells, watered: cells.some((cell) => this._hydrated(cell)) };
+    }
+    if (!plot && farm && planted > 0) {
+      // Planting into already-tilled farmland is a real farm too. Record it,
+      // otherwise every run treats the same field as "discovered" and no
+      // persistent identity or boundary exists for the team/dashboard.
+      farm.origin = origin && [origin.x, origin.y, origin.z].every((value) => Number.isFinite(Number(value)))
+        ? { x: Math.floor(origin.x), y: Math.floor(origin.y), z: Math.floor(origin.z) }
+        : { ...this.bot.position };
+      farm.crop = name;
+      farm.preparedAt = Date.now();
+      this.lastPlot = farm;
+    }
+    // An operator stop during the run must stay visible; do not overwrite
+    // PAUSED with IDLE just because some crops made it into the ground.
+    this._setFarmState(this.stopRequested ? 'PAUSED' : (planted > 0 ? 'IDLE' : 'FAILED'), { planted, crop: name, target });
+    if (this.lastPlot) this._recordFarm(this.lastPlot, { crop: name });
     return {
       ok: planted > 0, planted, crop: name, seed: def.seed, target,
       seedsLeft: this.bot.countItem(def.seed), farm, layout: farm ? farm.layout : null,

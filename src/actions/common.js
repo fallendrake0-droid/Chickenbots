@@ -87,21 +87,29 @@ function scanOffsets(radius) {
 }
 
 /** Find blocks by name through the world when supported, else bounded scan. */
-function findBlocks(bot, names, { near = null, radius = 24, limit = 50, yFrom = null, yTo = null, budgetMs = 0 } = {}) {
+function findBlocks(bot, names, { near = null, radius = 24, limit = 50, yFrom = null, yTo = null, budgetMs = 0, diagnostics = null } = {}) {
+  const scanStartedAt = Date.now();
+  const note = (key, value) => { if (diagnostics && typeof diagnostics === 'object') diagnostics[key] = value; };
   // Before the first spawn the live adapter has no world object yet; scanning
   // would call bot.blockAt() and crash the status snapshot.
-  if (!bot || bot.ready === false || !bot.position) return [];
+  if (!bot || bot.ready === false || !bot.position) { note('reason', 'not-ready'); note('found', 0); return []; }
   // A missing/non-finite centre or an unbounded radius used to turn this scan
   // into a multi-billion-iteration synchronous loop.
   const origin = near || bot.position;
-  if (!origin || ![origin.x, origin.y, origin.z].every((value) => Number.isFinite(Number(value)))) return [];
+  if (!origin || ![origin.x, origin.y, origin.z].every((value) => Number.isFinite(Number(value)))) {
+    note('reason', 'invalid-centre'); note('found', 0); return [];
+  }
   near = { x: Number(origin.x), y: Number(origin.y), z: Number(origin.z) };
   radius = Math.max(0, Math.min(128, Math.floor(Number(radius) || 24)));
   limit = Math.max(1, Math.min(2000, Math.floor(Number(limit) || 50)));
   const wanted = new Set(Array.isArray(names) ? names : [names]);
   // An empty wanted list would make every block match the surface test below
   // and scan the whole cube for nothing.
-  if (!wanted.size) return [];
+  if (!wanted.size) { note('reason', 'no-names'); note('found', 0); return []; }
+  note('reason', null);
+  note('radius', radius);
+  note('limit', limit);
+  note('budgetMs', budgetMs);
   const out = [];
   const world = bot.world;
   // Surface decoration never lives far from the surface; constraining the
@@ -136,10 +144,16 @@ function findBlocks(bot, names, { near = null, radius = 24, limit = 50, yFrom = 
       found = null;
     }
     if (Array.isArray(found)) {
-      return found
+      const result = found
         .filter((block) => block && wanted.has(block.name) && withinY(block.y))
         .slice(0, limit);
+      note('method', 'indexed');
+      note('found', result.length);
+      note('truncated', false);
+      note('durationMs', Date.now() - scanStartedAt);
+      return result;
     }
+    note('indexedError', true);
   }
 
   const nameAt = world && typeof world.blockNameAt === 'function'
@@ -175,23 +189,37 @@ function findBlocks(bot, names, { near = null, radius = 24, limit = 50, yFrom = 
       // world lookup can be expensive on a lazy/cold world (the simulator
       // generates a column on first touch), so batching 8/32 lookups between
       // checks overshot the budget by hundreds of milliseconds.
-      if (budgetMs > 0 && visited >= guaranteedNearLookups && expired()) return out;
+      if (budgetMs > 0 && visited >= guaranteedNearLookups && expired()) {
+        note('method', 'fallback'); note('visited', visited); note('found', out.length);
+        note('truncated', true); note('reason', 'budget'); note('durationMs', Date.now() - scanStartedAt);
+        return out;
+      }
       visited += 1;
       const name = nameAt ? nameAt(x, y, z) : null;
       if (name !== null) {
         if (name && wanted.has(name)) {
           out.push({ x, y, z, name });
-          if (out.length >= limit) return out;
+          if (out.length >= limit) {
+            note('method', 'fallback'); note('visited', visited); note('found', out.length);
+            note('truncated', true); note('reason', 'limit'); note('durationMs', Date.now() - scanStartedAt);
+            return out;
+          }
         }
         continue;
       }
       const block = bot.getBlock({ x, y, z });
       if (block && wanted.has(block.name)) {
         out.push({ x, y, z, name: block.name });
-        if (out.length >= limit) return out;
+        if (out.length >= limit) {
+          note('method', 'fallback'); note('visited', visited); note('found', out.length);
+          note('truncated', true); note('reason', 'limit'); note('durationMs', Date.now() - scanStartedAt);
+          return out;
+        }
       }
     }
   }
+  note('method', 'fallback'); note('visited', visited); note('found', out.length);
+  note('truncated', false); note('durationMs', Date.now() - scanStartedAt);
   return out;
 }
 

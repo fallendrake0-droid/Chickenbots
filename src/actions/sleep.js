@@ -364,14 +364,41 @@ class SleepController {
     const tod = timeOfDay(this.bot);
     if (!isNight(tod)) return { ok: false, error: 'not night', time: tod };
     let bed = this.reservation ? this.reservation.bed : null;
-    if (!bed) {
-      const beds = this.findBeds({ radius: config.survival.bedSearchRadius, limit: 1 });
-      bed = beds[0] || (await this.ensureBed()).bed || null;
+    // A reserved bed can be broken or replaced between shifts. Revalidate it
+    // before walking there; a stale memory observation is not a bed.
+    if (bed) {
+      const block = this._blockAt(bed);
+      if (!block || !BED_NAMES.has(block.name)) {
+        this.release();
+        bed = null;
+      }
     }
-    if (!bed) return { ok: false, error: 'no bed found' };
-    if (!this.reservation) {
-      const reserved = this.reserve(bed);
-      if (!reserved.ok) { this.stats.denied++; return reserved; }
+    let lastDenied = null;
+    if (!bed) {
+      // Try every real bed, not only the nearest one. The nearest bed may be
+      // reserved by a teammate or already occupied; the old limit:1 selection
+      // made a five-bot bedroom fail for four of the five bots.
+      const beds = this.findBeds({ radius: config.survival.bedSearchRadius, limit: 8 })
+        .filter((candidate) => !candidate.reserved || candidate.reservedBy === this.bot.name);
+      for (const candidate of beds) {
+        const reserved = this.reserve(candidate);
+        if (reserved.ok) { bed = candidate; break; }
+        lastDenied = reserved;
+      }
+      if (!bed) {
+        // Every visible bed was reserved or busy; if a bed item is carried,
+        // place another one instead of reporting the whole bedroom unusable.
+        const placed = await this.ensureBed({ placeNew: true }).catch((err) => ({ ok: false, error: err.message }));
+        bed = placed.bed || null;
+        if (bed) {
+          const reserved = this.reserve(bed);
+          if (!reserved.ok) { bed = null; lastDenied = reserved; }
+        }
+      }
+    }
+    if (!bed) {
+      if (lastDenied) this.stats.denied++;
+      return lastDenied || { ok: false, code: 'NO_BED', error: 'no bed found' };
     }
     // From here every path owns the bed lease. A thrown adapter call used to
     // skip release() and leave the bed locked for ten minutes, which blocked
