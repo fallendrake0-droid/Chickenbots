@@ -487,6 +487,13 @@ export const miningPage = {
     const nearby = sum(rows, (row) => (row.nearbyOres || []).length);
     const stopped = rows.filter((row) => row.stopped).length;
     const reserved = sum(rows, (row) => (row.reservations && row.reservations.count) || 0);
+    const scanSlices = sum(rows, (row) => (row.stats && row.stats.scanSlices) || 0);
+    const scanYields = sum(rows, (row) => (row.stats && row.stats.scanYields) || 0);
+    const scanReads = sum(rows, (row) => (row.stats && row.stats.scanBlockReads) || 0);
+    const scanMaxSlice = rows.reduce((max, row) => Math.max(max, (row.stats && row.stats.scanMaxSliceMs) || 0), 0);
+    const scanTruncated = sum(rows, (row) => (row.stats && row.stats.scanTruncated) || 0);
+    const scanCancelled = sum(rows, (row) => (row.stats && row.stats.scanCancelled) || 0);
+    const staleTargets = sum(rows, (row) => (row.stats && row.stats.staleTargets) || 0);
     const scannedAt = rows.reduce((latest, row) => Math.max(latest, (row.scan && row.scan.at) || 0), 0);
     const lastScan = rows.map((row) => row.scan && row.scan.last).filter(Boolean)
       .sort((left, right) => (right.at || 0) - (left.at || 0))[0] || null;
@@ -512,6 +519,8 @@ export const miningPage = {
           ${statCard({ label: 'Nearby sampled', value: num(nearby), iconName: 'gem', tone: nearby ? 'info' : 'neutral', context: scannedAt ? `Cached status scan · ${timeAgo(scannedAt)}` : 'No status scan has run yet' })}
           ${statCard({ label: 'Jobs stopped', value: `${num(stopped)}<small> / ${num(rows.length)}</small>`, iconName: 'square', tone: stopped ? 'warning' : 'success', context: 'Stopped jobs resume only when mining is issued again' })}
           ${statCard({ label: 'Ore reservations', value: num(reserved), iconName: 'scan', tone: reserved ? 'info' : 'neutral', context: 'Short fleet-wide leases on concrete targets' })}
+          ${statCard({ label: 'Cooperative scan', value: num(scanSlices) + '<small> slices</small>', iconName: 'activity', tone: scanSlices ? 'info' : 'neutral', context: `${num(scanYields)} yields · ${num(scanReads)} block reads` })}
+          ${statCard({ label: 'Worst scan slice', value: `${num(scanMaxSlice)}<small> ms</small>`, iconName: 'clock', tone: scanMaxSlice > 50 ? 'danger' : scanMaxSlice > 10 ? 'warning' : 'success', context: `${num(staleTargets)} stale rejected · ${num(scanTruncated)} budget-limited · ${num(scanCancelled)} cancelled` })}
         </div>
         <div class="grid grid--main-side">
           <section class="card">

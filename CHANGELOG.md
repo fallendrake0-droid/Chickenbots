@@ -19,8 +19,10 @@ public command/dashboard contracts.
   `failed` states. `findOresAsync()` and `caveScanAsync()` are used by the
   mining actions and the `find` command.
 - Mining status and the Mining page expose the last scan's state, slice count,
-  yields, block reads, maximum slice and truncation/cancellation. The values
-  are bounded summaries, not retained block objects.
+  yields, block reads, maximum slice and truncation/cancellation. The Mining
+  page also shows fleet-wide slice/yield/read totals, the worst uninterrupted
+  slice and stale-target rejections. The values are bounded summaries, not
+  retained block objects.
 - A new regression suite (`tests/mining-scan.test.js`) proves slice bounds,
   resumption without restart, cancellation, budget truncation, a deterministic
   heartbeat between slices, five concurrent scans, stale-target rejection and

@@ -23,7 +23,9 @@ tool-tier, cave-safety, reservation and task rules are unchanged.
   `mineOre()` rechecks again after pathfinding, equipping and immediately
   before the dig, so a reconnect cannot dig coordinates from the old world.
 - Mining status and the Mining page show the last scan's slices, yields, block
-  reads, maximum slice and truncation/cancellation reason.
+  reads, maximum slice and truncation/cancellation reason. The Mining page also
+  aggregates fleet-wide slice/yield/read totals, the worst uninterrupted slice
+  and stale-target rejections.
 - `find cave` and the mining actions no longer run a whole volume in a command
   or task handler. The read-only `find` command keeps its historical complete
   scan, now in 2 ms slices; it does not treat an earlier `mine stop` as a
