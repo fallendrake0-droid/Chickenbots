@@ -1532,13 +1532,33 @@ function registerAll(services, registry) {
         return { ok: true, kind, found: trees.length > 0, trees, count: trees.length };
       }
       if (kind === 'cave') {
-        const caves = actions.mining.caveScan({ radius: 24 });
-        return { ok: true, kind, found: caves.length > 0, caves: caves.slice(0, 20), count: caves.length };
+        // `find` is read-only and historically ignored the `mine stop` latch.
+        // Keep that contract: a scan must not look empty just because mining
+        // was stopped earlier in the session.
+        const caves = await actions.mining.caveScanAsync({ radius: 24, budgetMs: 0, honourStop: false });
+        const scan = actions.mining.lastScan;
+        return {
+          ok: true, kind, found: caves.length > 0, caves: caves.slice(0, 20), count: caves.length,
+          truncated: Boolean(scan && scan.kind === 'caves' && scan.truncated),
+          scan: scan && scan.kind === 'caves' ? { ...scan } : null
+        };
       }
       if (['diamonds', 'diamond', 'emeralds', 'emerald', 'iron', 'gold', 'coal', 'copper', 'redstone', 'lapis'].includes(kind)) {
         const ore = normalizeOre(kind);
-        const found = actions.mining.findOres({ radius: 64, limit: 200 }).filter((entry) => entry.name.includes(ore));
-        return { ok: true, kind: ore, found: found.length > 0, ores: found.slice(0, 20), count: found.length };
+        // `find` is a command handler, not a task step: it still must yield
+        // between bounded scan slices instead of freezing every client. It is
+        // read-only, so the per-bot mining stop latch does not apply.
+        const scan = await actions.mining.findOresAsync({ radius: 64, limit: 200, budgetMs: 0, honourStop: false });
+        const found = scan.candidates.filter((entry) => entry.name.includes(ore));
+        return {
+          ok: true, kind: ore, found: found.length > 0, ores: found.slice(0, 20), count: found.length,
+          truncated: Boolean(scan.truncated),
+          scan: {
+            state: scan.state, visited: scan.visited, slices: scan.slices, yields: scan.yields,
+            maxSliceMs: scan.maxSliceMs, durationMs: scan.durationMs,
+            truncated: scan.truncated, cancelled: scan.cancelled
+          }
+        };
       }
       const clue = actions.exploration.findClue(kind, { radius: 48 });
       return { ok: clue.ok !== false, ...clue };

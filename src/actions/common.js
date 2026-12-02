@@ -108,6 +108,7 @@ function findBlocks(bot, names, { near = null, radius = 24, limit = 50, yFrom = 
   if (!wanted.size) { note('reason', 'no-names'); note('found', 0); return []; }
   note('reason', null);
   note('radius', radius);
+  if (budgetMs > 0 && radius > 24) note('indexedSkipped', 'large-budgeted-query');
   note('limit', limit);
   note('budgetMs', budgetMs);
   const out = [];
@@ -123,19 +124,16 @@ function findBlocks(bot, names, { near = null, radius = 24, limit = 50, yFrom = 
   const withinY = (y) => y >= minY && y <= maxY;
 
   // Mineflayer's indexed search lives on the world view. It skips sections
-  // whose palette cannot contain a target, which is dramatically cheaper than
-  // constructing one block object per position. It is also the ONLY scan that
-  // can see a target a few blocks away when a 2 ms status budget would expire
-  // after the first few hundred cube cells. The budget therefore applies to
-  // the bounded fallback only; an adapter that cannot answer through its index
-  // returns null and falls through.
-  // A real world view marks itself `indexedSearch`: Mineflayer skips sections
-  // by palette, so radius is cheap and the scan can safely cover the whole
-  // search area even inside a status budget. The deterministic mock has no
-  // palette index, so a 64-block cube there is 2M block reads; keep its large
-  // scans on the interruptible fallback.
+  // whose palette cannot contain a target and is much cheaper than constructing
+  // one block object per position. However, the index call itself is one
+  // synchronous function: a clock check in this caller cannot interrupt it
+  // halfway. Small indexed queries (status-scale) keep the palette skip; large
+  // budgeted queries use the interruptible fallback and report
+  // `indexedSkipped` in diagnostics instead of pretending the index is bounded.
+  // An adapter that cannot answer through its index returns null and falls
+  // through.
   const indexed = world && typeof world.findBlocks === 'function'
-    && (!budgetMs || world.indexedSearch === true || radius <= 24);
+    && (!budgetMs || radius <= 24);
   if (indexed) {
     let found = null;
     try {

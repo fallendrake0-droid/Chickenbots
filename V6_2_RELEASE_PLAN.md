@@ -1,13 +1,17 @@
 # V6.2 release plan — decision record
 
-**Status:** planned, **not released**
+**Status:** executed — V6.2.0 bug-fix identity applied in Round 75
 **Recorded:** 2026-11-22 (Round 63)
 **Branch:** `arena/de11bd2d-chickenbots`
 
+> Historical decision record. The branch identity is now `6.2.0` for the
+> BUG-27-10 event-loop bug-fix release; the original tag `v6.1.0` is unchanged.
+
 ## Current identity and tag state
 
-- `package.json`, API build identity, terminal banner, README and `CHANGELOG.md`
-  agree on `6.1.0`.
+- At the time of this record, `package.json`, API build identity, terminal
+  banner, README and `CHANGELOG.md` agreed on `6.1.0`. They now agree on
+  `6.2.0`; this record is retained as history.
 - Tag `v6.1.0` points at `9bc9d02`, the V6.1 release commit.
 - Post-release rounds after `v6.1.0` are **post-release work** and are
   intentionally untagged. No displayed version claims otherwise.

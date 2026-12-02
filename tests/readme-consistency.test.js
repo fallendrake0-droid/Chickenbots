@@ -12,7 +12,7 @@ const README = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
 
 test('README describes the five-bot roster it actually configures', () => {
   assert.equal(BOT_NAMES.length, 5, 'the runtime roster is frozen at five');
-  assert.match(README.slice(0, 900), /^# Chickenbots V6\.1\n\n\*\*Current release: V6\.1 — bug-fix release\.\*\*\n\nFive autonomous Minecraft bots/m);
+  assert.match(README.slice(0, 900), /^# Chickenbots V6\.2\n\n\*\*Current release: V6\.2 — event-loop responsiveness bug-fix release\.\*\*\n\nFive autonomous Minecraft bots/m);
   assert.doesNotMatch(README.slice(0, 900), /Ten autonomous Minecraft bots/);
 
   const roster = README.match(/roster \(fixed\):([\s\S]*?)\nserver:/);

@@ -164,4 +164,6 @@ test('rendered mining markup contains a selector per scope and server-provided o
     assert.ok(gameplay.includes(marker), `mining page is missing ${marker}`);
   }
   assert.ok(!/option value="diamond"/.test(gameplay), 'mining page must not hard-code target options');
+  assert.ok(gameplay.includes('scan.last'), 'mining page must show the last cooperative scan diagnostics');
+  assert.ok(gameplay.includes('max slice'), 'mining page must show the bounded slice duration');
 });

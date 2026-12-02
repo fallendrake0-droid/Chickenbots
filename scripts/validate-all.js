@@ -48,7 +48,7 @@ function consistency() {
     const minor = pkg.version.split('.').slice(0, 2).join('.');
     const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
     const changelog = fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
-    const notes = fs.readFileSync(path.join(ROOT, 'V6_1_RELEASE_NOTES.md'), 'utf8');
+    const notes = fs.readFileSync(path.join(ROOT, 'V6_2_RELEASE_NOTES.md'), 'utf8');
     const ok = lock.version === pkg.version
       && lock.packages[''].version === pkg.version
       && readme.startsWith(`# Chickenbots V${minor}`)

@@ -1,6 +1,6 @@
-# Chickenbots V6.1
+# Chickenbots V6.2
 
-**Current release: V6.1 — bug-fix release.**
+**Current release: V6.2 — event-loop responsiveness bug-fix release.**
 
 Five autonomous Minecraft bots that survive, prepare a real site, run materials and warehouse
 logistics, light and secure the ground, then build a validated schematic on a vanilla **Overworld**
@@ -177,6 +177,14 @@ tests/                      team, excavation, construction, schematics, builder,
   the access shaft is a 1x2 staircase with a kept floor, so the bot can walk back out instead of
   being stranded at the bottom of a 1x1 hole. One action deadline bounds the moves and digs, and
   the run returns the blocks already mined rather than being cancelled by the watchdog.
+  Candidate discovery is a cooperative scan: each slice is bounded (2 ms by default),
+  the scan yields through `setImmediate()` and resumes from its saved position, and a
+  candidate is revalidated against the live block, work zone, reservation, connection
+  generation and dimension before it is mined, and again after pathfinding/equipping and
+  immediately before the dig. `findOresAsync()` and `caveScanAsync()` publish an
+  explicit `completed`/`truncated`/`cancelled` state; the Mining page shows the last
+  scan's slices, yields, reads and maximum slice. The synchronous compatibility
+  methods remain for existing callers, with a zero budget clamped to a bounded value.
 * Woodcutting chops trunks bottom-up from the nearest reachable layer, tries adjacent stances,
   clears attached leaves, collects saplings and replants on the original soil. Every removal and
   inventory gain is verified rather than inferred. Fleet-wide tree/ore leases mean two bots never
@@ -640,8 +648,9 @@ that related tasks sit together rather than in one long tab strip:
   exploration and sleep. The Woodcutting section shows per-bot role, axe, verified log/sapling
   counts, reservations, support requests and catalogue data, with live scan, chop, store, relocate,
   plant, stop, role-assignment and support actions. Mining shows per-bot pickaxe tier and work
-  zone, sums the `oresMined` map correctly, exposes the cached status-scan age, lists sampled ores
-  with distance and supports both a typed deep target (`diamond`, `stone`, …) and a per-bot stop.
+  zone, sums the `oresMined` map correctly, exposes the cached status-scan age and the last
+  cooperative scan's slice/yield/read diagnostics, lists sampled ores with distance and supports
+  both a typed deep target (`diamond`, `stone`, …) and a per-bot stop.
   Every value comes from the runtime snapshot.
 * **Combat Operations** – combat overview and live engagement log, team roles/focus/retreat,
   per-bot equipment and durability, totem/supply ledger, explicit PvP targets, protection list and

@@ -488,6 +488,8 @@ export const miningPage = {
     const stopped = rows.filter((row) => row.stopped).length;
     const reserved = sum(rows, (row) => (row.reservations && row.reservations.count) || 0);
     const scannedAt = rows.reduce((latest, row) => Math.max(latest, (row.scan && row.scan.at) || 0), 0);
+    const lastScan = rows.map((row) => row.scan && row.scan.last).filter(Boolean)
+      .sort((left, right) => (right.at || 0) - (left.at || 0))[0] || null;
     const oreNames = [...new Set(rows.flatMap((row) => (row.nearbyOres || []).map((ore) => ore.name)))];
     const nearest = rows
       .flatMap((row) => (row.nearbyOres || []).map((ore) => ({ ...ore, bot: row.bot })))
@@ -525,7 +527,8 @@ export const miningPage = {
                   <div class="field-hint">Targets come from the server mining catalogue. Leave blank to mine the nearest exposed ores; named targets use the deep path and must verify an ore was removed.</div>
                 </div>
                 <div class="field field--full"><div class="tiny muted">${icon('terminal')} <span class="mono" data-mining-preview>${esc(preview)}</span> · preview is produced from the same registry metadata and argument order used by execution.</div></div>
-                <div class="field field--full"><div class="tiny muted">${icon('scan')} Command scans use a 24-block radius and up to 8 targets. The telemetry card samples a 5-block radius with a per-bot cache so a snapshot cannot stall the tick loop.</div></div>
+                <div class="field field--full"><div class="tiny muted">${icon('scan')} Command scans use a 24-block radius and up to 8 targets. Mining scans run in bounded slices and yield between each one; the telemetry card samples a 5-block radius with a per-bot cache so a snapshot cannot stall the tick loop.</div></div>
+                ${lastScan ? `<div class="field field--full"><div class="tiny muted">${icon('activity')} Last cooperative scan: ${esc(lastScan.state || 'unknown')} · ${num(lastScan.slices || 0)} slices · ${num(lastScan.yields || 0)} yields · ${num(lastScan.visited || 0)} reads · max slice ${num(lastScan.maxSliceMs || 0)} ms${lastScan.truncated ? ' · budget-limited' : ''}${lastScan.cancelled ? ' · cancelled' : ''}</div></div>` : ''}
                 <div class="field field--full"><button class="button button--primary" type="submit">${icon('pickaxe')} Start mining</button></div>
               </form>
               <div data-mining-result style="margin-top:14px">${miningResultHtml()}</div>

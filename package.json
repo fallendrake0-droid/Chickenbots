@@ -1,7 +1,7 @@
 {
   "name": "chickenbots",
-  "version": "6.1.0",
-  "description": "Chickenbots V6.1 - reliability release for the five-bot Minecraft combat engine: PvE profiles, explicit PvP authorisation, weapons and armour, offhand totems, supplies, team roles, focus fire, rescue and retreat",
+  "version": "6.2.0",
+  "description": "Chickenbots V6.2 - event-loop responsiveness bug-fix release for five-bot mining: cooperative bounded scans, verified execution and preserved V6.1 combat, construction and survival behaviour",
   "type": "commonjs",
   "main": "src/index.js",
   "engines": {

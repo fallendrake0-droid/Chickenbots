@@ -65,6 +65,27 @@ test('findBlocks explains invalid, empty and indexed scans instead of only retur
   assert.equal(typeof indexed.durationMs, 'number');
 });
 
+test('a large budgeted scan does not claim an uninterruptible index query is bounded', () => {
+  const { findBlocks } = require('../src/actions/common');
+  const diagnostics = {};
+  let indexedCalls = 0;
+  const bot = {
+    position: { x: 0, y: 64, z: 0 },
+    world: {
+      indexedSearch: true,
+      findBlocks() { indexedCalls += 1; return []; },
+      blockNameAt() { return null; }
+    },
+    getBlock() { return null; }
+  };
+  const found = findBlocks(bot, ['stone'], { radius: 32, limit: 5, budgetMs: 2, diagnostics });
+  assert.deepEqual(found, []);
+  assert.equal(indexedCalls, 0, 'the index call must not bypass the large-scan budget');
+  assert.equal(diagnostics.method, 'fallback');
+  assert.equal(diagnostics.indexedSkipped, 'large-budgeted-query');
+  assert.equal(diagnostics.truncated, true);
+});
+
 test('findBlocks prefers the indexed world search and filters the y window', () => {
   let calls = 0;
   const bot = {

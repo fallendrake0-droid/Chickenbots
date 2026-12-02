@@ -4,13 +4,27 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
-## [Unreleased] — post-6.1.0 hardening
+## [6.2.0] — 2026-11-22
 
-**Not a release.** The build identity stays `6.1.0` until the V6.2 version bump;
-these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
+**Bug-fix release.** Baseline `6.1.0` (tag `v6.1.0` stays on `9bc9d02`). This
+release fixes the remaining mining event-loop starvation tracked as
+`BUG-27-10`; it does not change mining policy, targets, safety rules or the
+public command/dashboard contracts.
 
 ### Added
 
+- Mining scans now use `ExposedScanSession`: bounded work slices, preserved
+  scan position across yields, resumable exposed-face checks, bounded top-N
+  candidates and truthful `pending` / `completed` / `truncated` / `cancelled` /
+  `failed` states. `findOresAsync()` and `caveScanAsync()` are used by the
+  mining actions and the `find` command.
+- Mining status and the Mining page expose the last scan's state, slice count,
+  yields, block reads, maximum slice and truncation/cancellation. The values
+  are bounded summaries, not retained block objects.
+- A new regression suite (`tests/mining-scan.test.js`) proves slice bounds,
+  resumption without restart, cancellation, budget truncation, a deterministic
+  heartbeat between slices, five concurrent scans, stale-target rejection and
+  connection-generation rejection.
 - Storage deposits now prove a real transfer: each accepted item must leave the
   bot's inventory and appear in the opened container. `DEPOSIT_UNVERIFIED`
   results never register storage, resume a task or count as deposited items;
@@ -33,6 +47,22 @@ these commits are on the branch after tag `v6.1.0` (which remains on `9bc9d02`).
 
 ### Fixed
 
+- `findExposed()`/`findOres()` could perform a large synchronous scan without
+  ever returning to the event loop; `findOres()` also defaulted to an
+  unbounded scan when no budget was supplied. Mining now uses a cooperative
+  scan, and the synchronous compatibility wrappers clamp a zero budget to a
+  bounded value. See `V6_ROUND_75_REPORT.md`.
+- Mine scans did not revalidate a candidate after a yield. A block that
+  disappeared, a reservation that changed, a disconnected bot, a replaced
+  connection generation or a dimension change is now rejected before mining or
+  moving. `mineOre()` also rechecks after pathfinding, after equipping and
+  immediately before the dig; `mineBlocks()` rechecks after its yield and after
+  movement.
+- `find cave` and mining candidate scans ran their whole volume synchronously
+  in a command handler. Both now yield between bounded slices; cave scans abort
+  if the connection generation or dimension changes. The read-only `find`
+  command preserves its historical complete scan (2 ms slices) and is not
+  suppressed by a previous `mine stop`.
 - A container that acknowledged a deposit without moving items was reported as
   verified success; the old check was `contents >= before - after`, which is
   true when both sides are unchanged.
