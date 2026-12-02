@@ -181,7 +181,7 @@ the pre-fix control reported p99 55.3 ms; isolated runs are the figures above.
 
 | Check | Result |
 |---|---|
-| `npm test` | **768/768 pass** (123.2 s) |
+| `npm test` | **768/768 pass** (121.7–126.5 s across final runs) |
 | `npm run lint` | **PASSED (232 files)** |
 | `npm run validate` | **VALIDATION PASSED** |
 | `npm run deploy:check` | **13/13** |
@@ -297,8 +297,7 @@ Verified in the worktree and in the running local dashboard:
 - `README.md`, `CHANGELOG.md`, `V6_2_RELEASE_NOTES.md`, `BUG_LEDGER.md`
 - `scripts/deploy-check.js`: `package metadata is V6.2`
 - `/healthz` and `/api/build`: `appVersion: "6.2.0"`,
-  build ID `6.2.0+f4e52b4.79d56b32672c.de5ef0087a96` at the time of the
-  local check (the commit hash in a build ID updates after the local commit)
+  build ID `6.2.0+95d1628.79d56b32672c.0f402a6fa821` at the final local check
 - `tests/version-consistency.test.js`: 2/2
 - `tests/readme-consistency.test.js`: 2/2
 
