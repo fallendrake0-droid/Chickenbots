@@ -863,7 +863,7 @@ class BoatController {
     // drop that the server never confirmed.
     let recovery = null;
     if (hull && typeof this.bot.pickupBoat === 'function') {
-      recovery = await this._withDeadline(this.bot.pickupBoat(hull), 2200, 'boat recovery');
+      recovery = await this._withDeadline(this.bot.pickupBoat(hull), 2600, 'boat recovery');
       if (recovery && recovery.recovered) this.stats.recovered++;
     }
     let moved = null;
@@ -910,7 +910,7 @@ class BoatController {
     if (!dismount.ok) this.lastError = dismount.error || 'release dismount failed';
     let recovery = null;
     if (dismount.ok && hull && typeof this.bot.pickupBoat === 'function') {
-      recovery = await this._withDeadline(this.bot.pickupBoat(hull), 2200, 'boat recovery');
+      recovery = await this._withDeadline(this.bot.pickupBoat(hull), 2600, 'boat recovery');
       if (recovery && recovery.recovered) {
         this.stats.recovered++;
         this.lastAction = `released boat and recovered the hull: ${reason}`;
