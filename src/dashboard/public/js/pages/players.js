@@ -94,6 +94,7 @@ function summaryStrip() {
   const observing = watches().filter((row) => row.mode === 'OBSERVE');
   const boatRows = watches().filter((row) => row.boat && (row.boat.mounted || row.boat.state !== 'idle'));
   const boating = watches().filter((row) => row.boat && row.boat.mounted);
+  const boatRecovered = watches().reduce((sum, row) => sum + Number(row.boat && row.boat.stats && row.boat.stats.recovered || 0), 0);
   return `<div class="grid grid--stats">
     ${statCard({ label: 'Players seen', value: num(data.count || list.length), iconName: 'users', tone: list.length ? 'accent' : 'neutral', context: `${online.length} online · ${num(cats.unknown || 0)} unclassified` })}
     ${statCard({ label: 'Targets', value: num(cats.target || 0), iconName: 'target', tone: (cats.target || 0) ? 'danger' : 'neutral', context: 'Explicit PvP authorisations' })}
@@ -101,7 +102,7 @@ function summaryStrip() {
     ${statCard({ label: 'Following / escorting', value: num(following.length), iconName: 'route', tone: following.length ? 'info' : 'neutral', context: following.length ? following.map((row) => `${row.bot}→${row.target}`).join(', ') : 'No follow watch active' })}
     ${statCard({ label: 'Guarding', value: num(guarding.length), iconName: 'shield', tone: guarding.length ? 'success' : 'neutral', context: guarding.length ? guarding.map((row) => `${row.bot}→${row.target}`).join(', ') : 'No guard watch active' })}
     ${statCard({ label: 'Observing', value: num(observing.length), iconName: 'eye', tone: observing.length ? 'info' : 'neutral', context: observing.length ? observing.map((row) => `${row.bot}→${row.target}`).join(', ') : 'Passive watches only report presence' })}
-    ${statCard({ label: 'Boat follow', value: num(boating.length), iconName: 'navigation', tone: boating.length ? 'info' : boatRows.length ? 'warning' : 'neutral', context: boating.length ? boating.map((row) => `${row.bot} on water`).join(', ') : boatRows.length ? boatRows.map((row) => `${row.bot} ${humanize(row.boat.state || 'boat')}`).join(', ') : 'No boat phase active' })}
+    ${statCard({ label: 'Boat follow', value: num(boating.length), iconName: 'navigation', tone: boating.length ? 'info' : boatRows.length ? 'warning' : 'neutral', context: boating.length ? boating.map((row) => `${row.bot} on water`).join(', ') : boatRows.length ? boatRows.map((row) => `${row.bot} ${humanize(row.boat.state || 'boat')}`).join(', ') : boatRecovered ? `${boatRecovered} hull${boatRecovered === 1 ? '' : 's'} recovered` : 'No boat phase active' })}
   </div>`;
 }
 
@@ -453,7 +454,7 @@ export const playersPage = {
           <div class="card card--pad" style="margin-top:12px">
             <div class="card-title">Follow diagnostics</div>
             <p class="muted tiny"><span class="mono">Intercept</span> is the lead used to meet a moving player, capped at 4 blocks and derived from per-tick velocity (or a positional delta under 2.5 s). <span class="mono">Catch-up</span> starts when the gap exceeds follow distance + 6 and shortens the movement cadence to 500 ms. A failed move is retried after an 800 ms penalty rather than every tick.</p>
-            <p class="muted tiny" style="margin-top:8px"><span class="mono">Boat</span> engages only for follow/escort while the player is on water and a boat item, five planks or log-milled planks are available. The bot docks within placement reach, places and verifies the hull, boards the exact entity, then steers with collision-aware waypoints. A beached, destroyed or unconfirmed boat is reported and the bot steps ashore instead of pressing forward.</p>
+            <p class="muted tiny" style="margin-top:8px"><span class="mono">Boat</span> engages only for follow/escort while the player is on water and a boat item, five planks or log-milled planks are available. The bot docks within placement reach, places and verifies the hull, boards the exact entity, then steers with collision-aware waypoints. A beached, destroyed or unconfirmed boat is reported and the bot steps ashore instead of pressing forward; empty hulls are broken and their items recovered for the next crossing.</p>
           </div>
           <div class="card card--pad" style="margin-top:12px">
             <div class="card-title">Safety model</div>

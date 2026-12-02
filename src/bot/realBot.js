@@ -3878,6 +3878,7 @@ class RealBot extends BotAdapter {
       this.vehicle = null;
       return { ok: true, already: true, vehicle: null };
     }
+    const hull = this._vehicleInfo();
     try {
       this.bot.dismount();
     } catch (err) {
@@ -3888,11 +3889,64 @@ class RealBot extends BotAdapter {
       if (!this.bot.vehicle) {
         this.vehicle = null;
         this.stats.boatDismounts = (this.stats.boatDismounts || 0) + 1;
-        return { ok: true, vehicle: null, position: this._vec(this.bot.entity && this.bot.entity.position) };
+        return {
+          ok: true, vehicle: null, boat: hull,
+          position: this._vec(this.bot.entity && this.bot.entity.position)
+        };
       }
       await sleep(50);
     }
     return { ok: false, error: 'server did not confirm the dismount' };
+  }
+
+  /**
+   * Break an empty boat with one hit so the server drops its item, then verify
+   * the inventory increase. A boat that vanishes without a drop is reported as
+   * unrecovered instead of pretending the item came back.
+   */
+  async pickupBoat(entityOrId) {
+    const check = this._assertReady();
+    if (check) return check;
+    const id = entityOrId && typeof entityOrId === 'object' ? entityOrId.id : entityOrId;
+    if (!id) return { ok: false, error: 'no boat entity to recover' };
+    const entity = this.bot.entities[Number(id)];
+    if (!entity) return { ok: true, recovered: false, gone: true };
+    if (Array.isArray(entity.passengers) && entity.passengers.length) {
+      return { ok: false, error: 'boat is occupied', recovered: false };
+    }
+    if (this.bot.vehicle) return { ok: false, error: 'still in a vehicle', recovered: false };
+    this._syncInventory();
+    const before = this._boatCount();
+    if (typeof this.bot.attack !== 'function') return { ok: false, error: 'mineflayer does not expose attack', recovered: false };
+    try {
+      this.bot.attack(entity);
+    } catch (err) {
+      return { ok: false, error: err.message || 'server rejected the boat hit', recovered: false };
+    }
+    const deadline = Date.now() + 1800;
+    while (Date.now() < deadline) {
+      if (!this.bot.entities[Number(id)]) break;
+      await sleep(50);
+    }
+    for (let attempt = 0; attempt < 6; attempt++) {
+      this._syncInventory();
+      if (this._boatCount() > before) {
+        this.stats.boatsRecovered = (this.stats.boatsRecovered || 0) + 1;
+        return { ok: true, recovered: true, item: this.boatItem(), position: entity.position ? this._vec(entity.position) : null };
+      }
+      await sleep(100);
+    }
+    return {
+      ok: true, recovered: false,
+      gone: !this.bot.entities[Number(id)],
+      error: 'boat disappeared without an item drop'
+    };
+  }
+
+  _boatCount() {
+    return Object.entries(this.inventory || {})
+      .filter(([name]) => /(^|_)boat$/.test(name))
+      .reduce((sum, [, count]) => sum + (Number(count) || 0), 0);
   }
 
   async steerBoat({ lookAt = null, forward = 0, strafe = 0 } = {}) {

@@ -23,6 +23,7 @@ public command/dashboard contracts.
   shows a Boat follow stat and per-watch phase, and the Fleet detail shows the
   live vehicle. Simulated bots start with two oak boats; with none held the
   watch crafts one from five planks or mills matching logs into planks first.
+  Empty hulls are broken and their items recovered on landing, stop or disable.
 - Mining scans now use `ExposedScanSession`: bounded work slices, preserved
   scan position across yields, resumable exposed-face checks, bounded top-N
   candidates and truthful `pending` / `completed` / `truncated` / `cancelled` /

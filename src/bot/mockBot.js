@@ -1222,7 +1222,7 @@ class MockBot extends BotAdapter {
     this.heldItem = null;
     const id = this.world.entities.reduce((max, entry) => Math.max(max, Number(entry.id) || 0), 0) + 1;
     const entity = {
-      id, type: 'boat', name: 'boat', alive: true,
+      id, type: 'boat', name: 'boat', alive: true, boatItem: item,
       position: { x: water.x + 0.5, y: water.y + 0.5, z: water.z + 0.5 },
       velocity: { x: 0, y: 0, z: 0 }
     };
@@ -1251,6 +1251,22 @@ class MockBot extends BotAdapter {
     this.stats.boatMounts = (this.stats.boatMounts || 0) + 1;
     await this._wait(100);
     return { ok: true, vehicle: entity, verified: true };
+  }
+
+  /** Break an empty boat and return its item, matching a player's recovery. */
+  async pickupBoat(entityOrId) {
+    const entity = this._boatEntity(entityOrId);
+    if (!entity) return { ok: true, recovered: false, gone: true };
+    if (Array.isArray(entity.passengers) && entity.passengers.length) {
+      return { ok: false, error: 'boat is occupied', recovered: false };
+    }
+    const index = this.world.entities.indexOf(entity);
+    if (index >= 0) this.world.entities.splice(index, 1);
+    const item = entity.boatItem || 'oak_boat';
+    this.addItem(item, 1);
+    this.stats.boatsRecovered = (this.stats.boatsRecovered || 0) + 1;
+    await this._wait(60);
+    return { ok: true, recovered: true, item, position: { ...entity.position } };
   }
 
   async dismountVehicle() {

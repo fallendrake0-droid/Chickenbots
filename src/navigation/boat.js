@@ -62,7 +62,7 @@ class BoatController {
     this.stats = {
       placed: 0, mounts: 0, dismounts: 0, steps: 0, dockMoves: 0,
       failedPlacements: 0, failedMounts: 0, blocked: 0, recoveries: 0,
-      crafted: 0, releases: 0
+      crafted: 0, recovered: 0, releases: 0
     };
   }
 
@@ -694,10 +694,18 @@ class BoatController {
     const native = this.bot && typeof this.bot.boatStatus === 'function'
       ? this.bot.boatStatus()
       : null;
-    if (!this.isMounted() || (native && native.mounted === false)) {
+    if (!this.isMounted()) {
       this.stats.recoveries++;
       this.setAction('recovering', 'the boat disappeared before the next steering step');
       return { engaged: false, reason: 'boat-lost', status: this.status() };
+    }
+    if (native && native.mounted === false) {
+      // The adapter's cached vehicle is stale. Release it through the normal
+      // dismount path instead of leaving a recovering state forever.
+      this.stats.recoveries++;
+      this.setAction('recovering', 'the server no longer reports the boat; clearing the stale seat');
+      const released = await this.release({ reason: 'boat disappeared' });
+      return { engaged: false, reason: 'boat-lost', release: released, status: this.status() };
     }
     if (!fresh) {
       await this._stopInputs();
@@ -828,6 +836,7 @@ class BoatController {
 
   async _leaveBoat(landing, reason) {
     this.setAction('dismounting', reason);
+    const hull = this.bot.vehicle ? { id: this.bot.vehicle.id } : null;
     if (/blocked|no progress|steering failed|beached/i.test(reason)) {
       // Do not immediately re-place a hull into the same blocked channel.
       this._lastPlaceAt = Date.now();
@@ -849,16 +858,26 @@ class BoatController {
       }
       return this.fail(dismount.error || 'dismount was rejected', 'dismount-failed');
     }
+    // Recover the empty hull so the next crossing does not need a fresh item.
+    // A failed pickup is not a failed dismount; report it without inventing a
+    // drop that the server never confirmed.
+    let recovery = null;
+    if (hull && typeof this.bot.pickupBoat === 'function') {
+      recovery = await this._withDeadline(this.bot.pickupBoat(hull), 2200, 'boat recovery');
+      if (recovery && recovery.recovered) this.stats.recovered++;
+    }
     let moved = null;
     if (landing) {
       moved = await this.bot.goNear({ name: 'boat-landing', position: { x: landing.x + 0.5, y: landing.y, z: landing.z + 0.5 } }, 1, {
         timeoutMs: 1800, priority: 'operator', owner: 'player-follow:boat-landing'
       }).catch((err) => ({ ok: false, error: err.message }));
     }
-    this.setAction('idle', `left the boat: ${reason}`);
+    const recovered = Boolean(recovery && recovery.recovered);
+    this.setAction('idle', `left the boat: ${reason}${recovered ? '; hull recovered' : ''}`);
     return {
       engaged: false, phase: 'dismounted', reason, dismount,
-      landing: moved, boat: dismount.boat || null, status: this.status()
+      landing: moved, boat: dismount.boat || hull, recovery,
+      recovered, status: this.status()
     };
   }
 
@@ -878,6 +897,7 @@ class BoatController {
       this.state = 'idle';
       return { ok: true, dismounted: false, reason };
     }
+    const hull = this.bot.vehicle ? { id: this.bot.vehicle.id } : null;
     const dismount = await this.bot.dismountVehicle();
     this.stats.releases++;
     this._progress = null;
@@ -888,7 +908,15 @@ class BoatController {
     this.lastAction = `released boat: ${reason}`;
     this.lastActionAt = Date.now();
     if (!dismount.ok) this.lastError = dismount.error || 'release dismount failed';
-    return { ok: dismount.ok !== false, dismounted: true, dismount, reason };
+    let recovery = null;
+    if (dismount.ok && hull && typeof this.bot.pickupBoat === 'function') {
+      recovery = await this._withDeadline(this.bot.pickupBoat(hull), 2200, 'boat recovery');
+      if (recovery && recovery.recovered) {
+        this.stats.recovered++;
+        this.lastAction = `released boat and recovered the hull: ${reason}`;
+      }
+    }
+    return { ok: dismount.ok !== false, dismounted: true, dismount, recovery, reason };
   }
 }
 

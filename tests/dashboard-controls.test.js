@@ -178,6 +178,7 @@ test('the Players page renders honest boat-follow state and exposes the boat com
   assert.ok(players.includes('boatCell'), 'watch table must have a dedicated boat cell');
   assert.ok(players.includes('No boat') && players.includes('Unsupported'), 'boat cell must distinguish a missing item from an adapter with no boat support');
   assert.ok(players.includes('Paddling') && players.includes('Holding') && players.includes('Landing'), 'boat cell must distinguish paddling, holding and landing');
+  assert.ok(players.includes('hull${boatRecovered') && players.includes('items recovered'), 'players page must surface hull recovery, not only placement');
   assert.ok(players.includes("data-command=\"players boat status all\""), 'boat status must be reachable from the page');
 
   const fleet = fs.readFileSync(path.join(PUBLIC_JS, 'pages', 'fleet.js'), 'utf8');

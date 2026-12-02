@@ -197,11 +197,12 @@ test('a lost boat never hands a still-mounted bot to the walking pathfinder', as
   // entity for one tick: the bot is still seated, but the boat is gone.
   bot.vehicle = { id: 'boat-ghost', name: 'oak_boat', type: 'boat' };
   bot.boatStatus = () => ({ mounted: false, item: 'oak_boat', water: false, vehicle: null });
+  bot.dismountVehicle = async () => ({ ok: false, error: 'server did not confirm the dismount' });
   const tick = await controller.tick();
   assert.equal(tick.movement, 'boat');
   assert.equal(tick.ok, false);
   assert.equal(walked, 0, 'the walker must not fight an authoritative vehicle');
-  assert.equal(controller.boat.isMounted(), true);
+  assert.equal(controller.boat.isMounted(), true, 'a failed release must not clear the live seat');
 });
 
 test('team bots are rejected as teammates, not reported as malformed player names', () => {

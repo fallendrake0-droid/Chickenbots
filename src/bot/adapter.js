@@ -191,6 +191,7 @@ class BotAdapter {
   async placeBoat() { return { ok: false, error: 'adapter does not support boat placement' }; }
   async mountVehicle() { return { ok: false, error: 'adapter does not support mounting vehicles' }; }
   async dismountVehicle() { return { ok: false, error: 'adapter does not support dismounting vehicles' }; }
+  async pickupBoat() { return { ok: false, error: 'adapter does not support recovering boats' }; }
   async steerBoat() { return { ok: false, error: 'adapter does not support steering boats' }; }
 
   /** Optional farming primitives; controllers degrade honestly without them. */

@@ -44,9 +44,12 @@ boat triggers a bounded boat phase:
   headings before reversing; when a headland or island blocks the local fan, a
   bounded breadth-first search over nearby water cells supplies waypoints;
 - hold position when the player is close or their position is stale;
-- step ashore at a verified landing cell when the player reaches land.
+- step ashore at a verified landing cell when the player reaches land, then break
+  the empty hull and verify the recovered boat item; stopping or disabling the
+  watch does the same.
 
 A missing boat item with no planks or logs, a rejected placement, an unconfirmed mount,
+a hull that vanishes without an item drop,
 a beached hull, a destroyed entity or repeated lack of progress all produce an
 explicit state and a walking fallback. `players boat [status|on|off] [bot|all]`
 reports or toggles the phase per bot. The Players page shows a Boat follow stat
@@ -71,7 +74,7 @@ budget is clamped instead of becoming an unbounded scan. `findOresAsync()` and
   compatibility clamp.
 - `tests/boat-follow.test.js` covers placement on a water reference block,
   inventory consumption, mount verification, distance closing, shore landing,
-  destroyed-hull recovery, missing-item honesty, planks and log milling,
+  destroyed-hull recovery, hull pickup, missing-item honesty, planks and log milling,
   occupied-boat avoidance, unsupported-adapter honesty, PlayerController
   integration, the `players boat` command and the RealBot adapter's exact call
   order.

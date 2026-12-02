@@ -128,6 +128,9 @@ test('boat controller dismounts on land and leaves a usable position', async () 
   assert.ok(result && result.phase === 'dismounted', JSON.stringify(result));
   assert.equal(bot.getBlock({ x: Math.floor(bot.position.x), y: Math.floor(bot.position.y) - 1, z: Math.floor(bot.position.z) }).name !== 'water', true);
   assert.ok(bot.position.y >= FEET - 1, `expected a dry stance, got y=${bot.position.y}`);
+  assert.equal(result.recovered, true, 'the empty hull is broken and its item recovered');
+  assert.equal(bot.countItem('oak_boat'), 2, 'the boat item returns to the pack');
+  assert.equal(controller.status().stats.recovered, 1);
 });
 
 test('a destroyed boat is reported honestly and does not leave the bot pressing forward', async () => {
@@ -221,6 +224,8 @@ test('disabling boat following dismounts a mounted watch', async () => {
   await controller.releasePromise;
   assert.equal(bot.vehicle, null);
   assert.equal(controller.status().mounted, false);
+  assert.equal(bot.countItem('oak_boat'), 2, 'disabling the watch recovers the empty hull');
+  assert.equal(controller.status().stats.recovered, 1);
   assert.match(controller.status().lastAction, /released boat|disabled/);
 });
 
@@ -247,6 +252,8 @@ test('PlayerController follow reports movement=boat and stop releases the boat',
   if (controller._boatRelease) await controller._boatRelease;
   assert.equal(bot.vehicle, null, 'stopping a watch must not leave the bot trapped in a boat');
   assert.equal(controller.status().boat.mounted, false);
+  assert.equal(bot.countItem('oak_boat'), 2, 'stopping the watch recovers the empty hull for the next crossing');
+  assert.equal(controller.status().boat.stats.recovered, 1);
 });
 
 test('a mounted boat keeps steering from the last-known position when the player leaves render distance', async () => {
@@ -297,7 +304,7 @@ test('boat command reports live state and toggles the capability', async () => {
 
 test('RealBot boat primitives use a water reference block and verify mount state', async () => {
   const { RealBot } = require('../src/bot/realBot');
-  const calls = { equip: [], place: [], mount: [], move: [], look: [], dismount: 0 };
+  const calls = { equip: [], place: [], mount: [], move: [], look: [], attack: 0, dismount: 0 };
   const water = { x: 2, y: 62, z: 0 };
   const boat = { id: 41, name: 'boat', type: 'boat', position: { x: 2.5, y: 62.5, z: 0.5 } };
   const fake = {
@@ -330,7 +337,8 @@ test('RealBot boat primitives use a water reference block and verify mount state
       fake.vehicle = null;
     },
     lookAt: async (point) => { calls.look.push({ ...point }); },
-    moveVehicle: (left, forward) => { calls.move.push({ left, forward }); }
+    moveVehicle: (left, forward) => { calls.move.push({ left, forward }); },
+    attack: (entity) => { calls.attack++; delete fake.entities[entity.id]; }
   };
   const real = new RealBot({ name: '________', authProfile: 'none', authEnabled: false });
   real.bot = fake;
@@ -360,4 +368,10 @@ test('RealBot boat primitives use a water reference block and verify mount state
   assert.equal(calls.dismount, 1);
   assert.equal(real.vehicle, null);
   assert.equal(real.boatStatus().mounted, false);
+
+  const recovered = await real.pickupBoat(boat);
+  assert.equal(recovered.ok, true, recovered.error);
+  assert.equal(calls.attack, 1, 'the empty hull is hit once');
+  assert.equal(recovered.recovered, false, 'no inventory gain means no recovered item');
+  assert.equal(recovered.gone, true);
 });

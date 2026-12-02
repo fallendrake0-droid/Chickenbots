@@ -330,6 +330,8 @@ pops, no hidden aim assist.
   beached, destroyed or unconfirmed boat is reported honestly and never leaves the bot pressing
   forward into terrain. With no boat item the controller crafts one from five planks, or mills
   matching logs into planks first; a boat already carrying the player or another bot is never stolen.
+  After landing (or when the watch stops) the empty hull is broken and its item recovered for the
+  next crossing.
   `players boat status|on|off` reports or toggles the capability per bot.
   `follow stop` clears both the player watch and combat follow. Following never authorises PvP by
   itself. Death clears the stale target and releases that bot's target locks before respawn recovery.
