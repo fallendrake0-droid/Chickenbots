@@ -1002,6 +1002,16 @@ class MiningController {
       this.stats.hazardsAvoided++;
       return { ok: false, error: 'unsafe to mine', hazards: safety.hazards, ore: block.name };
     }
+    // checkSafetyAsync yields between cold neighbour reads. Cancellation, a
+    // reconnect or a changed block must not be ignored just because the hazard
+    // result was computed before the yield.
+    if (!this._stillCurrent(generation, dimension)) {
+      return { ok: false, code: 'STALE_TARGET', error: 'world or connection changed while checking hazards' };
+    }
+    const current = this.bot.getBlock(pos);
+    if (!current || current.name !== block.name) {
+      return { ok: false, code: 'STALE_TARGET', error: 'block changed while checking hazards' };
+    }
     const tool = this._toolOk(block.name);
     if (!tool.ok) {
       return {
@@ -1141,6 +1151,11 @@ class MiningController {
       if (!safety.safe) {
         this.stats.hazardsAvoided++;
         results.push({ ok: false, error: 'unsafe to mine', hazards: safety.hazards, block: block.name });
+        continue;
+      }
+      if (!this._targetStillValid(target, scan.generation, scan.dimension)) {
+        this.stats.staleTargets += 1;
+        results.push({ ok: false, code: 'STALE_TARGET', error: 'block changed while checking hazards', position: { x: target.x, y: target.y, z: target.z } });
         continue;
       }
       const required = requiredPickaxeTier(block.name);
@@ -1298,6 +1313,9 @@ class MiningController {
       if (!safety.safe) {
         this.stats.hazardsAvoided++;
         return { ok: false, error: 'unsafe stair block', hazards: safety.hazards, position: pos };
+      }
+      if (!this._stillCurrent(generation, dimension)) {
+        return { ok: false, code: 'STALE_TARGET', error: 'world or connection changed while checking stair hazards', position: pos };
       }
       const timeoutMs = Math.max(1000, Math.min(20000, deadline - Date.now()));
       const dig = await this.bot.digBlock(pos, { timeoutMs });
@@ -1528,6 +1546,10 @@ class MiningController {
         if (HAZARDS.has(block.name)) { stopped = { reason: `hazard ${block.name}`, position: pos }; break; }
         const safety = await this.checkSafetyAsync(pos, { ignoreFloor: true });
         if (!safety.safe) { stopped = { reason: 'unsafe', position: pos, hazards: safety.hazards }; break; }
+        if (!this._stillCurrent(generation, dimension)) {
+          stopped = { code: 'STALE_TARGET', reason: 'world or connection changed while checking branch hazards', position: pos };
+          break;
+        }
         const wanted = !only || block.name === only || block.name === `deepslate_${only}`
           || (only.startsWith('deepslate_') && block.name === only.slice('deepslate_'.length));
         if (ORE_TIERS[block.name] && wanted) {

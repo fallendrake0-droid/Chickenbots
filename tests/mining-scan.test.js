@@ -392,6 +392,29 @@ test('hazard evaluation yields between neighbour reads instead of holding the lo
   assert.ok(yields >= 2, `nine 5ms reads yielded only ${yields} times`);
 });
 
+test('a cancellation observed during a hazard yield stops the dig before any lease or movement', async () => {
+  let dug = 0;
+  const bot = {
+    name: '10101000', ready: true, connected: true,
+    position: { x: 0, y: 64, z: 0 },
+    connection: { generation: 1 }, dimension: 'overworld',
+    inventory: { iron_pickaxe: 1 },
+    bestToolFor: () => ({ name: 'iron_pickaxe' }),
+    getBlock: () => ({ name: 'iron_ore' }),
+    digBlock: async () => { dug += 1; return { ok: true }; },
+    goTo: async () => ({ ok: true })
+  };
+  const mining = new MiningController({ bot });
+  mining.checkSafetyAsync = async () => {
+    mining.stopRequested = true;
+    return { safe: true, hazards: [] };
+  };
+  const result = await mining.mineOre({ x: 0, y: 64, z: 0 });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'STALE_TARGET');
+  assert.equal(dug, 0, 'a cancelled ore must not be dug');
+});
+
 test('a read-only find scan ignores an earlier mining stop latch', async () => {
   const world = new MockWorld({ flat: true, guaranteedOres: false });
   world.setBlock({ x: 2, y: 63, z: 0 }, 'stone');

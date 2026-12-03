@@ -81,8 +81,9 @@ passes `resumeScan: true`.
 **Change:** `checkSafetyAsync()` preserves `checkSafety()`'s exact read order
 (six neighbours, two ceiling blocks, floor) and result, but yields after the
 2 ms slice. `mineOre()`, `mineBlocks()`, `branchMine()` and `_digStairStep()`
-await it. The synchronous `checkSafety()` remains for tests and read-only
-callers.
+await it, then revalidate cancellation, generation/dimension and the target
+block before claiming a lease or pathfinding. The synchronous `checkSafety()`
+remains for tests and read-only callers.
 
 ### 2.7 Hard slice cap
 
@@ -97,7 +98,7 @@ but a coarse/frozen clock or very fast reads cannot produce an unbounded slice.
 |---|---|
 | `src/actions/mining.js` | `MAX_SCAN_READS_PER_SLICE=64`; `resume`/`maxReadsPerSlice` forwarding; `snapshot()`/`_applyResume()`; per-run budget and deltas; controller cursor/TTL/key; `_cooperativeScan()`; `checkSafetyAsync()`; scan telemetry |
 | `src/dashboard/public/js/pages/gameplay.js` | Mining page shows hard slice cap, resumed count, per-run reads/run time and cursor-discard state; explains cross-call resume. No control changes |
-| `tests/mining-scan.test.js` | Hard-cap regression (fails on `5060b48`), monotonic resume, controller cursor reuse/invalidation, cancellation/no cursor, cooperative hazard reads, no double-counted fleet counters |
+| `tests/mining-scan.test.js` | Hard-cap regression (fails on `5060b48`), monotonic resume, controller cursor reuse/invalidation, cancellation/no cursor, cooperative hazard reads, cancellation-during-hazard-yield, no double-counted fleet counters |
 | `tests/dashboard-controls.test.js` | Asserts the Mining page exposes the cap and resume state |
 | `BUG_LEDGER.md` | Top BUG-27-10 row and new Round 77 section; status stays **partially fixed / live OPEN** |
 | `CHANGELOG.md`, `README.md`, `V6_2_RELEASE_NOTES.md` | Operator-facing explanation and evidence boundary |
@@ -160,9 +161,9 @@ deterministic/local and are not a live latency claim.
 
 At the final working tree:
 
-- `npm test` — **791/791**
+- `npm test` — **792/792**
 - `npm run lint` — **PASSED (234 files)**
-- `npm run validate` — **PASSED** (tests 791, schematics, consistency 11/11)
+- `npm run validate` — **PASSED** (tests 792, schematics, consistency 11/11)
 - `npm run deploy:check` — **13/13**
 - `npm run commands:audit` — **48/49** (the one intentionally help-only entry;
   0 failures)
