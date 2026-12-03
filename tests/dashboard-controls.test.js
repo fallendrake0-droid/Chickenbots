@@ -168,6 +168,8 @@ test('rendered mining markup contains a selector per scope and server-provided o
   assert.ok(gameplay.includes('max slice'), 'mining page must show the bounded slice duration');
   assert.ok(gameplay.includes('scanSlices') && gameplay.includes('scanYields'), 'mining page must aggregate cooperative slice/yield telemetry');
   assert.ok(gameplay.includes('scanMaxSliceMs') && gameplay.includes('Worst scan slice'), 'mining page must expose the largest uninterrupted scan slice');
+  assert.ok(gameplay.includes('maxReadsPerSlice') && gameplay.includes('reads/slice cap'), 'mining page must expose the hard per-slice read cap');
+  assert.ok(gameplay.includes('resumeDiscarded') && gameplay.includes('resumed cursor'), 'mining page must expose resumed/discarded cursor state');
   assert.ok(gameplay.includes('staleTargets'), 'mining page must expose stale-target rejections');
 });
 

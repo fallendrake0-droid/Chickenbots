@@ -30,6 +30,20 @@ tool-tier, cave-safety, reservation and task rules are unchanged.
   or task handler. The read-only `find` command keeps its historical complete
   scan, now in 2 ms slices; it does not treat an earlier `mine stop` as a
   cancellation of a read-only lookup.
+- A truncated scan now resumes **across controller calls**, not just across
+  yields. The controller keeps one bounded cursor keyed by position, connection
+  generation, dimension, radius, minimum Y, limit, home and target names with a
+  60 s TTL. Movement, a target change, completion, cancellation or `stop()`
+  invalidates it. A resumed run gets a fresh per-run budget instead of
+  inheriting the exhausted previous one.
+- Each slice has a hard **64-read** cap in addition to the 2 ms clock check.
+  `mineBlocks()` (stone/dirt/obsidian/tool bootstrap) uses the same cooperative
+  seam, so a truncated block scan advances instead of restarting its cube.
+- Hazard evaluation is cooperative: `checkSafetyAsync()` preserves the exact
+  neighbour read order and hazard result but yields after the 2 ms slice.
+  `mineOre()`, `mineBlocks()`, `branchMine()` and the safe staircase await it.
+- Scan diagnostics expose `resumed`, `resumeDiscarded`, `runDurationMs` and
+  `maxReadsPerSlice`; the Mining page shows the cap, resume state and run time.
 
 ## Boat following (operator-requested)
 
@@ -70,8 +84,9 @@ budget is clamped instead of becoming an unbounded scan. `findOresAsync()` and
 
 - `tests/mining-scan.test.js` covers bounded slices, resumption, cancellation,
   truncation, deterministic heartbeat, five concurrent scans, stale targets,
-  generation/dimension changes, reconnect-during-navigation and the zero-budget
-  compatibility clamp.
+  generation/dimension changes, reconnect-during-navigation, the zero-budget
+  compatibility clamp, the hard slice cap, monotonic cross-call resume,
+  controller cursor reuse/invalidation and cooperative hazard reads.
 - `tests/boat-follow.test.js` covers placement on a water reference block,
   inventory consumption, mount verification, distance closing, shore landing,
   destroyed-hull recovery, hull pickup, missing-item honesty, planks and log milling,
@@ -79,7 +94,7 @@ budget is clamped instead of becoming an unbounded scan. `findOresAsync()` and
   integration, the `players boat` command and the RealBot adapter's exact call
   order.
 - Full suite, lint, validation, deployment check, command audit and status
-  benchmark results are recorded in `V6_ROUND_75_REPORT.md`; the boat round's
-  deterministic results are in `BUG_LEDGER.md` Round 76.
+  benchmark results are recorded in `V6_ROUND_75_REPORT.md`; the boat round and
+  the resumable-scan hardening are recorded in `BUG_LEDGER.md` Rounds 76–77.
 - Live Paper/Aternos, real chunk streaming and a real Mineflayer mining session
   were **not** available in this environment. No live claim is made.

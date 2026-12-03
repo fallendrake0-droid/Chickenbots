@@ -29,6 +29,24 @@ public command/dashboard contracts.
   candidates and truthful `pending` / `completed` / `truncated` / `cancelled` /
   `failed` states. `findOresAsync()` and `caveScanAsync()` are used by the
   mining actions and the `find` command.
+- A truncated mining scan now also resumes **across controller calls**, not
+  only across yields inside one call. The controller keeps one bounded cursor
+  keyed by bot position, connection generation, dimension, radius, minimum Y,
+  limit, home and target names, with a 60 s TTL. `mineNearby()` and
+  `mineOresDeep()` reuse it; moving the bot, changing the target, completion,
+  cancellation and `stop()` invalidate it. A resumed scan gets a fresh per-run
+  budget instead of inheriting the exhausted previous budget.
+- Every mining scan slice has a hard **64-read** cap in addition to the 2 ms
+  clock check. The cap protects against frozen/coarse clocks and fast-read
+  pathological cases. `mineBlocks()` (stone/dirt/obsidian/tool bootstrap) uses
+  the same cooperative seam as ore scans, so a truncated block scan no longer
+  restarts the cube on the next retry.
+- Hazard evaluation is cooperative: `checkSafetyAsync()` reads the nine
+  neighbours in the same order but yields when the 2 ms slice is exceeded.
+  `mineOre()`, `mineBlocks()`, `branchMine()` and the safe staircase await it;
+  `checkSafety()` remains for synchronous callers and tests.
+- Scan summaries expose `resumed`, `resumeDiscarded`, `runDurationMs` and
+  `maxReadsPerSlice` without retaining block objects or history.
 - Mining status and the Mining page expose the last scan's state, slice count,
   yields, block reads, maximum slice and truncation/cancellation. The Mining
   page also shows fleet-wide slice/yield/read totals, the worst uninterrupted
@@ -37,7 +55,9 @@ public command/dashboard contracts.
 - A new regression suite (`tests/mining-scan.test.js`) proves slice bounds,
   resumption without restart, cancellation, budget truncation, a deterministic
   heartbeat between slices, five concurrent scans, stale-target rejection and
-  connection-generation rejection.
+  connection-generation rejection. Round 77 adds a hard-read-cap test that
+  fails on the previous build, monotonic resume progress, controller cursor
+  reuse/invalidation and cooperative hazard reads.
 - Storage deposits now prove a real transfer: each accepted item must leave the
   bot's inventory and appear in the opened container. `DEPOSIT_UNVERIFIED`
   results never register storage, resume a task or count as deposited items;

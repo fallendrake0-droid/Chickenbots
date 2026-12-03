@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { ExposedScanSession, findExposedAsync, MINING_SCAN_SLICE_MS } = require('../src/actions/mining');
+const { ExposedScanSession, findExposedAsync, MINING_SCAN_SLICE_MS, MAX_SCAN_READS_PER_SLICE } = require('../src/actions/mining');
 const { MockWorld } = require('../src/bot/mockWorld');
 const { MockBot } = require('../src/bot/mockBot');
 const { MiningController } = require('../src/actions/mining');
@@ -30,6 +30,10 @@ function controlledBot({ ores = [], readMs = 0.1, clock = { now: 0 }, readCost =
         if (readCost) readCost(clock);
         return map.get(k) || 'air';
       }
+    },
+    getBlock({ x, y, z }) {
+      clock.now += readMs;
+      return { name: map.get(key(x, y, z)) || 'air' };
     }
   };
   return { bot, reads, clock, map };
@@ -63,6 +67,93 @@ test('an exposed scan is split into bounded slices, keeps its place and finds ev
   assert.equal(reads.get('2,64,2'), 1, 'a target position must not be read twice after a yield');
   assert.equal(reads.get('-2,64,-1'), 1);
   assert.ok(done.maxSliceMs <= 1.5, `slice exceeded its budget: ${done.maxSliceMs}ms`);
+});
+
+test('one scan slice never exceeds the hard read cap, even with an unlimited slice clock', () => {
+  const { bot, reads } = controlledBot({ readMs: 0 });
+  const session = new ExposedScanSession({
+    bot, names: ['iron_ore'], radius: 10, limit: 5,
+    budgetMs: 0, sliceMs: 60_000, now: () => 0
+  });
+  const summary = session.step();
+  assert.equal(summary.state, 'pending');
+  assert.ok(summary.visited > 0, 'the slice must do useful work');
+  assert.ok(summary.visited <= MAX_SCAN_READS_PER_SLICE, `one slice read ${summary.visited} blocks; cap is ${MAX_SCAN_READS_PER_SLICE}`);
+  assert.ok(reads.size <= MAX_SCAN_READS_PER_SLICE);
+});
+
+test('a truncated scan resumes from its saved cursor instead of restarting the cube', async () => {
+  const { bot, reads, clock } = controlledBot({
+    ores: [{ x: 20, y: 64, z: 20, name: 'diamond_ore' }],
+    readMs: 0.1
+  });
+  let resume = null;
+  let first = null;
+  let last = null;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    last = await findExposedAsync(bot, ['diamond_ore'], {
+      radius: 20, limit: 5, budgetMs: 500, sliceMs: 1,
+      now: () => clock.now, yieldFn: async () => {}, resume
+    });
+    if (!first) first = last;
+    if (last.state === 'completed') break;
+    assert.equal(last.state, 'truncated');
+    assert.ok(last.resume, 'a truncated scan must return a resumable cursor');
+    resume = last.resume;
+  }
+  assert.equal(last.state, 'completed');
+  assert.equal(last.candidates.length, 1);
+  assert.equal(last.candidates[0].x, 20);
+  assert.ok(last.visited > first.visited, 'resumed work must advance the cursor, not repeat the first slice');
+  assert.equal(reads.get('0,64,0'), 1, 'the origin must not be read again after the first slice');
+  assert.equal(resume.levelIndex + resume.zIndex + resume.xIndex > 0, true);
+});
+
+test('the mining controller reuses a truncated scan cursor on the next call', async () => {
+  const { bot, clock } = controlledBot({
+    ores: [{ x: 20, y: 64, z: 20, name: 'diamond_ore' }],
+    readMs: 0.1
+  });
+  const mining = new MiningController({ bot });
+  const options = {
+    radius: 20, limit: 5, only: 'diamond_ore', budgetMs: 40, sliceMs: 1,
+    resumeScan: true, now: () => clock.now, yieldFn: async () => {}
+  };
+  const first = await mining.findOresAsync(options);
+  assert.equal(first.state, 'truncated');
+  const second = await mining.findOresAsync(options);
+  assert.equal(second.resumed, true, 'the second call must resume the saved cursor');
+  assert.ok(second.visited > first.visited);
+  assert.equal(mining.lastScan.resumed, true);
+  assert.equal(mining.stats.scanBlockReads, second.visited, 'fleet counters must not count the first run again after resuming');
+  assert.equal(mining.stats.scanYields, second.yields);
+});
+
+test('moving the bot invalidates a saved scan cursor instead of mixing origins', async () => {
+  const { bot, clock } = controlledBot({
+    ores: [{ x: 20, y: 64, z: 20, name: 'diamond_ore' }],
+    readMs: 0.1
+  });
+  const mining = new MiningController({ bot });
+  const options = {
+    radius: 20, limit: 5, only: 'diamond_ore', budgetMs: 30, sliceMs: 1,
+    resumeScan: true, now: () => clock.now, yieldFn: async () => {}
+  };
+  await mining.findOresAsync(options);
+  bot.position.x += 1;
+  const moved = await mining.findOresAsync(options);
+  assert.equal(moved.resumed, false);
+  assert.equal(moved.visited <= 400, true, `a new origin must start a fresh cursor, read ${moved.visited}`);
+});
+
+test('a cancelled scan does not offer a cursor that could resume after cancellation', async () => {
+  const { bot } = controlledBot({ ores: [{ x: 2, y: 64, z: 2, name: 'iron_ore' }] });
+  const scan = await findExposedAsync(bot, ['iron_ore'], {
+    radius: 8, limit: 4, budgetMs: 0, sliceMs: 1,
+    shouldCancel: () => true, yieldFn: async () => {}
+  });
+  assert.equal(scan.state, 'cancelled');
+  assert.equal(scan.resume, null);
 });
 
 test('a scan reports truncated and cancelled states instead of pretending it completed', () => {
@@ -285,6 +376,20 @@ test('a cave scan cancels on a world change and reports it truthfully', async ()
   assert.equal(mining.lastScan.error, 'world-changed');
   assert.equal(mining.lastScan.cancelled, true);
   assert.ok(reads >= 6 && reads < 200, `scan kept reading after the world changed: ${reads}`);
+});
+
+test('hazard evaluation yields between neighbour reads instead of holding the loop for nine cold reads', async () => {
+  const { bot, clock } = controlledBot({
+    ores: [{ x: 0, y: 63, z: 0, name: 'stone' }], readMs: 5
+  });
+  const mining = new MiningController({ bot });
+  let yields = 0;
+  const safety = await mining.checkSafetyAsync(
+    { x: 0, y: 64, z: 0 },
+    { sliceMs: 2, now: () => clock.now, yieldFn: async () => { yields += 1; } }
+  );
+  assert.equal(safety.safe, true);
+  assert.ok(yields >= 2, `nine 5ms reads yielded only ${yields} times`);
 });
 
 test('a read-only find scan ignores an earlier mining stop latch', async () => {

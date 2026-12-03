@@ -42,7 +42,7 @@ const NEIGHBOUR_OFFSETS = [
  */
 const MINING_SCAN_SLICE_MS = 2;
 const MINING_SCAN_BUDGET_MS = 250;
-const MAX_SCAN_READS_PER_SLICE = 512;
+const MAX_SCAN_READS_PER_SLICE = 64;
 const AIR_NEIGHBOURS = new Set(['air', 'cave_air', 'water']);
 
 function yieldToEventLoop() {
@@ -53,7 +53,8 @@ class ExposedScanSession {
   constructor({
     bot, names, radius = 16, minY = -59, limit = 8,
     budgetMs = ACTION_SCAN_BUDGET_MS, sliceMs = MINING_SCAN_SLICE_MS,
-    inside = null, now = Date.now, shouldCancel = null, yieldFn = null
+    inside = null, now = Date.now, shouldCancel = null, yieldFn = null,
+    resume = null, maxReadsPerSlice = MAX_SCAN_READS_PER_SLICE
   } = {}) {
     this.bot = bot;
     this.names = new Set(Array.isArray(names) ? names : [names]);
@@ -66,6 +67,7 @@ class ExposedScanSession {
     this.now = typeof now === 'function' ? now : Date.now;
     this.shouldCancel = typeof shouldCancel === 'function' ? shouldCancel : null;
     this.yieldFn = typeof yieldFn === 'function' ? yieldFn : yieldToEventLoop;
+    this.maxReadsPerSlice = Math.max(1, Math.min(MAX_SCAN_READS_PER_SLICE, Number(maxReadsPerSlice) || MAX_SCAN_READS_PER_SLICE));
     this.generation = bot && bot.connection && Number.isFinite(bot.connection.generation)
       ? bot.connection.generation
       : null;
@@ -76,14 +78,23 @@ class ExposedScanSession {
     this.state = 'pending';
     this.error = null;
     this.startedAt = this.now();
+    // The total budget applies to one run (one resumed call), not to the life
+    // of a resumable scan. Otherwise a long search could never make progress
+    // after its first 250 ms.
+    this.runStartedAt = this.startedAt;
     this.slices = 0;
     this.yields = 0;
     this.visited = 0;
+    this._runBaseVisited = 0;
+    this._runBaseSlices = 0;
+    this._runBaseYields = 0;
     this.maxSliceMs = 0;
     this.found = [];
     this.pending = null;
     this.neighbourIndex = 0;
     this._currentSliceStarted = null;
+    this.resumed = false;
+    this.resumeDiscarded = null;
     this.axis = [];
     for (let d = 0; d <= this.radius; d++) {
       this.axis.push(d);
@@ -95,6 +106,7 @@ class ExposedScanSession {
     this.levelIndex = 0;
     this.zIndex = 0;
     this.xIndex = 0;
+    if (resume) this._applyResume(resume);
     const world = bot && bot.world;
     this.nameAt = world && typeof world.blockNameAt === 'function'
       ? (x, y, z) => world.blockNameAt(x, y, z)
@@ -107,6 +119,83 @@ class ExposedScanSession {
       this.state = 'invalid';
       this.error = invalid;
     }
+  }
+
+  /**
+   * Restore a snapshot produced by `snapshot()`. Any mismatch is discarded and
+   * the scan starts clean rather than mixing two worlds, sizes or targets.
+   */
+  _applyResume(resume) {
+    const mismatch = !resume || resume.version !== 1
+      ? 'invalid'
+      : resume.radius !== this.radius || resume.minY !== this.minY || resume.limit !== this.limit
+        ? 'shape'
+        : !Array.isArray(resume.levels) || resume.levels.length !== this.levels.length
+          || resume.levels.some((y, index) => y !== this.levels[index]) ? 'levels'
+          : !resume.origin || !this.origin || resume.origin.x !== this.origin.x
+            || resume.origin.y !== this.origin.y || resume.origin.z !== this.origin.z
+            ? 'origin'
+            : resume.generation !== this.generation || resume.dimension !== this.dimension ? 'world'
+              : !Array.isArray(resume.names)
+                || resume.names.slice().sort().join('\n') !== [...this.names].sort().join('\n') ? 'names'
+                : null;
+    if (mismatch) {
+      this.resumeDiscarded = mismatch;
+      return;
+    }
+    const inRange = (value, max) => Number.isInteger(value) && value >= 0 && value <= max;
+    if (!inRange(resume.levelIndex, this.levels.length)
+      || !inRange(resume.zIndex, this.axis.length)
+      || !inRange(resume.xIndex, this.axis.length)
+      || !inRange(resume.neighbourIndex, NEIGHBOUR_OFFSETS.length)) {
+      this.resumeDiscarded = 'cursor';
+      return;
+    }
+    this.levelIndex = resume.levelIndex;
+    this.zIndex = resume.zIndex;
+    this.xIndex = resume.xIndex;
+    this.neighbourIndex = resume.neighbourIndex;
+    this.pending = resume.pending && typeof resume.pending === 'object' ? { ...resume.pending } : null;
+    this.found = Array.isArray(resume.found)
+      ? resume.found.slice(0, this.limit).map((row) => ({ ...row }))
+      : [];
+    this.visited = Math.max(0, Number(resume.visited) || 0);
+    this.slices = Math.max(0, Number(resume.slices) || 0);
+    this.yields = Math.max(0, Number(resume.yields) || 0);
+    this.maxSliceMs = Math.max(0, Number(resume.maxSliceMs) || 0);
+    this.startedAt = Number.isFinite(Number(resume.startedAt)) ? Number(resume.startedAt) : this.startedAt;
+    this.runStartedAt = this.now();
+    this._runBaseVisited = this.visited;
+    this._runBaseSlices = this.slices;
+    this._runBaseYields = this.yields;
+    this.resumed = true;
+  }
+
+  /** Bounded resumable state. Candidates are capped by `limit`; no history. */
+  snapshot() {
+    if (this.state !== 'pending' && this.state !== 'truncated') return null;
+    return {
+      version: 1,
+      origin: this.origin ? { ...this.origin } : null,
+      radius: this.radius,
+      minY: this.minY,
+      limit: this.limit,
+      names: [...this.names].sort(),
+      generation: this.generation,
+      dimension: this.dimension,
+      levels: this.levels.slice(),
+      levelIndex: this.levelIndex,
+      zIndex: this.zIndex,
+      xIndex: this.xIndex,
+      neighbourIndex: this.neighbourIndex,
+      pending: this.pending ? { ...this.pending } : null,
+      found: this.found.map((row) => ({ ...row })),
+      visited: this.visited,
+      slices: this.slices,
+      yields: this.yields,
+      maxSliceMs: this.maxSliceMs,
+      startedAt: this.startedAt
+    };
   }
 
   _invalidReason() {
@@ -129,7 +218,7 @@ class ExposedScanSession {
   }
 
   _budgetExpired() {
-    return this.budgetMs > 0 && this.now() - this.startedAt >= this.budgetMs;
+    return this.budgetMs > 0 && this.now() - this.runStartedAt >= this.budgetMs;
   }
 
   _finish(state, error = null) {
@@ -187,7 +276,7 @@ class ExposedScanSession {
         if (stale) return this._finish('cancelled', stale);
         if (this._budgetExpired()) return this._finish('truncated', 'budget');
         if (reads > 0 && this.now() - started >= this.sliceMs) break;
-        if (reads >= MAX_SCAN_READS_PER_SLICE) break;
+        if (reads >= this.maxReadsPerSlice) break;
 
         if (this.pending) {
           while (this.neighbourIndex < NEIGHBOUR_OFFSETS.length) {
@@ -197,7 +286,7 @@ class ExposedScanSession {
               this._currentSliceStarted = null;
               return this.summary();
             }
-            if (reads >= MAX_SCAN_READS_PER_SLICE) {
+            if (reads >= this.maxReadsPerSlice) {
               this._recordSlice(started);
               this._currentSliceStarted = null;
               return this.summary();
@@ -260,8 +349,15 @@ class ExposedScanSession {
       visited: this.visited,
       slices: this.slices,
       yields: this.yields,
+      runVisited: this.visited - this._runBaseVisited,
+      runSlices: this.slices - this._runBaseSlices,
+      runYields: this.yields - this._runBaseYields,
       maxSliceMs: Math.round(this.maxSliceMs * 10) / 10,
       durationMs: Math.round((this.now() - this.startedAt) * 10) / 10,
+      runDurationMs: Math.round((this.now() - this.runStartedAt) * 10) / 10,
+      resumed: this.resumed,
+      resumeDiscarded: this.resumeDiscarded,
+      maxReadsPerSlice: this.maxReadsPerSlice,
       budgetMs: this.budgetMs,
       sliceMs: this.sliceMs,
       radius: this.radius,
@@ -286,7 +382,11 @@ class ExposedScanSession {
         await this.yieldFn();
       }
     }
-    return this.summary();
+    const summary = this.summary();
+    // A truncated scan keeps its cursor. The caller may resume it with a fresh
+    // per-run budget instead of starting the same cube again from the origin.
+    summary.resume = this.snapshot();
+    return summary;
   }
 }
 
@@ -305,10 +405,12 @@ function findExposed(bot, names, { radius = 16, minY = -59, limit = 8, budgetMs 
 function findExposedAsync(bot, names, {
   radius = 16, minY = -59, limit = 8,
   budgetMs = MINING_SCAN_BUDGET_MS, sliceMs = MINING_SCAN_SLICE_MS,
-  inside = null, now = Date.now, shouldCancel = null, yieldFn = null
+  inside = null, now = Date.now, shouldCancel = null, yieldFn = null,
+  resume = null, maxReadsPerSlice = MAX_SCAN_READS_PER_SLICE
 } = {}) {
   return new ExposedScanSession({
-    bot, names, radius, minY, limit, budgetMs, sliceMs, inside, now, shouldCancel, yieldFn
+    bot, names, radius, minY, limit, budgetMs, sliceMs, inside, now, shouldCancel, yieldFn,
+    resume, maxReadsPerSlice
   }).run();
 }
 
@@ -339,11 +441,17 @@ class MiningController {
     this.mined = {};
     this.stopRequested = false;
     this._bootstrapping = false;
+    // At most one resumable scan per controller. It is a bounded cursor and a
+    // capped candidate list, not a history of every block ever read.
+    this._scanResume = null;
+    this._scanResumeAt = 0;
   }
 
   updateHome(home) {
     this.home = home ? { ...home } : null;
     this._zoneCache = null;
+    this._scanResume = null;
+    this._scanResumeAt = 0;
   }
 
   attachHelpers({ inventory = null, woodcutting = null } = {}) {
@@ -427,6 +535,8 @@ class MiningController {
 
   stop() {
     this.stopRequested = true;
+    this._scanResume = null;
+    this._scanResumeAt = 0;
     return { ok: true, bot: this.bot.name, stopped: true };
   }
 
@@ -450,36 +560,97 @@ class MiningController {
   }
 
   /** Cooperative version used by mining actions, with bounded slices and yields. */
-  async findOresAsync({
-    radius = config.mining.maxSearchRadius, limit = 32, only = null,
+  _scanKey({ names, radius, minY = -59, limit }) {
+    const position = this.bot && this.bot.position
+      ? `${Math.floor(this.bot.position.x)},${Math.floor(this.bot.position.y)},${Math.floor(this.bot.position.z)}`
+      : 'no-position';
+    const generation = this.bot && this.bot.connection && Number.isFinite(this.bot.connection.generation)
+      ? this.bot.connection.generation
+      : 'none';
+    const dimension = this.bot && this.bot.dimension ? String(this.bot.dimension) : 'none';
+    const home = this.home ? `${this.home.x},${this.home.y},${this.home.z}` : 'none';
+    return [position, generation, dimension, radius, minY, limit, home, [...names].sort().join(',')].join('|');
+  }
+
+  _resumeFor(key) {
+    if (!this._scanResume || this._scanResume.key !== key) {
+      if (this._scanResume) this._scanResume = null;
+      return null;
+    }
+    if (Date.now() - this._scanResumeAt > 60000) {
+      this._scanResume = null;
+      return null;
+    }
+    return this._scanResume.snapshot;
+  }
+
+  _rememberScan(key, scan) {
+    if (scan && scan.resume) {
+      this._scanResume = { key, snapshot: scan.resume };
+      this._scanResumeAt = Date.now();
+    } else if (this._scanResume && this._scanResume.key === key) {
+      this._scanResume = null;
+      this._scanResumeAt = 0;
+    }
+  }
+
+  /**
+   * One cooperative exposed-block scan with bounded slices, a hard per-slice
+   * read cap and an optional resumable cursor. Every mining scan (ores and
+   * generic blocks) goes through this seam so a new caller cannot reintroduce
+   * an unbounded synchronous loop.
+   */
+  async _cooperativeScan({
+    names, radius, minY = -59, limit = 32,
     budgetMs = MINING_SCAN_BUDGET_MS, sliceMs = MINING_SCAN_SLICE_MS,
-    shouldCancel = null, honourStop = true
-  } = {}) {
-    const names = only ? oreVariants(only) : ORE_NAMES;
+    shouldCancel = null, honourStop = true, resumeScan = false, now = Date.now, yieldFn = null
+  }) {
+    const scanRadius = Math.min(radius, 20);
+    const key = this._scanKey({ names, radius: scanRadius, minY, limit });
+    const resume = resumeScan ? this._resumeFor(key) : null;
     let scan;
     try {
       scan = await findExposedAsync(this.bot, names, {
-        radius: Math.min(radius, 20), minY: -59, limit, budgetMs, sliceMs,
+        radius: scanRadius, minY, limit, budgetMs, sliceMs,
         inside: this.home ? (pos) => this._inZone(pos) : null,
-        shouldCancel: shouldCancel || (honourStop ? () => this.stopRequested : null)
+        shouldCancel: shouldCancel || (honourStop ? () => this.stopRequested : null),
+        resume, now, yieldFn
       });
     } catch (err) {
       scan = {
         ok: false, state: 'failed', error: err.message || String(err), candidates: [],
         results: [], found: 0, visited: 0, slices: 0, yields: 0, maxSliceMs: 0,
-        durationMs: 0, budgetMs, sliceMs, radius: Math.min(radius, 20), limit,
-        truncated: false, cancelled: false, generation: null, dimension: null
+        durationMs: 0, budgetMs, sliceMs, radius: scanRadius, limit,
+        truncated: false, cancelled: false, generation: null, dimension: null,
+        resumed: false, resume: null
       };
     }
+    if (resumeScan) this._rememberScan(key, scan);
     this._recordScan(scan);
     return scan;
   }
 
+  async findOresAsync({
+    radius = config.mining.maxSearchRadius, limit = 32, only = null,
+    budgetMs = MINING_SCAN_BUDGET_MS, sliceMs = MINING_SCAN_SLICE_MS,
+    shouldCancel = null, honourStop = true, resumeScan = false,
+    now = Date.now, yieldFn = null
+  } = {}) {
+    const names = only ? oreVariants(only) : ORE_NAMES;
+    return this._cooperativeScan({
+      names, radius, limit, budgetMs, sliceMs, resumeScan, now, yieldFn, honourStop,
+      shouldCancel: shouldCancel || (honourStop ? () => this.stopRequested : null)
+    });
+  }
+
   _recordScan(scan) {
     if (!scan) return null;
-    this.stats.scanSlices += Number(scan.slices) || 0;
-    this.stats.scanYields += Number(scan.yields) || 0;
-    this.stats.scanBlockReads += Number(scan.visited) || 0;
+    // A resumed summary carries cumulative counts from its cursor. Fleet
+    // counters must add only the work done in this run, otherwise the first
+    // slice is counted again on every resume.
+    this.stats.scanSlices += Number(scan.runSlices === undefined ? scan.slices : scan.runSlices) || 0;
+    this.stats.scanYields += Number(scan.runYields === undefined ? scan.yields : scan.runYields) || 0;
+    this.stats.scanBlockReads += Number(scan.runVisited === undefined ? scan.visited : scan.runVisited) || 0;
     this.stats.scanMaxSliceMs = Math.max(this.stats.scanMaxSliceMs, Number(scan.maxSliceMs) || 0);
     if (scan.truncated) this.stats.scanTruncated += 1;
     if (scan.cancelled) this.stats.scanCancelled += 1;
@@ -489,9 +660,16 @@ class MiningController {
       at: Date.now(), state: scan.state || null, error: scan.error || null,
       found: scan.found || 0, visited: scan.visited || 0,
       slices: scan.slices || 0, yields: scan.yields || 0,
+      runVisited: scan.runVisited === undefined ? (scan.visited || 0) : scan.runVisited,
+      runSlices: scan.runSlices === undefined ? (scan.slices || 0) : scan.runSlices,
+      runYields: scan.runYields === undefined ? (scan.yields || 0) : scan.runYields,
       maxSliceMs: scan.maxSliceMs || 0, durationMs: scan.durationMs || 0,
+      runDurationMs: scan.runDurationMs || 0,
+      maxReadsPerSlice: scan.maxReadsPerSlice || 0,
+      resumable: Boolean(scan.resume),
       budgetMs: scan.budgetMs || 0, sliceMs: scan.sliceMs || 0,
       truncated: Boolean(scan.truncated), cancelled: Boolean(scan.cancelled),
+      resumed: Boolean(scan.resumed), resumeDiscarded: scan.resumeDiscarded || null,
       generation: scan.generation === undefined ? null : scan.generation,
       dimension: scan.dimension === undefined ? null : scan.dimension
     };
@@ -540,6 +718,47 @@ class MiningController {
     const supported = this.bot.getBlock({ x: pos.x, y: pos.y - 1, z: pos.z });
     // A downward shaft deliberately removes the floor; that is not a fall
     // hazard, only an unsupported stance when working sideways.
+    if (!ignoreFloor && (!supported || supported.name === 'air')) hazards.push({ block: 'air', reason: 'unsupported floor (fall risk)' });
+    return { safe: hazards.length === 0, hazards };
+  }
+
+  /**
+   * Cooperative hazard evaluation. `checkSafety()` remains the exact
+   * synchronous contract for read-only callers, but a mining action checks a
+   * target on the shared event loop. A cold world can make one block read
+   * expensive; reading nine neighbours in a row could otherwise become the
+   * only uninterrupted work in an otherwise sliced operation.
+   */
+  async checkSafetyAsync(pos, {
+    ignoreFloor = false, sliceMs = MINING_SCAN_SLICE_MS,
+    now = Date.now, yieldFn = yieldToEventLoop
+  } = {}) {
+    const hazards = [];
+    let started = now();
+    let reads = 0;
+    const read = async ({ x, y, z }) => {
+      if (reads > 0 && now() - started >= sliceMs) {
+        await yieldFn();
+        started = now();
+      }
+      reads += 1;
+      return this.bot.getBlock({ x, y, z });
+    };
+    const neighbours = [[0, -1, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+    for (const [dx, dy, dz] of neighbours) {
+      const at = { x: pos.x + dx, y: pos.y + dy, z: pos.z + dz };
+      const block = await read(at);
+      const name = block ? block.name : 'air';
+      if (HAZARDS.has(name)) hazards.push({ position: at, block: name, reason: 'adjacent hazard' });
+    }
+    for (let dy = 2; dy <= 3; dy++) {
+      const at = { x: pos.x, y: pos.y + dy, z: pos.z };
+      const above = await read(at);
+      if (above && (above.name === 'water' || above.name === 'lava' || above.name === 'flowing_lava' || above.name === 'flowing_water')) {
+        hazards.push({ position: at, block: above.name, reason: 'liquid ceiling' });
+      }
+    }
+    const supported = await read({ x: pos.x, y: pos.y - 1, z: pos.z });
     if (!ignoreFloor && (!supported || supported.name === 'air')) hazards.push({ block: 'air', reason: 'unsupported floor (fall risk)' });
     return { safe: hazards.length === 0, hazards };
   }
@@ -778,7 +997,7 @@ class MiningController {
       ? expectedDimension
       : (this.bot.dimension ? String(this.bot.dimension) : null);
     if (!this._inZone(pos)) return this._zoneError(pos, 'mine');
-    const safety = this.checkSafety(pos);
+    const safety = await this.checkSafetyAsync(pos);
     if (!safety.safe) {
       this.stats.hazardsAvoided++;
       return { ok: false, error: 'unsafe to mine', hazards: safety.hazards, ore: block.name };
@@ -882,12 +1101,12 @@ class MiningController {
       };
     }
     const names = [blockName, blockName === 'stone' ? 'deepslate' : null].filter(Boolean);
-    const scan = await findExposedAsync(this.bot, names, {
-      radius: 16, minY, limit, budgetMs: MINING_SCAN_BUDGET_MS, sliceMs: MINING_SCAN_SLICE_MS,
-      inside: this.home ? (pos) => this._inZone(pos) : null,
-      shouldCancel: () => this.stopRequested
+    const scan = await this._cooperativeScan({
+      names, radius: 16, minY, limit,
+      budgetMs: MINING_SCAN_BUDGET_MS, sliceMs: MINING_SCAN_SLICE_MS,
+      resumeScan: true
     });
-    const scanSummary = this._recordScan(scan);
+    const scanSummary = this.lastScan;
     const targets = scan.candidates
       // Only exposed blocks are mineable without a tunnel: aiming at buried
       // stone made goTo() fall back to the surface and every dig fail as
@@ -918,7 +1137,7 @@ class MiningController {
       }
       const block = this.bot.getBlock(target);
       if (!block || block.name === 'air') continue;
-      const safety = this.checkSafety(target);
+      const safety = await this.checkSafetyAsync(target);
       if (!safety.safe) {
         this.stats.hazardsAvoided++;
         results.push({ ok: false, error: 'unsafe to mine', hazards: safety.hazards, block: block.name });
@@ -1075,7 +1294,7 @@ class MiningController {
       const block = this.bot.getBlock(pos);
       if (!block || block.name === 'air' || block.name === 'cave_air') continue;
       if (HAZARDS.has(block.name)) return { ok: false, error: `hazard ${block.name}`, position: pos };
-      const safety = this.checkSafety(pos, { ignoreFloor: true });
+      const safety = await this.checkSafetyAsync(pos, { ignoreFloor: true });
       if (!safety.safe) {
         this.stats.hazardsAvoided++;
         return { ok: false, error: 'unsafe stair block', hazards: safety.hazards, position: pos };
@@ -1114,7 +1333,7 @@ class MiningController {
       };
     }
     const scanBudget = Math.min(MINING_SCAN_BUDGET_MS, Math.max(1, deadline - Date.now()));
-    let scan = await this.findOresAsync({ radius, limit: Math.max(limit * 3, limit), only, budgetMs: scanBudget });
+    let scan = await this.findOresAsync({ radius, limit: Math.max(limit * 3, limit), only, budgetMs: scanBudget, resumeScan: true });
     let found = scan.candidates;
     if (!only && found.length) {
       // `mine` with no target still honours the pickaxe requirement of the
@@ -1129,7 +1348,7 @@ class MiningController {
       }
       // The tool bootstrap can take seconds (smelting/crafting). Revalidate
       // the world rather than acting on a scan captured before it.
-      scan = await this.findOresAsync({ radius, limit: Math.max(limit * 3, limit), only, budgetMs: Math.min(MINING_SCAN_BUDGET_MS, Math.max(1, deadline - Date.now())) });
+      scan = await this.findOresAsync({ radius, limit: Math.max(limit * 3, limit), only, budgetMs: Math.min(MINING_SCAN_BUDGET_MS, Math.max(1, deadline - Date.now())), resumeScan: true });
       found = scan.candidates;
     }
     // A target another bot already owns is not a target for this bot. This is
@@ -1307,7 +1526,7 @@ class MiningController {
         const block = this.bot.getBlock(pos);
         if (!block || block.name === 'air') continue;
         if (HAZARDS.has(block.name)) { stopped = { reason: `hazard ${block.name}`, position: pos }; break; }
-        const safety = this.checkSafety(pos, { ignoreFloor: true });
+        const safety = await this.checkSafetyAsync(pos, { ignoreFloor: true });
         if (!safety.safe) { stopped = { reason: 'unsafe', position: pos, hazards: safety.hazards }; break; }
         const wanted = !only || block.name === only || block.name === `deepslate_${only}`
           || (only.startsWith('deepslate_') && block.name === only.slice('deepslate_'.length));

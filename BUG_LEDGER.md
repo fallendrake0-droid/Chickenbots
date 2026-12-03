@@ -21,7 +21,7 @@ a live server accepted it.
 | BUG-27-16 | P1 | Registration | A `not registered` login reply could auto-send `/register` even when registration was disabled | The recovery branch ignored the registration flag | Auto-create now requires `MC_AUTH_REGISTRATION_ENABLED`; otherwise the result is `AUTH_NOT_REGISTERED` | `a not-registered reply does not auto-create...` | FIXED (unit) |
 | BUG-27-17 | P1 | Auth retry loop | `AUTH_REJECTED`, `AUTH_NOT_REGISTERED`, `AUTH_MISSING_CREDENTIAL` and a missing challenge could be retried by the supervisor | Only `AUTH_FAILED` was recognised as permanent | Central `shouldPauseAuthRetry` pauses those codes; a transient confirmation timeout still retries | `permanent auth failures pause retries...` | FIXED (unit) |
 | BUG-27-09 | P1 | Fleet chop | Repeated `bot all chop oak` runs returned 10/10, 9/10, 8/10 and 8/10; misses report `no trees nearby` | Tree allocation exhausts nearby trees for the last bots | Round 31: per-bot search widens to 48 blocks and relocates to a distinct forest bearing | round-31 chop/relocation tests | FIXED (unit) |
-| BUG-27-10 | P2 | Long simulation | An 89-minute simulation logged one 1,155.5 ms event-loop block at `MINE_ORE`; the final-build simulation hit 1,433.4 ms (p99 62.7 ms). Later live logs also showed 4.8 s / 9.8 s / 11.9 s blocks at `MINE_BLOCK` / `launch-actions`. | Mining scans could run synchronously to completion; the synchronous `findOres` default and the `find` command used an unbounded scan, and the mining helpers never yielded inside a scan. | Round 75: cooperative `ExposedScanSession`, async `findOresAsync`/`caveScanAsync`, bounded slices/yields, saved progress, stale-target validation, and a bounded fallback for large indexed queries. See Round 75 below. | `tests/mining-scan.test.js`; full suite; live still unverified | PARTIALLY FIXED (unit/deterministic; live OPEN) |
+| BUG-27-10 | P2 | Long simulation | An 89-minute simulation logged one 1,155.5 ms event-loop block at `MINE_ORE`; the final-build simulation hit 1,433.4 ms (p99 62.7 ms). Later live logs also showed 4.8 s / 9.8 s / 11.9 s blocks at `MINE_BLOCK` / `launch-actions`. | Mining scans could run synchronously to completion; the synchronous `findOres` default and the `find` command used an unbounded scan, and the mining helpers never yielded inside a scan. | Round 75: cooperative `ExposedScanSession`, async `findOresAsync`/`caveScanAsync`, bounded slices/yields, saved progress, stale-target validation, and a bounded fallback for large indexed queries. Round 77: a hard 64-read slice cap, a resumable controller cursor used by both ore and generic-block scans, and cooperative hazard reads. See Rounds 75 and 77 below. | `tests/mining-scan.test.js` (19); full suite; live still unverified | PARTIALLY FIXED (unit/deterministic; live OPEN) |
 | BUG-27-11 | P0 | Live movement | Real `invalid_player_movement` kicks were reported on the live server | Cannot reproduce without a reachable server | Packet-order fixes from round 26 remain; new category/diagnostics added | round-26 tests; live still untested | UNVERIFIED LIVE |
 | BUG-27-12 | P0 | Live survival | Repeated zombie deaths and `NaNm` were reported live | Mock-world tests cannot prove live threat timing | Round-26 spawn/recovery fixes remain; no new live claim | round-26 tests | UNVERIFIED LIVE |
 | BUG-27-13 | P0 | Native Bedrock | A Java Mineflayer client cannot join a Bedrock UDP endpoint | No Bedrock transport exists | Reported as `NOT_SUPPORTED` in capabilities; no fake adapter | capability test asserts NOT_SUPPORTED | NOT IMPLEMENTED |
@@ -846,6 +846,53 @@ longer than its caller's budget when a caller requests an unbounded query; the
 budgeted path now avoids large indexes but a single cold index call remains
 outside JavaScript's preemption control. `BUG-27-10` is fixed in deterministic
 tests and unit coverage, not proven on a live server.
+
+## Round 77 — resumable mining scans and a hard slice cap (BUG-27-10)
+
+**Starting head:** `5060b48`
+**Version:** `6.2.0` (same release; this is post-release hardening, not a new release claim)
+**Evidence boundary:** deterministic unit tests, MockWorld, a controlled slow-read
+world and a local event-loop benchmark. No live Paper/Aternos server, real chunk
+stream, real Mineflayer read latency or five-bot live mining session was available.
+
+| # | Sev | Component | Symptom / reproduction | Root cause | Fix | Regression test |
+|---|-----|-----------|------------------------|------------|-----|-----------------|
+| 77.1 / BUG-27-10 | P0 | Mining scans | Every controller call to `findOresAsync()` started at the scan origin. With a 2 ms slice and a 250 ms per-run budget, a radius-20 scan reported `visited 500` on call 1, `500` again on call 2, and so on; the same cube was re-read until a lucky per-run budget found a target. A resumed scan also inherited an exhausted lifetime budget, so it could be truncated immediately. | A truncated `ExposedScanSession` was resumable in memory, but the `findExposedAsync()` wrapper dropped its `resume` and `maxReadsPerSlice` options; the controller had no cursor store; and `_budgetExpired()` compared against the lifetime `startedAt` rather than the current run. The per-slice cap was also 512 reads, which is not a hard bound when the clock has coarse resolution or a test injects a frozen/large slice. | `findExposedAsync()` forwards `resume` and `maxReadsPerSlice`; a scan snapshot is produced only for `pending`/`truncated`; the hard cap is `MAX_SCAN_READS_PER_SLICE = 64`; each run has its own `runStartedAt`; `MiningController` keeps one cursor keyed by position, generation, dimension, radius, minY, limit, home and target names with a 60 s TTL; `mineNearby()` and `mineOresDeep()` request resume; moving the bot or changing the target invalidates the cursor; completion, cancellation and `stop()` clear it. | `tests/mining-scan.test.js` — hard-cap test (fails on `5060b48` with 512 reads), monotonic resume (`visited 500 → 1001 → 1502…` in the probe), controller cursor reuse, movement invalidation and cancelled scans offering no cursor. |
+| 77.2 | P1 | Generic block scans | `mineBlocks()` (stone, dirt, obsidian and the tool-bootstrap cobblestone path) used its own direct `findExposedAsync()` call. A truncated 33×33×33 block scan restarted on the next retry, and the call did not share the controller's telemetry/cursor discipline. | The cooperative seam existed only in `findOresAsync()`, so a new caller could bypass it. | Added `MiningController._cooperativeScan()`; both ore and generic-block scans now use it, with the same bounded slices, cursor handling, stale checks and `lastScan` telemetry. `mineBlocks()` passes `resumeScan: true`. | Existing mining suite; the wrapper is exercised by every `mineBlocks` path. The cursor key includes `minY` so a changed depth band cannot resume the wrong cube. |
+| 77.3 | P1 | Hazard evaluation | A target's safety check read six neighbours, two ceiling blocks and the floor in one synchronous burst. With a cold world read, that was the largest uninterrupted cluster left inside an otherwise sliced action. | `checkSafety()` was synchronous and called directly from four async mining paths. | Added `checkSafetyAsync()` with the same read order and hazard semantics; it yields between reads when the 2 ms slice is exceeded. `mineOre()`, `mineBlocks()`, `branchMine()` and `_digStairStep()` await it. `checkSafety()` remains for synchronous callers. | `tests/mining-scan.test.js` — nine 5 ms reads yield at least twice while preserving the safe result. |
+| 77.4 | P2 | Scan diagnostics | A resumed scan reported only cumulative counts, so an operator could not tell whether progress advanced or the same slice repeated. | No `resumed`/`resumeDiscarded` fields and no per-run duration. | `summary` and `lastScan` now expose `resumed`, `resumeDiscarded` (`invalid/shape/levels/origin/world/names/cursor`), `runDurationMs`, `maxReadsPerSlice` and the `resume` cursor state; no block objects or history are retained. | `tests/mining-scan.test.js` asserts `resumed`, `resumeDiscarded` and cursor invalidation. |
+| 77.5 | P3 | Contract compatibility | The fix had to remain a drop-in for existing callers. | n/a | `findExposed()`/`findOres()`/`caveScan()` remain synchronous compatibility wrappers with clamped budgets; command names/parameters/result shapes, Express routes, dashboard controls and the no-AI default are unchanged. No new dependency. | Full suite, lint, deploy check, command audit and dashboard control tests. |
+
+### Before / after evidence
+
+The matching probe used the same `ExposedScanSession`/controller API and a
+controlled clock, so the numbers are deterministic and not wall-clock claims.
+
+| Measurement | Before (`5060b48`) | After |
+|---|---|---|
+| Consecutive radius-20 controller scans | `visited 500`, `500`, `500` …; each run restarted | `visited 500`, `1001`, `1502`, `2003` …; one ore found once |
+| Hard reads in one slice with a frozen clock | up to **512** | **64** maximum |
+| Truncated scan cursor | none from `findExposedAsync` (option dropped) | versioned snapshot; resumed only after `origin/world/names/levels/cursor` validation |
+| Resume budget | inherited exhausted lifetime budget | fresh per-run budget; lifetime duration still reported |
+| Generic `mineBlocks()` scan | restart on retry | same resumable seam as ores |
+| Hazard reads | 9 reads in one burst | yields after the 2 ms slice while preserving hazard result |
+| Five-bot bench (`/tmp/bench-mining.js`, MockWorld) | — | event-loop p50 ≈10.7 ms, p99 ≈15.1 ms, max gap **13 ms**; each scan sliced, `maxSliceMs` 2 ms |
+| Full `MockBot.mineNearby({radius:20,limit:5})` | `truncated` at the 250 ms budget (~500 visited) | `completed`, `visited 68921`, ~1078 slices (mock world has no ore, so `ok:false` is expected) |
+
+The 64-read cap is an additional hard bound, not a replacement for the 2 ms
+clock check: with a real (non-frozen) clock the time check normally ends a
+slice first. The cap protects against coarse clocks, injected clocks and
+pathological fast reads. One individual `world.blockNameAt()` can still exceed
+any JavaScript-side bound; the fix cannot preempt a single native/plugin call.
+
+### Remaining limitations
+
+The live Paper/Aternos server, real chunk streaming, real Mineflayer read cost,
+real `world.findBlocks()` cold-index latency, browser-engine E2E and a live
+five-bot mining session were not available. `BUG-27-10` remains
+**partially fixed**: deterministic tests prove bounded work, resumption and
+yields, but live p99/max event-loop delay is still unverified. The synchronous
+compatibility wrappers remain synchronous by contract.
 
 ## Round 76 — boat-following player watch
 

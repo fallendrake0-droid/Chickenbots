@@ -179,14 +179,20 @@ tests/                      team, excavation, construction, schematics, builder,
   the access shaft is a 1x2 staircase with a kept floor, so the bot can walk back out instead of
   being stranded at the bottom of a 1x1 hole. One action deadline bounds the moves and digs, and
   the run returns the blocks already mined rather than being cancelled by the watchdog.
-  Candidate discovery is a cooperative scan: each slice is bounded (2 ms by default),
-  the scan yields through `setImmediate()` and resumes from its saved position, and a
-  candidate is revalidated against the live block, work zone, reservation, connection
-  generation and dimension before it is mined, and again after pathfinding/equipping and
-  immediately before the dig. `findOresAsync()` and `caveScanAsync()` publish an
-  explicit `completed`/`truncated`/`cancelled` state; the Mining page shows the last
-  scan's slices, yields, reads and maximum slice. The synchronous compatibility
-  methods remain for existing callers, with a zero budget clamped to a bounded value.
+  Candidate discovery is a cooperative scan: each slice is bounded (2 ms by default)
+  and hard-capped at 64 block reads, the scan yields through `setImmediate()` and
+  resumes from its saved position, and a candidate is revalidated against the live
+  block, work zone, reservation, connection generation and dimension before it is
+  mined, and again after pathfinding/equipping and immediately before the dig.
+  `findOresAsync()` and `caveScanAsync()` publish an explicit
+  `completed`/`truncated`/`cancelled` state; the Mining page shows the last scan's
+  slices, yields, reads and maximum slice. A truncated scan keeps a bounded cursor
+  across controller calls (60 s TTL, invalidated by movement, a target change,
+  completion, cancellation or `stop()`), so repeated retries advance through the
+  cube instead of re-reading its origin; `mineBlocks()` uses the same seam.
+  Hazard checks yield between neighbour reads while preserving the same safety
+  result. The synchronous compatibility methods remain for existing callers, with
+  a zero budget clamped to a bounded value.
 * Woodcutting chops trunks bottom-up from the nearest reachable layer, tries adjacent stances,
   clears attached leaves, collects saplings and replants on the original soil. Every removal and
   inventory gain is verified rather than inferred. Fleet-wide tree/ore leases mean two bots never
