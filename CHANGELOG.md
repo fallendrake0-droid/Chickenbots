@@ -47,6 +47,10 @@ public command/dashboard contracts.
   `checkSafety()` remains for synchronous callers and tests.
 - Scan summaries expose `resumed`, `resumeDiscarded`, `runDurationMs` and
   `maxReadsPerSlice` without retaining block objects or history.
+- Mining now verifies the block is actually gone after every dig. A
+  `digBlock({ok:true})` that leaves the block in the world returns
+  `DIG_UNVERIFIED` and does not increment mined counts, record an ore deposit or
+  satisfy a quota. The check adds one read per successful dig, not a scan.
 - Mining status and the Mining page expose the last scan's state, slice count,
   yields, block reads, maximum slice and truncation/cancellation. The Mining
   page also shows fleet-wide slice/yield/read totals, the worst uninterrupted

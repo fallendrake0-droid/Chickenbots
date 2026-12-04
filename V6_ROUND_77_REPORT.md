@@ -161,9 +161,9 @@ deterministic/local and are not a live latency claim.
 
 At the final working tree:
 
-- `npm test` — **792/792**
+- `npm test` — **793/793**
 - `npm run lint` — **PASSED (234 files)**
-- `npm run validate` — **PASSED** (tests 792, schematics, consistency 11/11)
+- `npm run validate` — **PASSED** (tests 793, schematics, consistency 11/11)
 - `npm run deploy:check` — **13/13**
 - `npm run commands:audit` — **48/49** (the one intentionally help-only entry;
   0 failures)
@@ -188,7 +188,22 @@ old build because `findExposedAsync()` ignores `resume`/`now`.
 - No new dependency; no Express/Mineflayer/minecraft-protocol/pathfinder
   replacement; no DB/ORM.
 
-## 7. Risks and remaining limitations
+## 7. Verified dig completion
+
+A separate correctness gap was found while reviewing the mining result path:
+`mineOre()` and `mineBlocks()` trusted `digBlock({ok:true})`. The live adapter
+already verified removal, but a mock or plugin could return success without
+changing the world, and the controller would increment `oresMined` /
+`blocksDug` and record a deposit for a block that was still there.
+
+`_digVerified()` now re-reads the block and returns `DIG_UNVERIFIED` when it is
+still present or the chunk is unreadable. The four mining dig sites use it
+before any counter, ledger entry or drop accounting. This adds one read per
+successful dig, not a scan. Regression:
+`tests/mining-scan.test.js` — “a dig that reports ok without removing the block
+is not counted as mined”.
+
+## 8. Risks and remaining limitations
 
 - **Single expensive world read is not preemptible.** If one
   `world.blockNameAt()`/`bot.blockAt()` call itself takes >250 ms, no JavaScript
@@ -209,7 +224,7 @@ old build because `findExposedAsync()` ignores `resume`/`now`.
   a fresh cube at its new position. This is deliberate because distances and
   exposed faces are origin-relative.
 
-## 8. Final status
+## 9. Final status
 
 - **Simulation / MockWorld / deterministic tests:** resumable, bounded and
   yielding; all gates pass.

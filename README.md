@@ -191,8 +191,10 @@ tests/                      team, excavation, construction, schematics, builder,
   completion, cancellation or `stop()`), so repeated retries advance through the
   cube instead of re-reading its origin; `mineBlocks()` uses the same seam.
   Hazard checks yield between neighbour reads while preserving the same safety
-  result. The synchronous compatibility methods remain for existing callers, with
-  a zero budget clamped to a bounded value.
+  result. Every successful dig is re-read before it counts: an adapter that
+  returns success without removing the block yields `DIG_UNVERIFIED`, not a
+  mined ore. The synchronous compatibility methods remain for existing callers,
+  with a zero budget clamped to a bounded value.
 * Woodcutting chops trunks bottom-up from the nearest reachable layer, tries adjacent stances,
   clears attached leaves, collects saplings and replants on the original soil. Every removal and
   inventory gain is verified rather than inferred. Fleet-wide tree/ore leases mean two bots never

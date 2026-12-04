@@ -415,6 +415,26 @@ test('a cancellation observed during a hazard yield stops the dig before any lea
   assert.equal(dug, 0, 'a cancelled ore must not be dug');
 });
 
+test('a dig that reports ok without removing the block is not counted as mined', async () => {
+  const bot = {
+    name: '________', ready: true, connected: true,
+    position: { x: 0, y: 64, z: 0 },
+    connection: { generation: 2 }, dimension: 'overworld',
+    inventory: { iron_pickaxe: 1 },
+    bestToolFor: () => ({ name: 'iron_pickaxe', tier: 3 }),
+    getBlock: () => ({ name: 'iron_ore' }),
+    equipBestTool: async () => ({ ok: true }),
+    digBlock: async () => ({ ok: true }),
+    goTo: async () => ({ ok: true })
+  };
+  const mining = new MiningController({ bot });
+  const result = await mining.mineOre({ x: 1, y: 64, z: 0 });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'DIG_UNVERIFIED');
+  assert.equal(mining.stats.oresMined, 0, 'an unverified dig must not increment mined ore');
+  assert.equal(mining.stats.blocksDug, 0, 'an unverified dig must not increment blocks dug');
+});
+
 test('a read-only find scan ignores an earlier mining stop latch', async () => {
   const world = new MockWorld({ flat: true, guaranteedOres: false });
   world.setBlock({ x: 2, y: 63, z: 0 }, 'stone');

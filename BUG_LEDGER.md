@@ -21,7 +21,7 @@ a live server accepted it.
 | BUG-27-16 | P1 | Registration | A `not registered` login reply could auto-send `/register` even when registration was disabled | The recovery branch ignored the registration flag | Auto-create now requires `MC_AUTH_REGISTRATION_ENABLED`; otherwise the result is `AUTH_NOT_REGISTERED` | `a not-registered reply does not auto-create...` | FIXED (unit) |
 | BUG-27-17 | P1 | Auth retry loop | `AUTH_REJECTED`, `AUTH_NOT_REGISTERED`, `AUTH_MISSING_CREDENTIAL` and a missing challenge could be retried by the supervisor | Only `AUTH_FAILED` was recognised as permanent | Central `shouldPauseAuthRetry` pauses those codes; a transient confirmation timeout still retries | `permanent auth failures pause retries...` | FIXED (unit) |
 | BUG-27-09 | P1 | Fleet chop | Repeated `bot all chop oak` runs returned 10/10, 9/10, 8/10 and 8/10; misses report `no trees nearby` | Tree allocation exhausts nearby trees for the last bots | Round 31: per-bot search widens to 48 blocks and relocates to a distinct forest bearing | round-31 chop/relocation tests | FIXED (unit) |
-| BUG-27-10 | P2 | Long simulation | An 89-minute simulation logged one 1,155.5 ms event-loop block at `MINE_ORE`; the final-build simulation hit 1,433.4 ms (p99 62.7 ms). Later live logs also showed 4.8 s / 9.8 s / 11.9 s blocks at `MINE_BLOCK` / `launch-actions`. | Mining scans could run synchronously to completion; the synchronous `findOres` default and the `find` command used an unbounded scan, and the mining helpers never yielded inside a scan. | Round 75: cooperative `ExposedScanSession`, async `findOresAsync`/`caveScanAsync`, bounded slices/yields, saved progress, stale-target validation, and a bounded fallback for large indexed queries. Round 77: a hard 64-read slice cap, a resumable controller cursor used by both ore and generic-block scans, and cooperative hazard reads. See Rounds 75 and 77 below. | `tests/mining-scan.test.js` (20); full suite; live still unverified | PARTIALLY FIXED (unit/deterministic; live OPEN) |
+| BUG-27-10 | P2 | Long simulation | An 89-minute simulation logged one 1,155.5 ms event-loop block at `MINE_ORE`; the final-build simulation hit 1,433.4 ms (p99 62.7 ms). Later live logs also showed 4.8 s / 9.8 s / 11.9 s blocks at `MINE_BLOCK` / `launch-actions`. | Mining scans could run synchronously to completion; the synchronous `findOres` default and the `find` command used an unbounded scan, and the mining helpers never yielded inside a scan. | Round 75: cooperative `ExposedScanSession`, async `findOresAsync`/`caveScanAsync`, bounded slices/yields, saved progress, stale-target validation, and a bounded fallback for large indexed queries. Round 77: a hard 64-read slice cap, a resumable controller cursor used by both ore and generic-block scans, and cooperative hazard reads. See Rounds 75 and 77 below. | `tests/mining-scan.test.js` (21); full suite; live still unverified | PARTIALLY FIXED (unit/deterministic; live OPEN) |
 | BUG-27-11 | P0 | Live movement | Real `invalid_player_movement` kicks were reported on the live server | Cannot reproduce without a reachable server | Packet-order fixes from round 26 remain; new category/diagnostics added | round-26 tests; live still untested | UNVERIFIED LIVE |
 | BUG-27-12 | P0 | Live survival | Repeated zombie deaths and `NaNm` were reported live | Mock-world tests cannot prove live threat timing | Round-26 spawn/recovery fixes remain; no new live claim | round-26 tests | UNVERIFIED LIVE |
 | BUG-27-13 | P0 | Native Bedrock | A Java Mineflayer client cannot join a Bedrock UDP endpoint | No Bedrock transport exists | Reported as `NOT_SUPPORTED` in capabilities; no fake adapter | capability test asserts NOT_SUPPORTED | NOT IMPLEMENTED |
@@ -846,6 +846,18 @@ longer than its caller's budget when a caller requests an unbounded query; the
 budgeted path now avoids large indexes but a single cold index call remains
 outside JavaScript's preemption control. `BUG-27-10` is fixed in deterministic
 tests and unit coverage, not proven on a live server.
+
+## Round 78 — verified mining completion
+
+**Starting head:** `a961510`
+**Version:** `6.2.0` (post-release hardening)
+**Evidence boundary:** unit tests and MockWorld only. No live Paper server was available.
+
+| # | Sev | Component | Symptom / reproduction | Root cause | Fix | Regression test |
+|---|-----|-----------|------------------------|------------|-----|-----------------|
+| 78.1 | P1 | Mining completion | A fake/plugin adapter returns `digBlock({ok:true})` without changing the world. `mineOre()` still incremented `oresMined`/`blocksDug`, recorded an `ORE_DEPOSIT` and could satisfy a quota for a block that was still there. | Every mining call trusted `digBlock().ok`. The live adapter happened to verify removal, but the controller did not enforce it. | Added `_digVerified(pos, expectedName, timeoutMs)`: it re-reads the block and returns `DIG_UNVERIFIED` if the block is still present or the chunk is no longer readable. `mineOre()`, `mineBlocks()`, `branchMine()` and `_digStairStep()` use it before incrementing stats, ledger entries or drop counts. | `tests/mining-scan.test.js` — an `ok:true` dig with an unchanged world returns `DIG_UNVERIFIED`, `oresMined` stays 0 and `blocksDug` stays 0. |
+
+Remaining observations: the verified-dig check adds one block read per successful dig. It is synchronous with the action but is a single read, not a scan. Live chunk-unload timing remains unverified.
 
 ## Round 77 — resumable mining scans and a hard slice cap (BUG-27-10)
 

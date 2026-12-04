@@ -723,6 +723,26 @@ class MiningController {
   }
 
   /**
+   * Digging is only successful when the world no longer reports the block.
+   * `digBlock()` already verifies on the live adapter, but a mock/plugin can
+   * resolve `{ok:true}` without changing the world. Counting that as mined
+   * would corrupt the quota, inventory ledger and task completion.
+   */
+  async _digVerified(pos, expectedName, timeoutMs) {
+    const dig = await this.bot.digBlock(pos, { timeoutMs });
+    if (!dig || !dig.ok) return { ok: false, error: (dig && dig.error) || 'dig failed', dig };
+    const after = this.bot.getBlock(pos);
+    if (!after || after.name === expectedName) {
+      return {
+        ok: false, code: 'DIG_UNVERIFIED',
+        error: `${expectedName} is still present after the dig`,
+        block: expectedName, position: { x: pos.x, y: pos.y, z: pos.z }
+      };
+    }
+    return { ok: true, dig, block: expectedName, position: { x: pos.x, y: pos.y, z: pos.z } };
+  }
+
+  /**
    * Cooperative hazard evaluation. `checkSafety()` remains the exact
    * synchronous contract for read-only callers, but a mining action checks a
    * target on the shared event loop. A cold world can make one block read
@@ -1055,8 +1075,8 @@ class MiningController {
       if (!current || current.name !== block.name) {
         return { ok: false, code: 'STALE_TARGET', error: 'ore changed before it could be mined', ore: block.name, position: { ...pos } };
       }
-      const dig = await this.bot.digBlock(pos, { timeoutMs: remaining(20000) });
-      if (!dig.ok) return { ok: false, error: dig.error, ore: block.name };
+      const dig = await this._digVerified(pos, block.name, remaining(20000));
+      if (!dig.ok) return { ...dig, ore: block.name };
       this.stats.blocksDug++;
       this.stats.oresMined++;
       const drop = ORE_DROPS[block.name];
@@ -1195,9 +1215,9 @@ class MiningController {
         results.push({ ok: false, code: 'STALE_TARGET', error: 'block changed before the dig' });
         continue;
       }
-      const dig = await this.bot.digBlock(target, { timeoutMs: Math.max(1000, Math.min(20000, deadline - Date.now())) });
+      const dig = await this._digVerified(target, block.name, Math.max(1000, Math.min(20000, deadline - Date.now())));
       if (!dig.ok) {
-        results.push({ ok: false, error: dig.error });
+        results.push({ ok: false, ...dig });
         continue;
       }
       this.stats.blocksDug++;
@@ -1318,8 +1338,8 @@ class MiningController {
         return { ok: false, code: 'STALE_TARGET', error: 'world or connection changed while checking stair hazards', position: pos };
       }
       const timeoutMs = Math.max(1000, Math.min(20000, deadline - Date.now()));
-      const dig = await this.bot.digBlock(pos, { timeoutMs });
-      if (!dig.ok) return { ok: false, error: dig.error, position: pos };
+      const dig = await this._digVerified(pos, block.name, timeoutMs);
+      if (!dig.ok) return { ...dig, position: pos };
       this.stats.blocksDug++;
       if (pos === feet) feetName = block.name;
       if (!this._stillCurrent(generation, dimension)) {
@@ -1575,9 +1595,9 @@ class MiningController {
           stopped = { code: 'STALE_TARGET', reason: 'branch block changed before the dig', position: pos };
           break;
         }
-        const dig = await this.bot.digBlock(pos, { timeoutMs: remaining(20000) });
+        const dig = await this._digVerified(pos, block.name, remaining(20000));
         if (dig.ok) { mined++; this.stats.blocksDug++; }
-        else { stopped = { reason: dig.error, position: pos }; break; }
+        else { stopped = { reason: dig.error, code: dig.code, position: pos }; break; }
       }
       if (stopped) break;
       if (step % torchEvery === 0 && this.bot.countItem('torch')) {
