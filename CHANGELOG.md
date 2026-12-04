@@ -51,6 +51,10 @@ public command/dashboard contracts.
   `digBlock({ok:true})` that leaves the block in the world returns
   `DIG_UNVERIFIED` and does not increment mined counts, record an ore deposit or
   satisfy a quota. The check adds one read per successful dig, not a scan.
+- A stop observed during the safe-shaft fallback no longer falls through into
+  an internal branch mine. `branchMine()` deliberately clears the stop latch
+  when an operator starts a new branch, so `mineBlocks()` now guards the
+  internal fallback with the current cancellation state.
 - Mining status and the Mining page expose the last scan's state, slice count,
   yields, block reads, maximum slice and truncation/cancellation. The Mining
   page also shows fleet-wide slice/yield/read totals, the worst uninterrupted

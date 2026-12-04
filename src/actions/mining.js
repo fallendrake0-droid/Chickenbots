@@ -1272,10 +1272,12 @@ class MiningController {
         if (typeof this.bot.collectDrops === 'function') await this.bot.collectDrops(4);
       }
     }
-    if (!mined) {
+    if (!mined && !this.stopRequested) {
       // The local pocket and the vertical shaft are exhausted (or the depth
       // floor blocked it). Drive a short horizontal branch instead of idling
-      // at the bottom of the band forever.
+      // at the bottom of the band forever. `branchMine()` begins a fresh
+      // operation and clears the stop latch, so a cancellation observed in the
+      // shaft must never fall through into it.
       this._branchAxis = this._branchAxis === 'z' ? 'x' : 'z';
       this._branchDir = -(this._branchDir || 1);
       const branch = await this.branchMine({ length: 12, axis: this._branchAxis, direction: this._branchDir, torchEvery: 6, deadlineAt: deadline });

@@ -161,9 +161,9 @@ deterministic/local and are not a live latency claim.
 
 At the final working tree:
 
-- `npm test` — **793/793**
+- `npm test` — **794/794**
 - `npm run lint` — **PASSED (234 files)**
-- `npm run validate` — **PASSED** (tests 793, schematics, consistency 11/11)
+- `npm run validate` — **PASSED** (tests 794, schematics, consistency 11/11)
 - `npm run deploy:check` — **13/13**
 - `npm run commands:audit` — **48/49** (the one intentionally help-only entry;
   0 failures)
@@ -202,6 +202,13 @@ before any counter, ledger entry or drop accounting. This adds one read per
 successful dig, not a scan. Regression:
 `tests/mining-scan.test.js` — “a dig that reports ok without removing the block
 is not counted as mined”.
+
+A second cancellation bug was found in the same fallback path: if a stop arrived
+during the safe shaft, `mineBlocks()` still called `branchMine()`, whose
+`_begin()` clears the stop latch for a fresh operator command. The internal
+fallback is now guarded by `!this.stopRequested`. Regression:
+`tests/mining-scan.test.js` — “a stop observed in the shaft does not fall through
+into a fresh branch mine”.
 
 ## 8. Risks and remaining limitations
 

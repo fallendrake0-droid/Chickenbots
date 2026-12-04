@@ -435,6 +435,33 @@ test('a dig that reports ok without removing the block is not counted as mined',
   assert.equal(mining.stats.blocksDug, 0, 'an unverified dig must not increment blocks dug');
 });
 
+test('a stop observed in the shaft does not fall through into a fresh branch mine', async () => {
+  const bot = {
+    name: '________', ready: true, connected: true,
+    position: { x: 0, y: 64, z: 0 },
+    connection: { generation: 1 }, dimension: 'overworld',
+    inventory: {}, getBlock: () => ({ name: 'stone' }),
+    bestToolFor: () => ({ name: 'iron_pickaxe', tier: 3 }),
+    goTo: async () => ({ ok: true })
+  };
+  const mining = new MiningController({ bot });
+  mining._returnToZoneIfNeeded = async () => ({ ok: true });
+  mining.ensurePickaxeFor = async () => ({ ok: true });
+  mining._cooperativeScan = async () => ({
+    candidates: [], generation: 1, dimension: 'overworld', truncated: false
+  });
+  mining._digStairStep = async () => {
+    mining.stopRequested = true;
+    return { ok: false, code: 'CANCELLED', error: 'stopped in the shaft' };
+  };
+  let branchCalls = 0;
+  mining.branchMine = async () => { branchCalls += 1; return { mined: 1 }; };
+  const result = await mining.mineBlocks({ radius: 1, limit: 1 });
+  assert.equal(result.ok, false);
+  assert.equal(mining.stopRequested, true, 'the stop latch must remain set');
+  assert.equal(branchCalls, 0, 'a cancelled mineBlocks run must not start a fresh branch');
+});
+
 test('a read-only find scan ignores an earlier mining stop latch', async () => {
   const world = new MockWorld({ flat: true, guaranteedOres: false });
   world.setBlock({ x: 2, y: 63, z: 0 }, 'stone');
