@@ -1,0 +1,435 @@
+{
+  "version": 1,
+  "source": "manifest.json",
+  "loaded": true,
+  "count": 10000,
+  "minimumRequired": 10000,
+  "meetsMinimum": true,
+  "uniqueGeometry": 10000,
+  "tiers": [
+    {
+      "tier": "Beginner",
+      "count": 939
+    },
+    {
+      "tier": "Novice",
+      "count": 2601
+    },
+    {
+      "tier": "Apprentice",
+      "count": 3384
+    },
+    {
+      "tier": "Intermediate",
+      "count": 1304
+    },
+    {
+      "tier": "Advanced",
+      "count": 682
+    },
+    {
+      "tier": "Expert",
+      "count": 505
+    },
+    {
+      "tier": "Master",
+      "count": 327
+    },
+    {
+      "tier": "Grandmaster",
+      "count": 258
+    }
+  ],
+  "categories": [
+    {
+      "category": "academy",
+      "count": 68
+    },
+    {
+      "category": "aqueduct",
+      "count": 338
+    },
+    {
+      "category": "arcane_academy",
+      "count": 32
+    },
+    {
+      "category": "barn",
+      "count": 285
+    },
+    {
+      "category": "bridge",
+      "count": 75
+    },
+    {
+      "category": "cabin",
+      "count": 97
+    },
+    {
+      "category": "castle",
+      "count": 69
+    },
+    {
+      "category": "cathedral_complex",
+      "count": 33
+    },
+    {
+      "category": "chapel",
+      "count": 339
+    },
+    {
+      "category": "citadel",
+      "count": 51
+    },
+    {
+      "category": "city_block",
+      "count": 68
+    },
+    {
+      "category": "colossal_castle",
+      "count": 26
+    },
+    {
+      "category": "cottage",
+      "count": 285
+    },
+    {
+      "category": "courtyard",
+      "count": 130
+    },
+    {
+      "category": "dock",
+      "count": 96
+    },
+    {
+      "category": "dojo",
+      "count": 337
+    },
+    {
+      "category": "eternal_library",
+      "count": 25
+    },
+    {
+      "category": "farm_shed",
+      "count": 96
+    },
+    {
+      "category": "floating_citadel",
+      "count": 26
+    },
+    {
+      "category": "floating_island",
+      "count": 33
+    },
+    {
+      "category": "forge",
+      "count": 339
+    },
+    {
+      "category": "fortress",
+      "count": 68
+    },
+    {
+      "category": "fortress_city",
+      "count": 32
+    },
+    {
+      "category": "fountain",
+      "count": 284
+    },
+    {
+      "category": "garden",
+      "count": 96
+    },
+    {
+      "category": "gatehouse",
+      "count": 285
+    },
+    {
+      "category": "grand_station",
+      "count": 33
+    },
+    {
+      "category": "grand_temple",
+      "count": 51
+    },
+    {
+      "category": "greenhouse",
+      "count": 338
+    },
+    {
+      "category": "guildhall",
+      "count": 131
+    },
+    {
+      "category": "harbor",
+      "count": 389
+    },
+    {
+      "category": "house",
+      "count": 339
+    },
+    {
+      "category": "imperial_palace",
+      "count": 33
+    },
+    {
+      "category": "inn",
+      "count": 131
+    },
+    {
+      "category": "keep",
+      "count": 131
+    },
+    {
+      "category": "kingdom",
+      "count": 26
+    },
+    {
+      "category": "library",
+      "count": 131
+    },
+    {
+      "category": "mansion",
+      "count": 51
+    },
+    {
+      "category": "maze",
+      "count": 130
+    },
+    {
+      "category": "mega_base",
+      "count": 26
+    },
+    {
+      "category": "mega_castle",
+      "count": 33
+    },
+    {
+      "category": "metropolis",
+      "count": 26
+    },
+    {
+      "category": "mill",
+      "count": 339
+    },
+    {
+      "category": "mine_entrance",
+      "count": 94
+    },
+    {
+      "category": "mountain_keep",
+      "count": 50
+    },
+    {
+      "category": "observatory",
+      "count": 130
+    },
+    {
+      "category": "pagoda",
+      "count": 338
+    },
+    {
+      "category": "palace",
+      "count": 51
+    },
+    {
+      "category": "park",
+      "count": 130
+    },
+    {
+      "category": "pier",
+      "count": 285
+    },
+    {
+      "category": "plaza",
+      "count": 352
+    },
+    {
+      "category": "pyramid",
+      "count": 50
+    },
+    {
+      "category": "railway",
+      "count": 130
+    },
+    {
+      "category": "road",
+      "count": 130
+    },
+    {
+      "category": "royal_gardens",
+      "count": 50
+    },
+    {
+      "category": "shelter",
+      "count": 97
+    },
+    {
+      "category": "shrine",
+      "count": 96
+    },
+    {
+      "category": "sky_city",
+      "count": 33
+    },
+    {
+      "category": "sky_fortress",
+      "count": 25
+    },
+    {
+      "category": "skyscraper",
+      "count": 51
+    },
+    {
+      "category": "stable",
+      "count": 285
+    },
+    {
+      "category": "station",
+      "count": 68
+    },
+    {
+      "category": "subterranean_city",
+      "count": 50
+    },
+    {
+      "category": "sunken_city",
+      "count": 26
+    },
+    {
+      "category": "temple",
+      "count": 69
+    },
+    {
+      "category": "titan_forge",
+      "count": 32
+    },
+    {
+      "category": "treehouse",
+      "count": 285
+    },
+    {
+      "category": "tunnel",
+      "count": 38
+    },
+    {
+      "category": "underground_base",
+      "count": 68
+    },
+    {
+      "category": "underground_kingdom",
+      "count": 26
+    },
+    {
+      "category": "underground_metropolis",
+      "count": 33
+    },
+    {
+      "category": "underground_room",
+      "count": 338
+    },
+    {
+      "category": "villa",
+      "count": 68
+    },
+    {
+      "category": "warehouse",
+      "count": 68
+    },
+    {
+      "category": "watchtower",
+      "count": 96
+    },
+    {
+      "category": "well",
+      "count": 96
+    },
+    {
+      "category": "workshop",
+      "count": 285
+    },
+    {
+      "category": "world_tree_palace",
+      "count": 26
+    }
+  ],
+  "blocks": {
+    "total": 27821660,
+    "min": 172,
+    "max": 79436,
+    "average": 2782
+  },
+  "topMaterials": [
+    {
+      "name": "stone",
+      "count": 4307396
+    },
+    {
+      "name": "smooth_stone",
+      "count": 2098916
+    },
+    {
+      "name": "stone_bricks",
+      "count": 2011680
+    },
+    {
+      "name": "cherry_planks",
+      "count": 1835316
+    },
+    {
+      "name": "oak_leaves",
+      "count": 1512069
+    },
+    {
+      "name": "quartz_block",
+      "count": 1507858
+    },
+    {
+      "name": "smooth_quartz",
+      "count": 1307627
+    },
+    {
+      "name": "spruce_planks",
+      "count": 1279290
+    },
+    {
+      "name": "deepslate_bricks",
+      "count": 901914
+    },
+    {
+      "name": "cobblestone",
+      "count": 752964
+    },
+    {
+      "name": "oak_planks",
+      "count": 692065
+    },
+    {
+      "name": "mossy_stone_bricks",
+      "count": 647122
+    },
+    {
+      "name": "deepslate_tiles",
+      "count": 604784
+    },
+    {
+      "name": "glass_pane",
+      "count": 500258
+    },
+    {
+      "name": "grass_block",
+      "count": 437490
+    }
+  ],
+  "dimensions": {
+    "maxWidth": 124,
+    "maxHeight": 92,
+    "maxLength": 94
+  },
+  "manifestGeneratedAt": "2026-11-24T21:19:53.813Z",
+  "generationMs": 402528,
+  "rejected": 269,
+  "summarizedAt": "2026-11-26T06:37:04.186Z",
+  "summaryMs": 303
+}

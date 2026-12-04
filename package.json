@@ -1,0 +1,51 @@
+{
+  "name": "chickenbots",
+  "version": "6.2.0",
+  "description": "Chickenbots V6.2 - event-loop responsiveness bug-fix release for five-bot mining: cooperative bounded scans, verified execution and preserved V6.1 combat, construction and survival behaviour",
+  "type": "commonjs",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "cli": "node src/cli.js",
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
+    "test:world": "node --test --test-concurrency=1 tests/world-view.test.js tests/world-view-fuzz.test.js tests/dashboard-math.test.js tests/world-page.test.js",
+    "bench:world": "node scripts/bench-world-view.js --duration 600 --interval 5000",
+    "lint": "node scripts/lint.js",
+    "validate": "node scripts/validate-all.js",
+    "deploy:check": "node scripts/deploy-check.js",
+    "schematics:generate": "node scripts/schematics-generate.js",
+    "schematics:validate": "node scripts/schematics-validate.js",
+    "schematics:stats": "node scripts/schematics-stats.js",
+    "test:team": "node --test --test-concurrency=1 tests/team.test.js",
+    "test:excavation": "node --test --test-concurrency=1 tests/excavation.test.js tests/excavation-exec.test.js",
+    "test:survival": "node --test --test-concurrency=1 tests/survival.test.js tests/controllers.test.js",
+    "test:features": "node --test --test-concurrency=1 tests/v4-features.test.js",
+    "test:routing": "node --test --test-concurrency=1 tests/dashboard-routing.test.js",
+    "test:manifest": "node --test --test-concurrency=1 tests/command-manifest.test.js",
+    "test:construction": "node --test --test-concurrency=1 tests/construction.test.js",
+    "test:schematics": "node --test --test-concurrency=1 tests/schematics.test.js tests/builder.test.js",
+    "test:combat": "node --test --test-concurrency=1 tests/combat.test.js",
+    "check:secrets": "node scripts/check-secrets.js",
+    "buildings:audit": "node scripts/buildings-audit.js",
+    "commands:audit": "node scripts/command-audit.js",
+    "perf:status": "node scripts/bench-status.js",
+    "schematics:summary": "node scripts/summarize-schematics.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "minecraft-data": "^3.119.0",
+    "minecraft-protocol": "^1.68.0",
+    "mineflayer": "^4.39.0",
+    "mineflayer-pathfinder": "^2.4.5",
+    "prismarine-nbt": "^2.5.0",
+    "vec3": "^0.1.10",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "eslint": "^8.57.1"
+  },
+  "license": "MIT"
+}

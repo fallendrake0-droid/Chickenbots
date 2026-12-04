@@ -1,0 +1,8 @@
+{
+  "_comment": "Copy to .mc-auth.json (ignored by Git). Replace every value. Never commit real credentials. Keys must match the configured five-bot roster.",
+  "________": { "password": "replace-me" },
+  "10101000": { "password": "replace-me" },
+  "01010100": { "password": "replace-me" },
+  "11001100": { "password": "replace-me" },
+  "00110000": { "password": "replace-me" }
+}

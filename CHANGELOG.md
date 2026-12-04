@@ -1,0 +1,292 @@
+# Changelog
+
+All notable changes to Chickenbots are recorded here. The version in this file,
+`package.json`, the README and the release notes is authoritative for the build
+identity exposed by the dashboard and terminal.
+
+## [6.2.0] — 2026-11-22
+
+**Bug-fix release.** Baseline `6.1.0` (tag `v6.1.0` stays on `9bc9d02`). This
+release fixes the remaining mining event-loop starvation tracked as
+`BUG-27-10`; it does not change mining policy, targets, safety rules or the
+public command/dashboard contracts.
+
+### Added
+
+- Player follow/escort now switches to a real boat when the watched player is
+  on water. The bot docks within placement reach, places and verifies a hull on
+  an observed water block, boards that exact entity, paddles with
+  collision-aware waypoints and steps ashore when the player reaches land.
+  Destroyed, beached, missing or unconfirmed boats are reported and fall back
+  to walking instead of leaving movement pressed into terrain. `players boat
+  [status|on|off] [bot|all]` reports or toggles the capability; the Players page
+  shows a Boat follow stat and per-watch phase, and the Fleet detail shows the
+  live vehicle. Simulated bots start with two oak boats; with none held the
+  watch crafts one from five planks or mills matching logs into planks first.
+  Empty hulls are broken and their items recovered on landing, stop or disable.
+- Mining scans now use `ExposedScanSession`: bounded work slices, preserved
+  scan position across yields, resumable exposed-face checks, bounded top-N
+  candidates and truthful `pending` / `completed` / `truncated` / `cancelled` /
+  `failed` states. `findOresAsync()` and `caveScanAsync()` are used by the
+  mining actions and the `find` command.
+- A truncated mining scan now also resumes **across controller calls**, not
+  only across yields inside one call. The controller keeps one bounded cursor
+  keyed by bot position, connection generation, dimension, radius, minimum Y,
+  limit, home and target names, with a 60 s TTL. `mineNearby()` and
+  `mineOresDeep()` reuse it; moving the bot, changing the target, completion,
+  cancellation and `stop()` invalidate it. A resumed scan gets a fresh per-run
+  budget instead of inheriting the exhausted previous budget.
+- Every mining scan slice has a hard **64-read** cap in addition to the 2 ms
+  clock check. The cap protects against frozen/coarse clocks and fast-read
+  pathological cases. `mineBlocks()` (stone/dirt/obsidian/tool bootstrap) uses
+  the same cooperative seam as ore scans, so a truncated block scan no longer
+  restarts the cube on the next retry.
+- Hazard evaluation is cooperative: `checkSafetyAsync()` reads the nine
+  neighbours in the same order but yields when the 2 ms slice is exceeded.
+  `mineOre()`, `mineBlocks()`, `branchMine()` and the safe staircase await it;
+  `checkSafety()` remains for synchronous callers and tests.
+- Scan summaries expose `resumed`, `resumeDiscarded`, `runDurationMs` and
+  `maxReadsPerSlice` without retaining block objects or history.
+- Mining now verifies the block is actually gone after every dig. A
+  `digBlock({ok:true})` that leaves the block in the world returns
+  `DIG_UNVERIFIED` and does not increment mined counts, record an ore deposit or
+  satisfy a quota. The check adds one read per successful dig, not a scan.
+- A stop observed during the safe-shaft fallback no longer falls through into
+  an internal branch mine. `branchMine()` deliberately clears the stop latch
+  when an operator starts a new branch, so `mineBlocks()` now guards the
+  internal fallback with the current cancellation state.
+- Mining status and the Mining page expose the last scan's state, slice count,
+  yields, block reads, maximum slice and truncation/cancellation. The Mining
+  page also shows fleet-wide slice/yield/read totals, the worst uninterrupted
+  slice and stale-target rejections. The values are bounded summaries, not
+  retained block objects.
+- A new regression suite (`tests/mining-scan.test.js`) proves slice bounds,
+  resumption without restart, cancellation, budget truncation, a deterministic
+  heartbeat between slices, five concurrent scans, stale-target rejection and
+  connection-generation rejection. Round 77 adds a hard-read-cap test that
+  fails on the previous build, monotonic resume progress, controller cursor
+  reuse/invalidation and cooperative hazard reads.
+- Storage deposits now prove a real transfer: each accepted item must leave the
+  bot's inventory and appear in the opened container. `DEPOSIT_UNVERIFIED`
+  results never register storage, resume a task or count as deposited items;
+  unreachable and unopenable containers have their own codes. See
+  `V6_ROUND_74_REPORT.md`.
+- Farming keeps a bounded `farm_registry` team fact (id, origin, dimension,
+  crop, cells, boundary, workers, state and timestamps) so multiple farms
+  survive reconnects and are visible on the Farming page. Planting into
+  existing farmland is registered too, and `PAUSED` / `TRAVELLING_TO_FARM` /
+  `SELECTING_FARM` states make interruptions explicit.
+- `findBlocks()` can return a bounded diagnostic object (indexed vs fallback,
+  truncation reason, visited count and duration); the Inventory page reports
+  the last nearby-storage scan and the Sleep page reports free beds.
+- Sleep tries every real bed in range, skips teammate reservations, revalidates
+  a held reservation and places a new bed when all visible beds are busy.
+- Live World dashboard rebuilt from real `/api/world` block data, with WebGL2 →
+  WebGL1 → 2D fallback, orbit/zoom/pan/presets/overlays/follow, bot/entity/block
+  picking, SSE deltas plus a 5 s poll, and cancellable coalesced scans.
+  Verified with DOM-free harnesses and a local HTTP harness, not a browser engine.
+
+### Fixed
+
+- `findExposed()`/`findOres()` could perform a large synchronous scan without
+  ever returning to the event loop; `findOres()` also defaulted to an
+  unbounded scan when no budget was supplied. Mining now uses a cooperative
+  scan, and the synchronous compatibility wrappers clamp a zero budget to a
+  bounded value. See `V6_ROUND_75_REPORT.md`.
+- Mine scans did not revalidate a candidate after a yield. A block that
+  disappeared, a reservation that changed, a disconnected bot, a replaced
+  connection generation or a dimension change is now rejected before mining or
+  moving. `mineOre()` also rechecks after pathfinding, after equipping and
+  immediately before the dig; `mineBlocks()` rechecks after its yield and after
+  movement.
+- `find cave` and mining candidate scans ran their whole volume synchronously
+  in a command handler. Both now yield between bounded slices; cave scans abort
+  if the connection generation or dimension changes. The read-only `find`
+  command preserves its historical complete scan (2 ms slices) and is not
+  suppressed by a previous `mine stop`.
+- A container that acknowledged a deposit without moving items was reported as
+  verified success; the old check was `contents >= before - after`, which is
+  true when both sides are unchanged.
+- A farmer planting into already-tilled farmland returned `lastPlot:null` and
+  created no farm identity even though crops were planted.
+- A mid-plant operator stop was overwritten by `IDLE`, and a restored farm
+  record could carry no state because state was initialised after restore.
+- A free second bed was ignored when the nearest bed was reserved; a stale
+  reservation could send a bot to a broken bed.
+- Inventory overflow now starts at **four free slots or 90% used**, not at the
+  last slot. Nearby storage discovery accepts single/double chests, trapped
+  chests, barrels and shulker boxes, skips full or busy candidates, records
+  the real container, capacity and every attempt, and uses a time-budgeted
+  scanner instead of a private triple loop; the Inventory card reports that
+  scan budget. Container leases carry a
+  per-acquisition token so a stale connection cannot release a replacement
+  lease, and a disconnect sweep hands its leases to waiting bots immediately. Excavation uses the same pressure predicate. See
+  `V6_ROUND_73_REPORT.md`.
+- Farming has an explicit state (`SCANNING`, `PLANTING`, `MAINTENANCE`,
+  `WAITING_FOR_GROWTH`, `IDLE`, `FAILED`) and restores the prepared plot and
+  boundary from team memory after a reconnect. The Farming page shows the state,
+  anchor, boundary and restored badge; the Team page has a Storage logistics
+  card for per-bot pressure and the real container used.
+- The deterministic planner can jump a bounded one- or two-block gap when the
+  take-off has headroom, the gap is clear and the landing is standable. Parkour
+  is reported in route diagnostics and enabled for Mineflayer via
+  `NAV_ALLOW_PARKOUR`.
+- Farm work now stays on the farm. A surface farmer with a nearby plot no longer
+  walks home on an empty or immature harvest, `plantCrops` checks local soil and
+  standing crops before any home trip, and a new plot is extended beside the
+  existing farm instead of beside `home`. The Farming page shows the remembered
+  plot anchor and explains the stay-at-farm policy. See `V6_ROUND_72_REPORT.md`.
+- The Inventory page now has an **Overflow storage** card showing the nearby
+  double-chest policy, run/drop counts and the last overflow result (nearby or
+  home storage, items moved, verification, resume and error). The backend
+  exposes a bounded overflow summary on every inventory status row.
+- A full bot now checks for a real double chest within eight blocks of its
+  work-site position and deposits surplus there before walking home. A missing
+  or unusable nearby chest falls back to the existing home double-chest
+  creation, and the bot returns to its saved work position afterwards.
+- Concurrent container transfers from two bots are now serialised by a
+  process-wide lease keyed by block position, with FIFO waiting, a retryable
+  `CONTAINER_BUSY` timeout, expiry handoff and release even when `close()`
+  throws. This covers deposits, withdrawals, surplus deposits and bed retrieval.
+- An operator command no longer runs beside an autonomous step or safety pass
+  that ignored cancellation; after the grace window it returns `BOT_BUSY`
+  instead of creating two movement owners on one bot.
+- Disconnecting a bot now releases its team-combat target lock and flank
+  bearing, and releasing the last participant clears the phantom focus target.
+- Shared world scans no longer cancel a peer when one waiter detaches; the
+  scan is aborted only when the last waiter leaves.
+- Live World no longer calls `getBoundingClientRect()` every animation frame.
+- Dashboard fallback polling no longer stacks `/api/state` and `/api/logs`
+  requests when the backend is slower than the interval.
+- Teamwork reconciliation releases an assignment when its claim is no longer
+  held, instead of leaving a connected bot permanently busy.
+- A disconnect no longer rewrites completed task attribution.
+- Tree/bed-style scans visit the near ring before the budget can expire, and the
+  6 ms budget now starts after the scan order is built.
+- An objective whose tasks are all optional no longer remains `ACTIVE` after its
+  last task fails; cancelling the last open task closes it as `CANCELLED` without
+  counting a planner failure. The objective board exposes
+  `blockedReason`/`failure` so the dashboard can explain the terminal row
+  instead of showing a bare `FAILED`.
+- Farm plot leases are released after planting (or an aborted preparation)
+  instead of blocking teammates for the ten-minute TTL and accumulating across
+  repeated `farm all plant` runs.
+- Expired animal-feed cooldowns are pruned, so the per-process cooldown map no
+  longer grows with every animal ever fed.
+- A resolved emergency now releases its rescuer for ordinary work, restores the
+  responder's real role, and emits `RESCUE_RELEASED` instead of leaving the team
+  permanently one worker short.
+- A rescue whose only responder disconnects or dies while the victim is still in
+  danger is re-planned with a healthy replacement instead of being stuck on the
+  original `dispatchedAt` marker.
+- A victim that disconnects during an emergency no longer keeps it ACTIVE
+  indefinitely; after the telemetry TTL it resolves as `UNCONFIRMED` and frees
+  the rescuer for ordinary work.
+- A rejected equal-priority movement request no longer deletes the running
+  move's fleet congestion claim, so another bot cannot be sent to its stance.
+- A superseded move's cleanup releases only its own fleet claim, not the
+  replacement operator/emergency claim.
+- A thrown container deposit or withdrawal now closes the window instead of
+  leaking inventory listeners and server-side open-container state.
+- A disconnected bot publishes role `IDLE` instead of retaining its old
+  `MINER`/`RESCUER` role through a reconnect.
+- A `FISH` task can no longer bypass the command's cast limit; the fishing
+  controller enforces its own 1–3 bound.
+- The resource ledger's inactive-reservation trim is no longer off by one, so a
+  full active set plus reserve/release churn cannot grow the array without
+  bound.
+- Fleet relocation now tests the stance it actually chose instead of always
+  searching its neighbours, and the fleet claim follows the stance handed to
+  the executor. A relocation that is not standable falls back to the requested
+  stance with `relocated: false` instead of advertising an unused cell.
+- A reconnect that restores both `connected` and `spawned` emits one
+  `BOT_CONNECTED`, not two.
+- A verified bed spawn anchor is now retained as a `SPAWN` team-memory
+  observation instead of being rejected as an unknown type.
+- Storage discovery skips registered rows whose block is no longer a container,
+  so a broken nearby chest cannot hide a live chest farther away.
+- Releasing a disconnected bot's reservations now applies the ledger retention
+  cap instead of leaving every released row until unrelated activity trims it.
+- Re-claiming a task after its lease expired now renews the lease instead of
+  returning `already` with an expiry the next sweep immediately releases.
+- A late progress report can no longer rewrite the units or target of a
+  completed, failed or cancelled task.
+- Expiring a contended lock now removes its wait-table entry, so unique lock
+  names cannot accumulate waiter state for the process lifetime.
+- Live World rejects a snapshot when the selected bot disconnects, loses its
+  position or stops being ready during the yielding terrain scan, instead of
+  returning stale terrain as a live frame.
+- Team rescue and allocation scoring now receive the coordinator's real
+  `currentTaskId`, so an already-busy bot no longer wins an otherwise equal
+  rescue race.
+- The allocator's repeated-task-type variety penalty now works: the coordinator
+  keeps a bounded per-bot history of released/completed task types and exposes
+  it to scoring and the dashboard.
+- Furnace placement uses the bot's current position when no home is configured,
+  instead of discarding the fallback and reporting no free site near home.
+
+### Verification
+
+- Full suite **726/726**; see `V6_ROUND_71_REPORT.md` for the current gates,
+  `V6_ROUND_70_REPORT.md` and `V6_ROUND_69_REPORT.md` for earlier rounds.
+- No live Paper server and no browser engine were available. Dashboard evidence
+  remains local HTTP plus DOM-free module harness.
+
+## [6.1.0] — 2026-11-22
+
+**Bug-fix release. No new gameplay system is introduced.**
+
+### Fixed
+
+- **Excavation stop ownership**: stopping a site now cancels every non-terminal
+  region, releases its task lock and spatial region, clears the matching bot
+  assignments and clears the active-excavation fact. Previously a stop before
+  workers began left all four tasks `ACTIVE` with four locks and four regions.
+- **Excavation control scope**: pause, resume and stop now affect only the
+  requested excavation instead of every executor in the manager.
+- **Excavation task ownership**: a stale, unclaimed, terminal or foreign-owned
+  task is refused at the execution boundary before it can dig.
+- **Excavation completion evidence**: losing the claim during a long run can no
+  longer be reported as a successful completion; the new owner keeps the task.
+- **Paused excavation**: a paused worker no longer navigates or carves its
+  access staircase before waiting.
+- **Verifier failure**: a thrown block read now retries the task and clears the
+  stale assignment instead of leaving it `ACTIVE` forever.
+- **Movement ownership**: a second independent task can no longer silently
+  replace an equal-priority task path. The same owner may refresh follow/escort
+  movement, and operator/emergency priorities retain pre-emption.
+- **Multiple live excavations**: starting a second site while one is active is
+  refused with `EXCAVATION_ACTIVE` instead of overwriting per-bot assignments.
+- **Wrong-dimension verification**: a plan records its world and completion
+  verification prefers a bot in that dimension; work and verification are refused
+  when only a bot in another dimension is attached.
+- **Disconnect reassignment scope**: reassignment now targets the excavation being
+  repaired instead of whichever site happens to be newest.
+- **Incomplete-site restart**: a finished `INCOMPLETE` verification report no
+  longer blocks every later start; only live sites refuse a second start.
+- **Five-bot documentation truth**: README, `.mc-auth.example.json`, terminal
+  banner, package metadata and build identity now agree on the five configured
+  usernames and the V6.1 version.
+
+### Verification
+
+- Full suite: **649/649** (see the release notes for the final measured run).
+- `npm run validate`: secrets, lint, tests, schematics and 10/10 consistency.
+- Command manifest 13/13; command audit 48/49 with zero failures.
+- Deploy check 19/19 against a live local simulator.
+- Live local HTTP: excavation preview → start → stop changed four `ACTIVE`
+  tasks with four locks into four `CANCELLED` tasks with zero locks.
+
+### Known limits
+
+- No live Paper server was reachable; live Minecraft behaviour is unverified.
+- No browser engine is installed; browser E2E was not executed.
+- Multi-excavation execution remains intentionally refused until the V7.0
+  coordinator can assign more than one task per bot.
+- `BUG-27-10` (live event-loop blocks under real server load) remains OPEN.
+
+## [6.0.0] — baseline
+
+The existing V6 baseline: five coordinated bots, deterministic no-AI runtime,
+construction, excavation, survival, combat, farming, woodcutting, schematics and
+the website-first command centre.

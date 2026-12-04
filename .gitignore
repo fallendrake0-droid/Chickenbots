@@ -1,0 +1,15 @@
+node_modules/
+.env
+logs/
+data/runtime/
+data/exports/
+coverage/
+*.log
+
+# Local secrets — never commit credentials or private keys
+.env.local
+.env.*.local
+.mc-auth.json
+*.pem
+*.key
+*.p12
