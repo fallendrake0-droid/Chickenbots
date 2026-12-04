@@ -216,3 +216,22 @@ old build because `findExposedAsync()` ignores `resume`/`now`.
 - **Live Paper/Aternos:** not tested. Do not describe BUG-27-10 as fully fixed
   until a live run records p99 < 50 ms and no mining-attributable stall
   > 250 ms.
+
+## 9. Fresh local dashboard verification
+
+After the deterministic gates, the simulated dashboard was started at
+`a961510` and the real command registry was exercised through the local
+dashboard HTTP endpoint:
+
+| Command | Result |
+|---|---|
+| `mine 10101000 stone` | verified `true`, **7** blocks, 149 ms command time |
+| `mine 10101000 diamonds` | honest failure: `no diamonds ore was reached and removed`; a safe staircase was attempted, no false success |
+| `mine all stone` | verified `true`, **20** blocks, 5/5 bots completed, 1,043 ms total |
+
+Per-bot `mine all stone` timings were 299–1,042 ms (one bot took longer to
+reach a safe target); all five completed and no event-loop watchdog warning was
+logged. This is a local deterministic simulation, not a live Paper/Aternos
+session. It confirms that the command registry, dashboard execution path,
+five-bot fan-out and mining verification still behave correctly at the current
+build.

@@ -885,6 +885,13 @@ slice first. The cap protects against coarse clocks, injected clocks and
 pathological fast reads. One individual `world.blockNameAt()` can still exceed
 any JavaScript-side bound; the fix cannot preempt a single native/plugin call.
 
+**Fresh local dashboard check (not live):** at `a961510`, `mine 10101000 stone`
+verified 7 blocks in 149 ms, `mine 10101000 diamonds` failed honestly after a
+safe staircase attempt, and `mine all stone` verified 20 blocks with 5/5 bots
+completed in 1,043 ms. No event-loop watchdog warning was logged. This exercises
+the real command registry and five-bot fan-out, but only against the simulated
+world.
+
 ### Remaining limitations
 
 The live Paper/Aternos server, real chunk streaming, real Mineflayer read cost,
