@@ -900,9 +900,10 @@ any JavaScript-side bound; the fix cannot preempt a single native/plugin call.
 **Fresh local dashboard check (not live):** at `a961510`, `mine 10101000 stone`
 verified 7 blocks in 149 ms, `mine 10101000 diamonds` failed honestly after a
 safe staircase attempt, and `mine all stone` verified 20 blocks with 5/5 bots
-completed in 1,043 ms. No event-loop watchdog warning was logged. This exercises
-the real command registry and five-bot fan-out, but only against the simulated
-world.
+completed in 1,043 ms. After the verified-dig change at `ce4450d`, the same
+command verified 18 blocks in 401 ms with 5/5 bots. No event-loop watchdog
+warning was logged. This exercises the real command registry and five-bot
+fan-out, but only against the simulated world.
 
 ### Remaining limitations
 

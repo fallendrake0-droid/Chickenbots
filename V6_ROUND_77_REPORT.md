@@ -246,7 +246,8 @@ dashboard HTTP endpoint:
 
 Per-bot `mine all stone` timings were 299–1,042 ms (one bot took longer to
 reach a safe target); all five completed and no event-loop watchdog warning was
-logged. This is a local deterministic simulation, not a live Paper/Aternos
+logged. After the verified-dig change at `ce4450d`, the same command verified
+**18** blocks in **401 ms** with 5/5 bots completed (per-bot 135–318 ms). This is a local deterministic simulation, not a live Paper/Aternos
 session. It confirms that the command registry, dashboard execution path,
 five-bot fan-out and mining verification still behave correctly at the current
 build.
