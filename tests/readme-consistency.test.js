@@ -6,13 +6,19 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { BOT_NAMES } = require('../src/config');
+const { version } = require('../package.json');
 
 const ROOT = path.resolve(__dirname, '..');
 const README = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+// Derive the release line from the package instead of pinning one release note,
+// so a version bump does not fail a roster test. The release wording itself is
+// owned by version-consistency.test.js and the changelog.
+const minor = version.split('.').slice(0, 2).join('.');
+const VERSION_LINE = new RegExp(`^# Chickenbots V${minor.replace('.', '\\.')}\\n\\n\\*\\*Current release: V${minor.replace('.', '\\.')} — [^\\n]+\\*\\*\\n\\nFive autonomous Minecraft bots`, 'm');
 
 test('README describes the five-bot roster it actually configures', () => {
   assert.equal(BOT_NAMES.length, 5, 'the runtime roster is frozen at five');
-  assert.match(README.slice(0, 900), /^# Chickenbots V6\.2\n\n\*\*Current release: V6\.2 — event-loop responsiveness bug-fix release\.\*\*\n\nFive autonomous Minecraft bots/m);
+  assert.match(README.slice(0, 900), VERSION_LINE);
   assert.doesNotMatch(README.slice(0, 900), /Ten autonomous Minecraft bots/);
 
   const roster = README.match(/roster \(fixed\):([\s\S]*?)\nserver:/);

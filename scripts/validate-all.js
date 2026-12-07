@@ -48,7 +48,10 @@ function consistency() {
     const minor = pkg.version.split('.').slice(0, 2).join('.');
     const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
     const changelog = fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
-    const notes = fs.readFileSync(path.join(ROOT, 'V6_2_RELEASE_NOTES.md'), 'utf8');
+    // Follow the release being validated instead of pinning one file name, so
+    // a version bump cannot leave the gate reading the previous notes.
+    const notesName = `V${minor.replace('.', '_')}_RELEASE_NOTES.md`;
+    const notes = fs.readFileSync(path.join(ROOT, notesName), 'utf8');
     const ok = lock.version === pkg.version
       && lock.packages[''].version === pkg.version
       && readme.startsWith(`# Chickenbots V${minor}`)
