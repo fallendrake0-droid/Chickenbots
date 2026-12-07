@@ -847,6 +847,35 @@ budgeted path now avoids large indexes but a single cold index call remains
 outside JavaScript's preemption control. `BUG-27-10` is fixed in deterministic
 tests and unit coverage, not proven on a live server.
 
+## Round 79 — verified clearing and truthful site statistics
+
+**Starting head:** `b5c1890`
+**Version:** `6.2.0` (post-release hardening; no version claim changed)
+**Evidence boundary:** unit tests, MockWorld and a simulated five-bot dashboard
+run. No live Paper/Aternos server and no real plugin adapter were available.
+
+| # | Sev | Component | Symptom / reproduction | Root cause | Fix | Regression test |
+|---|-----|-----------|------------------------|------------|-----|-----------------|
+| 79.1 | P2 | Survival-base phase | A dig that reports `ok` without removing the vegetation left the site blocked; the phase then reported a blanket "not placed" for the cell and hid both the adapter failure and the stuck block. | `buildBasePhase()` awaited `digBlock()` and discarded the result; nothing re-read the cell. | The vegetation pass re-reads each dug cell and pushes an explicit reason (`could not clear <block>`, the adapter error, or `<block> is still present after the dig`) into the phase's `missing` list, which is what the phase result reports. | `tests/verified-completion.test.js` — a lying dig yields "still present after the dig"; a failing dig surfaces the adapter error. Both fail on the previous build. |
+| 79.2 | P2 | Farm preparation | `_preparePlot()` cleared vegetation above each cell without checking the outcome, then tilled and planted a plot that still had tall grass standing in it. A single stuck cell also poisoned the whole attempt. | The dig result was ignored and every scanned cell stayed in `site.cells`. | The clearance is verified by re-reading the cell. Cells that cannot be cleared are dropped from `site.cells`; the plot is refused with a coded error only when no cell is clear. | `tests/verified-completion.test.js` — one blocked cell is dropped while the plot continues; a fully blocked plot is refused. Both fail on the previous build. |
+| 79.3 | P3 | Site preparation statistics | `stats.cleared`, `stats.excavated` and `stats.levelled` were incremented as soon as the adapter returned `ok`, so a mock/plugin dig that changed nothing still raised the reported totals (and the failed count for the same action). | Counters were raised before the world was re-read. | Every counter is raised only in the verified branch; an unconfirmed dig counts as a failure. | `tests/verified-completion.test.js` — a lying dig leaves `stats.cleared` at 0 and `stats.failed` at 1. Fails on the previous build. |
+
+### Remaining limitations
+
+The live server, a real plugin adapter, real chunk streaming and browser-engine
+E2E were not available. The audits above cover every `digBlock()`/`placeBlock()`
+call site in `src/` except the ones that already re-read the world
+(`building/engine.js`, `construction/sitePreparer.js`, `excavate/executor.js`,
+`woodcutting.js`, `farming._harvestClaimed`). `excavate/executor.js`
+`_carveAccess()` intentionally treats an access-route dig as best-effort: the
+caller re-checks reachability and `_climbTo()` provides a verified fallback.
+A simulated five-bot run (`mine all stone`, `chop all wood`, `farm all plant
+wheat 4`) was exercised on the local dashboard: 31 then 37 stone mined, four of
+five bots chopped 31 logs, all five planted. The single chopping failure was one
+bot whose assigned tree base sat inside a leaf canopy; the planner returned
+`PATH_PLAN_TIMEOUT` after 700 ms instead of a standable route, which is reported
+honestly and remains an open navigation-budget limitation, not a silent success.
+
 ## Round 78 — verified mining completion
 
 **Starting head:** `a961510`

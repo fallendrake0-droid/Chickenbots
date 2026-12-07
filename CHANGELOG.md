@@ -55,6 +55,16 @@ public command/dashboard contracts.
   an internal branch mine. `branchMine()` deliberately clears the stop latch
   when an operator starts a new branch, so `mineBlocks()` now guards the
   internal fallback with the current cancellation state.
+- Clearing work now verifies removal instead of trusting the adapter. The
+  survival-base phase reports a vegetation dig that failed or left the block
+  standing as a per-cell reason (`could not clear …` / `… is still present
+  after the dig`) instead of failing later with a blanket "not placed".
+  `farming` drops only the plot cells whose vegetation it could not verify and
+  refuses the plot when none are clear.
+- Site preparation no longer inflates its own statistics: `cleared`,
+  `excavated` and `levelled` counts are raised only after the world confirms the
+  block is gone, and an unconfirmed dig is counted as a failure. This keeps the
+  builder/site report totals truthful for plugin or mock adapters.
 - Mining status and the Mining page expose the last scan's state, slice count,
   yields, block reads, maximum slice and truncation/cancellation. The Mining
   page also shows fleet-wide slice/yield/read totals, the worst uninterrupted
