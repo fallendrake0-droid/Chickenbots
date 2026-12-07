@@ -805,14 +805,29 @@ class BotActions {
 
     // Clear only vegetation. Never dig blocks a previous phase already placed.
     const vegetation = new Set(['leaves', 'oak_leaves', 'birch_leaves', 'spruce_leaves', 'jungle_leaves', 'acacia_leaves', 'dark_oak_leaves', 'mangrove_leaves', 'cherry_leaves', 'pale_oak_leaves', 'short_grass', 'tall_grass', 'fern', 'large_fern', 'dandelion', 'poppy', 'oak_log', 'birch_log', 'spruce_log', 'jungle_log', 'acacia_log', 'dark_oak_log']);
+    const uncleared = [];
     for (let x = anchor.x - 1; x <= anchor.x + 1; x++) {
       for (let z = anchor.z - 1; z <= anchor.z + 1; z++) {
         for (let y = anchor.y; y <= anchor.y + 3; y++) {
           const block = this.bot.getBlock({ x, y, z });
           if (block && vegetation.has(block.name)) {
             const move = await this.bot.goTo({ x, y, z }, { range: 3 });
-            if (move && move.ok === false) continue;
-            await this.bot.digBlock({ x, y, z });
+            if (move && move.ok === false) {
+              uncleared.push({ x, y, z, reason: `could not reach ${block.name}` });
+              continue;
+            }
+            const dig = await this.bot.digBlock({ x, y, z });
+            if (!dig || dig.ok === false) {
+              uncleared.push({ x, y, z, reason: (dig && dig.error) || `could not clear ${block.name}` });
+              continue;
+            }
+            // A plugin or mock adapter can report success without changing the
+            // world. Say so here instead of failing the phase later with an
+            // unexplained "not placed" reason on that cell.
+            const after = this.bot.getBlock({ x, y, z });
+            if (after && vegetation.has(after.name)) {
+              uncleared.push({ x, y, z, reason: `${after.name} is still present after the dig` });
+            }
           }
         }
       }
@@ -851,7 +866,9 @@ class BotActions {
       return !existing || existing.name !== material;
     }).length;
     const supply = await this.inventory.ensureMaterials({ [material]: toSupply });
-    const missing = [];
+    // Carry the clearance failures into `missing` so the phase reports why a
+    // cell could not be used instead of a blanket "not placed".
+    const missing = uncleared.map((entry) => ({ ...entry }));
     let placed = 0;
     for (const pos of positions) {
       const existing = this.bot.getBlock(pos);

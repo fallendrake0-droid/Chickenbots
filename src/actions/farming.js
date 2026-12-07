@@ -871,16 +871,31 @@ class FarmingController {
 
     // Clear vegetation above every cell. Crops/blocks are never overwritten:
     // the site scan already rejected occupied cells.
-    for (const cell of site.cells) {
+    const blockedCells = new Set();
+    for (const cell of [...site.cells]) {
       if (this.stopRequested) {
         this._discardFarmSite(site);
         return { ok: false, error: 'farm preparation cancelled' };
       }
       await new Promise((resolve) => setImmediate(resolve));
       const above = this._block({ x: cell.x, y: cell.y + 1, z: cell.z });
-      if (above && !['air', 'cave_air'].includes(above.name) && this._isReplaceable(above)) {
-        await this.bot.goTo({ x: cell.x, y: cell.y + 1, z: cell.z }, { range: 4 });
-        await this.bot.digBlock({ x: cell.x, y: cell.y + 1, z: cell.z });
+      if (!above || ['air', 'cave_air'].includes(above.name) || !this._isReplaceable(above)) continue;
+      await this.bot.goTo({ x: cell.x, y: cell.y + 1, z: cell.z }, { range: 4 });
+      const dig = await this.bot.digBlock({ x: cell.x, y: cell.y + 1, z: cell.z });
+      // Do not trust the adapter's `ok`: a failed or unverified clearance would
+      // leave a plant standing in a cell the plot is about to plant into.
+      const after = this._block({ x: cell.x, y: cell.y + 1, z: cell.z });
+      const cleared = Boolean(dig) && dig.ok !== false
+        && (!after || ['air', 'cave_air'].includes(String(after.name).replace(/^minecraft:/, '')));
+      if (!cleared) blockedCells.add(keyOf(cell));
+    }
+    if (blockedCells.size) {
+      // Grow on the cells that are genuinely free rather than reserving and
+      // watering a plot that still has vegetation standing in it.
+      site.cells = site.cells.filter((cell) => !blockedCells.has(keyOf(cell)));
+      if (!site.cells.length) {
+        this._discardFarmSite(site);
+        return { ok: false, error: `could not clear the vegetation above ${blockedCells.size} farm cell(s)` };
       }
     }
 

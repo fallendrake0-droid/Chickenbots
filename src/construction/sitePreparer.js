@@ -173,10 +173,11 @@ class SitePreparer {
           const dig = await bot.digBlock(pos);
           actions++;
           if (dig.ok) {
-            this.stats.cleared++;
+            // Counted only once the world agrees: an adapter that reports `ok`
+            // without removing the block must not inflate the cleared total.
             const after = this._blockAt(pos);
             if (after && after.name !== 'air') { results.push({ ok: false, action: 'clear', pos, error: 'block still present' }); this.stats.failed++; }
-            else results.push({ ok: true, action: 'clear', pos, bot: bot.name, block: block.name, drops: dig.drops });
+            else { this.stats.cleared++; results.push({ ok: true, action: 'clear', pos, bot: bot.name, block: block.name, drops: dig.drops }); }
           } else {
             results.push({ ok: false, action: 'clear', pos, bot: bot.name, error: dig.error });
             this.stats.failed++;
@@ -232,9 +233,10 @@ class SitePreparer {
           const dig = await bot.digBlock(pos);
           actions++;
           if (dig.ok) {
-            this.stats.excavated++;
             const after = this._blockAt(pos);
-            const ok = after && ['air', 'cave_air'].includes(after.name);
+            const ok = Boolean(after) && ['air', 'cave_air'].includes(after.name);
+            if (ok) this.stats.excavated++;
+            else this.stats.failed++;
             results.push({ ok, action: 'excavate', pos, bot: bot.name, block: block.name, drops: dig.drops, error: ok ? undefined : 'block still present' });
           } else {
             results.push({ ok: false, action: 'excavate', pos, bot: bot.name, error: dig.error });
@@ -311,13 +313,11 @@ class SitePreparer {
             const dig = await bot.digBlock(pos);
             actions++;
             if (dig.ok) {
-              cut++;
-              this.stats.levelled++;
-              consecutiveFailures = 0;
               const after = this._blockAt(pos);
-              const removed = after && after.name === 'air';
+              const removed = Boolean(after) && after.name === 'air';
+              if (removed) { cut++; this.stats.levelled++; consecutiveFailures = 0; }
+              else this.stats.failed++;
               results.push({ ok: removed, action: 'cut', pos, bot: bot.name, block: block.name, error: removed ? undefined : 'cut block still present' });
-              if (!removed) this.stats.failed++;
             } else {
               results.push({ ok: false, action: 'cut', pos, bot: bot.name, error: dig.error });
               this.stats.failed++;
