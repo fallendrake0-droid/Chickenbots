@@ -850,7 +850,7 @@ tests and unit coverage, not proven on a live server.
 ## Round 79 — verified clearing and truthful site statistics
 
 **Starting head:** `b5c1890`
-**Version:** `6.2.0` (post-release hardening; no version claim changed)
+**Version:** `6.3.0` (release that carries these fixes)
 **Evidence boundary:** unit tests, MockWorld and a simulated five-bot dashboard
 run. No live Paper/Aternos server and no real plugin adapter were available.
 

@@ -4,6 +4,49 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [6.3.0] — 2026-11-22
+
+**Bug-fix release.** Baseline `6.2.0` (which itself stays on the `6.2.0` entry
+below). This release ships the verified-completion hardening rounds: an action
+only counts as done when the world agrees. No public contract changes — every
+Express route, CLI command, result code, dashboard control and configuration key
+behaves exactly as in `6.2.0`.
+
+### Fixed
+
+- Mining counts a dig only when the target block is actually gone. An adapter
+  that answers `digBlock({ok:true})` without removing the block now returns
+  `DIG_UNVERIFIED`; `mineOre()`, `mineBlocks()`, `branchMine()` and
+  `_digStairStep()` no longer increment mined counts, record ore deposits or
+  satisfy quotas for a block that is still in the world.
+- A cancellation observed during the safe-shaft fallback no longer falls
+  through into an internal branch mine. `branchMine()` still clears the stop
+  latch for a new operator command, but the internal fallback is guarded by the
+  current cancellation state.
+- The survival-base phase verifies its vegetation clearing. A failed dig, or one
+  that left the plant standing, is reported per cell (`could not clear …`,
+  `… is still present after the dig`) instead of collapsing into a blanket "not
+  placed" later.
+- Farm preparation verifies the vegetation above every plot cell, drops only the
+  cells it could not clear, and refuses the plot with a coded error when none
+  are clear.
+- Site preparation statistics are truthful: `cleared`, `excavated` and
+  `levelled` are raised only after the world confirms the removal, and an
+  unconfirmed dig counts as a failure.
+
+### Tests
+
+`tests/mining-scan.test.js` (22) and `tests/verified-completion.test.js` (5)
+cover the new behaviour; every new regression was confirmed to fail on the
+previous build. Full suite: **799/799**.
+
+### Compatibility
+
+No route, command, parameter, result shape, status code or dashboard control
+changed. The only new result value is the existing mining error code
+`DIG_UNVERIFIED` (an addition inside the established `{ok, code, error}`
+convention).
+
 ## [6.2.0] — 2026-11-22
 
 **Bug-fix release.** Baseline `6.1.0` (tag `v6.1.0` stays on `9bc9d02`). This

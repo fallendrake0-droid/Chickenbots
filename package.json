@@ -1,7 +1,7 @@
 {
   "name": "chickenbots",
-  "version": "6.2.0",
-  "description": "Chickenbots V6.2 - event-loop responsiveness bug-fix release for five-bot mining: cooperative bounded scans, verified execution and preserved V6.1 combat, construction and survival behaviour",
+  "version": "6.3.0",
+  "description": "Chickenbots V6.3 - verified-completion bug-fix release for five-bot fleet: cooperative bounded mining scans, world-confirmed digs and placements, truthful site totals, and preserved V6.1 combat, construction and survival behaviour",
   "type": "commonjs",
   "main": "src/index.js",
   "engines": {
