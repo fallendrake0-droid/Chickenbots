@@ -510,7 +510,7 @@ class TeamRuntime {
 
   /**
    * Resolve (and cache) the server version before opening any login sockets.
-   * Aternos answers status pings with protocol -1 while the instance is asleep,
+   * A booting host answers status pings with protocol -1 while the instance is asleep,
    * so wait for a real version instead of letting every bot fail in turn.
    */
   async _ensureServerVersion() {
@@ -591,7 +591,7 @@ class TeamRuntime {
   }
 
   /**
-   * Aternos throttles multiple logins from one IP. Serialize attempts and keep
+   * Public hosts commonly throttle multiple logins from one IP. Serialize attempts and keep
    * a fleet-wide cooldown after a throttle instead of firing all ten sockets
    * into the limiter at once.
    */
@@ -695,7 +695,7 @@ class TeamRuntime {
       }
       attempt++;
       this.retryMeta.set(bot.name, { attempt, nextRetryAt: null, lastError: null, since: Date.now() });
-      // Aternos throttles an immediate rejoin after a real session ends. Wait
+      // A host may throttle an immediate rejoin after a real session ends. Wait
       // behind the hold-down *before* taking the join slot, so the server never
       // sees the rejected attempt and a waiting bot does not block the queue.
       const rejoinWait = Math.max(0, Number(bot.lastSessionEndedAt || 0) + config.server.rejoinDelayMs - Date.now());
@@ -1457,7 +1457,7 @@ class TeamRuntime {
    * disconnect is respected until an explicit reconnect clears that intent.
    */
   async _recoverDisconnected() {
-    // Aternos can be asleep when the runtime starts. The version probe is the
+    // The instance can be asleep when the runtime starts. The version probe is the
     // only thing allowed to touch the server until it resolves; starting ten
     // retry loops here burned join slots on VERSION_UNRESOLVED and delayed the
     // first real login by tens of seconds.
@@ -1573,7 +1573,7 @@ class TeamRuntime {
     }
     delete this.connectionErrors[name];
     // Queue the reconnect instead of blocking the HTTP request for the
-    // Aternos hold-down. _startConnection owns the hold-down, join queue and
+    // Rejoin hold-down. _startConnection owns the hold-down, join queue and
     // retries, so the dashboard response returns immediately with the truth.
     this._startConnection(bot);
     const retryAt = Math.max(Date.now(), Number(bot.lastSessionEndedAt || 0) + config.server.rejoinDelayMs);

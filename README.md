@@ -12,7 +12,7 @@ runtime; the optional AI hook exists as a disabled flag.
 
 ```
 roster (fixed):  Bobthechicken
-server:          BGC1-d99X.aternos.me:25565   (MC_VERSION=auto, ViaVersion/ViaBackwards friendly)
+server:          chungismp.swiftservers.org:25565   (MC_VERSION=auto, ViaVersion/ViaBackwards friendly)
 dashboard:       http://127.0.0.1:3000      (loopback by default; preview opts into 0.0.0.0)
 ```
 
@@ -20,7 +20,7 @@ dashboard:       http://127.0.0.1:3000      (loopback by default; preview opts i
 > exercised by the test suite against a deterministic `MockWorld`/`MockBot` implementation of the
 > same adapter contract used by the live `RealBot` (Mineflayer). The live connection path
 > (connect → authenticate → spawn gate, pathfinding, digging, placing, containers, combat) is
-> implemented but has **not** been validated against the Aternos server from this repository's
+> implemented but has **not** been validated against the live SwiftServers server from this repository's
 > test environment. Treat first live deployment as commissioning, not as a guaranteed outcome.
 
 ---
@@ -504,11 +504,11 @@ All values can be set in `.env` or the environment. Defaults matter and are pres
 
 | variable | default | meaning |
 | --- | --- | --- |
-| `MC_HOST` | `BGC1-d99X.aternos.me` | server address |
-| `MC_PORT` | `25565` | server port (Aternos shows the real one in its panel; override if different) |
-| `MC_VERSION` | `auto` | protocol negotiation; Aternos ViaVersion handles the rest |
+| `MC_HOST` | `chungismp.swiftservers.org` | server address |
+| `MC_PORT` | `25565` | server port (a host panel may show a different one; override if it differs) |
+| `MC_VERSION` | `auto` | protocol negotiation; the server's ViaVersion handles the rest |
 | `MC_VERSION_PROBE_TIMEOUT_MS` | `8000` | validated status-ping timeout before opening login sockets |
-| `MC_SERVER_START_DELAY_MS` | `30000` | wait between probes while Aternos reports offline/starting (`protocol -1`) |
+| `MC_SERVER_START_DELAY_MS` | `30000` | wait between probes while the server reports offline/starting (`protocol -1`) |
 | `MC_VERSION_RETRY_MS` | `60000` | wait before retrying an unsupported or invalid explicit version |
 | `MC_AUTH` | `offline` | Mineflayer connection auth: `offline` or `microsoft`. This is not plugin authentication. |
 | `MC_JOIN_INTERVAL_MS` / `MC_JOIN_JITTER_MS` | `2000` / `750` | positive, jittered gap between login sockets. A five-bot burst is not the default; a real server throttle still opens a bounded fleet-wide pause. |
@@ -949,15 +949,15 @@ commissioning.
 
 ## Limitations / next commissioning step
 
-* Live server behaviour depends on the actual Aternos plugins, ViewDistance, pathfinding and
+* Live server behaviour depends on the actual server plugins, ViewDistance, pathfinding and
   latency; the runtime surfaces connection errors and refuses autonomy until every roster bot is ready.
-  Bots are spaced by `MC_CONNECT_STAGGER_MS` and `MC_JOIN_INTERVAL_MS` (positive by default, with jitter). If Paper/Aternos applies a
+  Bots are spaced by `MC_CONNECT_STAGGER_MS` and `MC_JOIN_INTERVAL_MS` (positive by default, with jitter). If the host applies a
   per-IP join throttle, that throttle or a socket that never reaches spawn pauses **every** join. All failures in the same
   outage are one strike, so four bots timing out do not turn a 90s pause into 10 minutes; a bot that
   becomes ready closes the episode and clears the pause, and only a separate later outage escalates
   the bounded, jittered backoff. Only one live runtime may run per checkout: a PID lock
   (`data/runtime/live.pid`, shared by the dashboard and the CLI) refuses a second instance, because
-  duplicate logins make Aternos close the first socket as an uninformative `EPIPE`/`ECONNRESET`. If startup reports the lock is held, run
+  duplicate logins make the server close the first socket as an uninformative `EPIPE`/`ECONNRESET`. If startup reports the lock is held, run
   `cat data/runtime/live.pid` and `ps -p <pid> -o pid,etime,cmd`; connect to that instance's
   dashboard (default `http://127.0.0.1:3000`) or stop it with `kill <pid>`. The lock is removed on a
   clean exit; delete `data/runtime/live.pid` only after confirming that no such process exists.
@@ -1011,7 +1011,7 @@ commissioning.
   inbound/outbound packet name, pending socket bytes and the last valid state, and
   `/api/diagnostics/export` downloads a redacted state + log bundle for support.
   With `MC_VERSION=auto`, Chickenbots validates the server status ping once before opening any login
-  socket. A sleeping/starting Aternos instance commonly reports protocol `-1`; the runtime waits for a
+  socket. A sleeping/starting instance commonly reports protocol `-1`; the runtime waits for a
   real version instead of sending five bots into mineflayer's autoVersion crash path. While the probe
   is unresolved the reconnect supervisor does not start login sockets, so a sleeping server is not
   charged as ten bot connection attempts or retry backoff.

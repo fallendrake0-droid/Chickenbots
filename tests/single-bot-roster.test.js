@@ -31,7 +31,7 @@ test('the shipped roster is exactly one frozen account', () => {
   assert.deepEqual(BOT_NAMES, ['Bobthechicken']);
   assert.deepEqual(config.team.names, ['Bobthechicken']);
   assert.ok(Object.isFrozen(BOT_NAMES));
-  assert.equal(config.server.host, 'BGC1-d99X.aternos.me');
+  assert.equal(config.server.host, 'chungismp.swiftservers.org');
   assert.equal(config.server.port, 25565);
 });
 

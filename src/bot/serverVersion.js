@@ -4,7 +4,7 @@
  * Resolve the Minecraft version before any bot opens a login socket.
  *
  * minecraft-protocol's `autoVersion` path pings the server and immediately
- * dereferences `versions[0]`. When Aternos is asleep/starting it can answer the
+ * dereferences `versions[0]`. When the instance is asleep/starting it can answer the
  * status ping with protocol -1 (or no version block at all), which produces the
  * misleading `Unsupported protocol version '-1'` error followed by a
  * `Cannot read properties of undefined (reading 'minecraftVersion')` crash.

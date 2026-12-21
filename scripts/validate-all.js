@@ -41,7 +41,7 @@ function consistency() {
     process.stdout.write(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}\n`);
   };
   check('roster matches the configured bot list', () => ({ ok: JSON.stringify(config.team.names) === JSON.stringify(BOT_NAMES) && BOT_NAMES.length >= 1, detail: config.team.names.join(', ') }));
-  check('default server preserved', () => ({ ok: config.server.host === 'BGC1-d99X.aternos.me' && config.server.port === 25565 && config.server.version === 'auto', detail: `${config.server.host}:${config.server.port}` }));
+  check('default server preserved', () => ({ ok: config.server.host === 'chungismp.swiftservers.org' && config.server.port === 25565 && config.server.version === 'auto', detail: `${config.server.host}:${config.server.port}` }));
   check('release version agrees across package, README, changelog and notes', () => {
     const pkg = require('../package.json');
     const lock = require('../package-lock.json');

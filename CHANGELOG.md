@@ -44,6 +44,12 @@ off by default and is armed with `trade on`.
 - **The bot is `Bobthechicken`.** `BOT_NAMES` (and every gate that publishes
   it: `.env.example`, auth profile example, README, deploy check, dashboard)
   reports `Bobthechicken` instead of `________`.
+- **Server target.** `MC_HOST` defaults to `chungismp.swiftservers.org` on port
+  `25565` (`MC_VERSION=auto`), replacing the Aternos host. `.env.example`, the
+  README, the compatibility matrix, the configuration self-check and the deploy
+  check assert the new default. The join spacing, version probe and rejoin
+  hold-down are unchanged: they are generic to public hosts, not Aternos
+  specific.
 - **Roster names are case sensitive but operator-friendly.** Command targets
   and controller names resolve an exact roster match first, then a
   case-insensitive one, so `players follow Alex bobthechicken` still reaches a
@@ -58,8 +64,8 @@ off by default and is armed with `trade on`.
 
 `npm test` 813/813, `npm run lint` clean, `npm run validate` PASSED,
 `npm run deploy:check` and `npm run commands:audit` green with 50 commands and
-38 navigation pages. The live connection path was not exercised against the
-Aternos server; the loop is verified against the same adapter contract in
+38 navigation pages. The live connection path was not exercised against
+`chungismp.swiftservers.org`; the loop is verified against the same adapter contract in
 `tests/auto-trading.test.js`.
 
 ## [6.4.0] — 2026-11-22

@@ -148,16 +148,16 @@ const config = {
     logs: path.join(ROOT, 'logs')
   },
   server: {
-    host: env('MC_HOST', 'BGC1-d99X.aternos.me'),
+    host: env('MC_HOST', 'chungismp.swiftservers.org'),
     port: envInt('MC_PORT', 25565),
     version: env('MC_VERSION', 'auto'),
     // Resolve 'auto' with a validated status ping before any login socket is
-    // opened. A sleeping Aternos server can report protocol -1; retrying that
+    // opened. A sleeping or still-booting server can report protocol -1;
     // through minecraft-protocol's autoVersion path only produces noise.
     versionProbeTimeoutMs: envInt('MC_VERSION_PROBE_TIMEOUT_MS', 8000),
     serverStartDelayMs: envInt('MC_SERVER_START_DELAY_MS', 30000),
     versionRetryDelayMs: envInt('MC_VERSION_RETRY_MS', 60000),
-    // Aternos servers with ViaVersion/ViaBackwards accept the version the
+    // SwiftServers' Paper server with ViaVersion/ViaBackwards accepts the version the
     // installed mineflayer/minecraft-protocol pair supports. 'auto' pings the
     // server and negotiates, which is the safe default.
     auth: env('MC_AUTH', 'offline'),
@@ -199,7 +199,7 @@ const config = {
     // 'end'. Mark a connected bot as stale when no packet arrives for this
     // long, so the dashboard never reports a dead socket as online. The vanilla
     // server sends keep-alives every ~15-20s. 45s is three missed keep-alives:
-    // long enough for a lagging Aternos tick, short enough to reconnect before
+    // long enough for a lagging server tick, short enough to reconnect before
     // the dashboard spends a minute showing a dead session as online.
     staleAfterMs: envInt('MC_STALE_AFTER_MS', 45000),
     // Hold a rejoin briefly after a real session ends. Ten simultaneous

@@ -29,7 +29,7 @@ function flatBot(name = 'Bobthechicken', inventory = {}, y = 64) {
 test('configuration preserves the single-bot roster, server defaults and safety switches', () => {
   assert.deepEqual(config.team.names, ['Bobthechicken']);
   assert.deepEqual(BOT_NAMES, config.team.names);
-  assert.equal(config.server.host, 'BGC1-d99X.aternos.me');
+  assert.equal(config.server.host, 'chungismp.swiftservers.org');
   assert.equal(config.server.port, 25565);
   assert.equal(config.server.version, 'auto');
   assert.ok(config.server.joinIntervalMs > 0, 'joins must be spaced, never a ten-bot burst');

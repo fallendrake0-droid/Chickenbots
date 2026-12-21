@@ -4,9 +4,8 @@
 `UNTESTED` = no server available; `NOT_IMPLEMENTED` = no transport/adapter.
 
 A row is never marked PASS-LIVE in this report. The sandbox cannot reach the
-configured server (`BGC1-d99X.aternos.me:25565`); this matrix was compiled
-against the earlier `EmpiSMP.aternos.me:32990` target and is unchanged by the
-V6.4 host move.
+configured server (`chungismp.swiftservers.org:25565`); this matrix was compiled
+against earlier Aternos targets and is unchanged by the V6.5 host move.
 
 | Target | Connection path | Evidence | Status | Limitations |
 |---|---|---|---|---|

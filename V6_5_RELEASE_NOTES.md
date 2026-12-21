@@ -69,6 +69,15 @@ fix the setup — stand a fisherman near the bot, put a chest within 16 blocks.
 | `trading.maxTradesPerCycle` | `MC_TRADE_MAX_PER_CYCLE` | `16` |
 | `trading.maxStringCommandsPerCycle` | `MC_TRADE_MAX_STRING_COMMANDS` | `4` |
 
+## The server
+
+`MC_HOST` now defaults to **`chungismp.swiftservers.org`** on port `25565`
+(`MC_VERSION=auto`), replacing the Aternos host. Everything else about joining
+is unchanged and deliberately generic: a validated status ping before any login
+socket, jittered spacing between joins, and a bounded rejoin hold-down when the
+host throttles. Override `MC_HOST`/`MC_PORT` in `.env` if the panel gives you a
+different port.
+
 ## The roster
 
 `BOT_NAMES` is the single frozen account **`Bobthechicken`**. The four other
@@ -83,7 +92,7 @@ case-insensitive match, so `trade on bobthechicken` reaches `Bobthechicken`.
 `npm run deploy:check` green · `npm run commands:audit` 0 failures over 50
 commands and 38 dashboard pages.
 
-The live Aternos server path was not exercised. The loop is verified against the
+The live `chungismp.swiftservers.org` path was not exercised. The loop is verified against the
 same adapter contract that `RealBot` (mineflayer) implements, including
 `openVillager()`, in `tests/auto-trading.test.js`. Before relying on it, check
 that the server's `/strings` plugin grants string and that a fisherman trades

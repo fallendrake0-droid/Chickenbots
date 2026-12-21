@@ -1,7 +1,7 @@
 {
   "name": "chickenbots",
   "version": "6.5.0",
-  "description": "Chickenbots V6.5 - single-bot release: one configured account on BGC1-d99X.aternos.me, an explicit fleet-roster seam so multi-bot cooperation stays testable, and a goal-stance navigation fix that refuses a destination with no standable cell instead of burning the plan budget",
+  "description": "Chickenbots V6.5 - single-bot release: one configured account on chungismp.swiftservers.org, an explicit fleet-roster seam so multi-bot cooperation stays testable, and a goal-stance navigation fix that refuses a destination with no standable cell instead of burning the plan budget",
   "type": "commonjs",
   "main": "src/index.js",
   "engines": {
