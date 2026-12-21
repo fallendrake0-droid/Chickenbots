@@ -512,6 +512,11 @@ class MockBot extends BotAdapter {
     if (!planTarget && !candidateStances.length) {
       return {
         ok: false, noPath: true,
+        // The coordinate itself has no legal stance (a trunk inside a canopy,
+        // a block inside a wall). Report that as its own code so callers do not
+        // mistake it for a blocked route or a planning timeout.
+        code: 'NO_STANDABLE_GOAL',
+        planReason: 'goal-not-standable',
         error: `no standable stance near ${goal.x},${goal.y},${goal.z}`,
         position: { ...this.position }
       };
@@ -682,13 +687,16 @@ class MockBot extends BotAdapter {
         // report it as a planning timeout so the operator knows to retry or
         // raise the budget instead of looking for a wall that is not there.
         const exhausted = planned.reason === 'time-budget';
+        const notStance = planned.reason === 'goal-not-standable';
         return {
           ok: false, noPath: true,
-          code: exhausted ? 'PATH_PLAN_TIMEOUT' : undefined,
+          code: exhausted ? 'PATH_PLAN_TIMEOUT' : (notStance ? 'NO_STANDABLE_GOAL' : undefined),
           planReason: planned.reason,
           error: exhausted
             ? `route planning exhausted its budget from ${Math.floor(cursor.x)},${Math.floor(cursor.y)},${Math.floor(cursor.z)} to ${waypoint.x},${waypoint.y},${waypoint.z}`
-            : `no path from ${Math.floor(cursor.x)},${Math.floor(cursor.y)},${Math.floor(cursor.z)} to ${waypoint.x},${waypoint.y},${waypoint.z}: ${planned.reason}`,
+            : notStance
+              ? `no standable stance at ${waypoint.x},${waypoint.y},${waypoint.z}; the destination is inside terrain`
+              : `no path from ${Math.floor(cursor.x)},${Math.floor(cursor.y)},${Math.floor(cursor.z)} to ${waypoint.x},${waypoint.y},${waypoint.z}: ${planned.reason}`,
           route, plan: planned, position: { ...this.position }
         };
       }

@@ -61,7 +61,15 @@ function shouldPauseAuthRetry(result) {
 }
 
 class TeamRuntime {
-  constructor({ simulate = config.sim.enabled, connect = true, dashboard = true, port = config.dashboard.port, host = config.dashboard.host, logger = null, autoPlan = config.autonomy.autoPlan, resolveVersion = resolveServerVersion, now = Date.now, monoNow = monotonicMs, random = Math.random, createDashboard: dashboardFactory = createDashboard, commandCancelGraceMs = 3000 } = {}) {
+  constructor({ simulate = config.sim.enabled, connect = true, dashboard = true, port = config.dashboard.port, host = config.dashboard.host, logger = null, autoPlan = config.autonomy.autoPlan, resolveVersion = resolveServerVersion, now = Date.now, monoNow = monotonicMs, random = Math.random, createDashboard: dashboardFactory = createDashboard, commandCancelGraceMs = 3000, botNames = null } = {}) {
+    // The shipped roster is the configured single-account list. Tests and
+    // operators can hand in an explicit roster to exercise the multi-bot
+    // coordinator without changing the shipped configuration.
+    const roster = botNames === null ? BOT_NAMES : botNames;
+    if (!Array.isArray(roster) || roster.length === 0 || roster.some((name) => typeof name !== 'string' || !name)) {
+      throw new Error('botNames must be a non-empty list of bot names');
+    }
+    this.roster = Object.freeze([...roster]);
     this.simulate = Boolean(simulate);
     this.shouldConnect = connect;
     this.wantDashboard = dashboard;
@@ -75,13 +83,13 @@ class TeamRuntime {
     this.monoNow = typeof monoNow === 'function' ? monoNow : monotonicMs;
     this.random = typeof random === 'function' ? random : Math.random;
     this.board = new TaskBoard({ claimTtlMs: config.team.claimTtlMs, lockTtlMs: config.team.lockTtlMs, now: this.now });
-    this.memory = new TeamMemory({ maxObservations: config.team.maxObservations, defaultTtlMs: config.team.observationTtlMs, now: this.now });
+    this.memory = new TeamMemory({ maxObservations: config.team.maxObservations, defaultTtlMs: config.team.observationTtlMs, now: this.now, botNames: this.roster });
     this.ledger = new ResourceLedger({ reserves: config.reserves, now: this.now });
     this.comms = new TeamComms();
     const existingCommsRecent = typeof this.comms.recent === 'function';
     if (!existingCommsRecent && Array.isArray(this.comms.history)) this.comms.recent = (limit = 20) => this.comms.history.slice(-limit);
     this.coordinator = new TeamCoordinator({
-      botNames: BOT_NAMES, memory: this.memory, board: this.board, ledger: this.ledger, comms: this.comms,
+      botNames: this.roster, memory: this.memory, board: this.board, ledger: this.ledger, comms: this.comms,
       logger: this.logger, now: this.now, autoPlan
     });
     this.excavation = new ExcavationManager({ coordinator: this.coordinator, logger: this.logger, now: this.now });
@@ -179,7 +187,7 @@ class TeamRuntime {
   }
 
   get allBotsReady() {
-    if (this.bots.size !== BOT_NAMES.length) return false;
+    if (this.bots.size !== this.roster.length) return false;
     // Same verdict the dashboard renders: spawned, authenticated and free of
     // pending manual auth. `online` alone is intentionally not enough — an
     // online-but-not-ready bot must not arm gameplay autonomy.
@@ -213,8 +221,8 @@ class TeamRuntime {
   async init() {
     if (this.simulate) {
       this.world = new MockWorld({ seed: config.sim.seed });
-      for (let i = 0; i < BOT_NAMES.length; i++) {
-        const name = BOT_NAMES[i];
+      for (let i = 0; i < this.roster.length; i++) {
+        const name = this.roster[i];
         const surface = this.world.surfaceY(-2 + i, 2);
         const bot = new MockBot({ name, world: this.world, inventory: { ...STARTER_KIT }, position: { x: -2 + i, y: surface + 1, z: 2 }, logger: this.logger });
         this.bots.set(name, bot);
@@ -229,9 +237,10 @@ class TeamRuntime {
       this.homeSource = 'spawn';
       this.homeAnchored = true;
     } else {
-      for (const name of BOT_NAMES) {
+      for (const name of this.roster) {
         const bot = new RealBot({
           name,
+          roster: this.roster,
           logger: this.logger,
           authProfile: config.server.authProfile,
           credentials: config.server.credentials ? config.server.credentials[name] : null,
@@ -244,7 +253,7 @@ class TeamRuntime {
       this.home = { x: 0, y: 64, z: 0 };
     }
     this.excavation.attachBot && [...this.bots.values()].forEach((bot) => this.excavation.attachBot(bot.name, bot));
-    this.players = new PlayerRegistry();
+    this.players = new PlayerRegistry({ botNames: this.roster });
     this.actions = new ActionRegistry({
       memory: this.memory, taskBoard: this.board, ledger: this.ledger, team: this.coordinator,
       home: this.home, library: this.library, logger: this.logger, builders: this.builders,
@@ -545,7 +554,7 @@ class TeamRuntime {
 
   async _connectAll() {
     if (!this.simulate && !(await this._ensureServerVersion())) return;
-    const names = BOT_NAMES.filter((name) => this.bots.has(name));
+    const names = this.roster.filter((name) => this.bots.has(name));
     for (let index = 0; index < names.length; index++) {
       if (this.shutdownRequested) return;
       const name = names[index];
@@ -1443,7 +1452,7 @@ class TeamRuntime {
     // first real login by tens of seconds.
     if (!this.simulate && !this.serverVersion) return;
     let started = 0;
-    for (const name of BOT_NAMES) {
+    for (const name of this.roster) {
       const bot = this.bots.get(name);
       if (!bot || this.intentionalDisconnects.has(name) || this.retryPausedBots.has(name) || this.reconnectTasks.has(name)) continue;
       const status = connectionStatus(bot);

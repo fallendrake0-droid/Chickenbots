@@ -110,6 +110,41 @@ function goalTest(pos, target, range) {
   return distance(pos, target) <= Number(range) + 1e-9;
 }
 
+/**
+ * Does any legal stance satisfy the goal test?
+ *
+ * Every A* node is a standable stance, so a goal coordinate that has no
+ * standable cell (a trunk inside a canopy, a block in a solid wall, a
+ * coordinate in mid-air with no floor) can never be reached. The search used
+ * to prove that the expensive way: expand the whole loaded envelope until the
+ * shared 700 ms plan budget ran out and report a timeout for what is really a
+ * bad coordinate. One bounded scan answers it in a handful of block reads.
+ *
+ * Unknown (unloaded) cells return `true`: "cannot prove it is bad" must not
+ * turn into a false failure while chunks are still arriving. Callers keep the
+ * existing DESTINATION_UNLOADED staging path for those.
+ */
+function goalStanceExists(scan, target, range, options) {
+  const r = Math.max(0, Number(range) || 0);
+  const readable = (pos) => {
+    const verdict = standableAt(scan, pos, options);
+    if (verdict.ok) return true;
+    return Boolean(verdict.unknown);
+  };
+  if (r <= 0) return readable(target);
+  const span = Math.ceil(r);
+  const limit = r * r + 1e-9;
+  for (let dy = -span; dy <= span; dy++) {
+    for (let dx = -span; dx <= span; dx++) {
+      for (let dz = -span; dz <= span; dz++) {
+        if (dx * dx + dy * dy + dz * dz > limit) continue;
+        if (readable({ x: target.x + dx, y: target.y + dy, z: target.z + dz })) return true;
+      }
+    }
+  }
+  return false;
+}
+
 function clearAt(reader, pos, options) {
   const verdict = standableAt(reader, pos, options);
   if (!verdict.ok) return null;
@@ -356,6 +391,17 @@ class PlanSession {
     }
     if (goalTest(start, target, range)) {
       return this._finish({ ok: true, path: [], reason: 'already-there', expanded: 0, visited: 1, cost: 0, start, goal: startVerdict.position });
+    }
+    // Fail in O(range^3) reads instead of spending the whole shared plan budget
+    // proving that no stance in the goal area exists. The distinct reason and
+    // code let callers tell "this coordinate is not a stance" apart from a
+    // genuine timeout or a blocked route.
+    if (!goalStanceExists(scan, target, range, options)) {
+      return this._finish({
+        ok: false, path: [], reason: 'goal-not-standable', code: 'NO_STANDABLE_GOAL',
+        expanded: 0, visited: 1, cost: Infinity, start, target,
+        closest: start, closestDistance: Number(distance(start, target).toFixed(3))
+      });
     }
     // A target inside a sealed room must fail quickly. Without a local search
     // envelope A* expands the entire loaded neighbourhood before admitting

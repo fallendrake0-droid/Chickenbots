@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');
 
-const { createRuntime } = require('../src/runtime');
+const { createRuntime, FLEET_NAMES } = require('./support/fleet');
 const { statusSnapshot } = require('../src/runtimeState');
 const { connectionStatus } = require('../src/bot/status');
 const { createDashboard } = require('../src/dashboard/server');

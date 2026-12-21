@@ -54,13 +54,12 @@ async function main() {
     return `Node ${process.versions.node}`;
   });
 
-  check('roster is the fixed five usernames', () => {
+  check('roster is the single configured username', () => {
     const { config, BOT_NAMES } = requireLocal('src/config.js');
-    const expected = ['________', '10101000', '01010100', '11001100', '00110000'];
-    assert(BOT_NAMES.length === 5, `roster has ${BOT_NAMES.length} names`);
-    assert(expected.every((name, index) => BOT_NAMES[index] === name), 'roster order changed');
-    assert(config.team.names.every((name, index) => name === expected[index]), 'configured team names changed');
-    return expected.join(', ');
+    assert(BOT_NAMES.length === 1, `roster has ${BOT_NAMES.length} names`);
+    assert(BOT_NAMES[0] === '________', 'roster name changed');
+    assert(config.team.names.length === 1 && config.team.names[0] === BOT_NAMES[0], 'configured team names changed');
+    return BOT_NAMES.join(', ');
   });
 
   check('configuration validates without a committed credential', () => {
@@ -82,12 +81,12 @@ async function main() {
 
   check('server, PvP and AI defaults are safe', () => {
     const { config } = requireLocal('src/config.js');
-    assert(config.server.host === 'EmpiSMP.aternos.me', `unexpected host ${config.server.host}`);
-    assert(Number(config.server.port) === 32990, `unexpected port ${config.server.port}`);
+    assert(config.server.host === 'BGC1-d99X.aternos.me', `unexpected host ${config.server.host}`);
+    assert(Number(config.server.port) === 25565, `unexpected port ${config.server.port}`);
     assert(config.autonomy.pve === true, 'PvE must be enabled by default');
     assert(config.autonomy.pvp === true, 'PvP feature must be enabled by default; PvpPolicy still requires explicit targets');
     assert(config.autonomy.ai.enabled === false, 'AI hook must stay disabled');
-    return 'EmpiSMP.aternos.me:32990, PvE on, explicit-target PvP, AI off';
+    return 'BGC1-d99X.aternos.me:25565, PvE on, explicit-target PvP, AI off';
   });
 
   check('V5 construction modules are present', () => {
@@ -177,12 +176,17 @@ async function main() {
     return 'relative URLs only';
   });
 
-  check('package metadata is V6.3', () => {
+  check('package metadata matches the released version', () => {
     const pkg = JSON.parse(read('package.json'));
-    assert(/^6\.3\./.test(pkg.version), `version is ${pkg.version}`);
+    assert(/^\d+\.\d+\.\d+$/.test(pkg.version), `version is ${pkg.version}`);
     const minor = pkg.version.split('.').slice(0, 2).join('.');
     assert(read('README.md').startsWith(`# Chickenbots V${minor}`), 'README title does not match package version');
     assert(read('README.md').includes(`Current release: V${minor}`), 'README current release does not match');
+    // Bump-proof: the changelog must carry the exact released version, and the
+    // lockfile must agree, so a bump cannot land in one file only.
+    assert(read('CHANGELOG.md').includes(`## [${pkg.version}]`), `CHANGELOG has no ${pkg.version} entry`);
+    const lock = JSON.parse(read('package-lock.json'));
+    assert(lock.version === pkg.version, `lockfile version is ${lock.version}`);
     assert(Boolean(pkg.scripts['deploy:check']), 'deploy:check script missing');
     assert(Boolean(pkg.scripts['test:construction']), 'test:construction script missing');
     assert(Boolean(pkg.scripts['test:combat']), 'test:combat script missing');
@@ -215,13 +219,14 @@ async function main() {
       return `mode ${health.mode || 'unknown'}`;
     });
 
-    await probe('live state exposes five bots and construction state', async () => {
+    await probe('live state exposes the configured roster and construction state', async () => {
       const body = await getJson('/api/state');
+      const { BOT_NAMES } = requireLocal('src/config.js');
       assert(body.ok === true, 'state did not report ok');
-      assert(Array.isArray(body.state.bots) && body.state.bots.length === 5, `got ${body.state.bots?.length} bots`);
+      assert(Array.isArray(body.state.bots) && body.state.bots.length === BOT_NAMES.length, `got ${body.state.bots?.length} bots`);
       assert(body.state.construction, 'construction snapshot missing');
       assert(Array.isArray(body.state.construction.projects), 'construction projects missing');
-      assert(Array.isArray(body.state.combat) && body.state.combat.length === 5, 'combat state is missing');
+      assert(Array.isArray(body.state.combat) && body.state.combat.length === BOT_NAMES.length, 'combat state is missing');
       assert(body.state.combatTeam && Array.isArray(body.state.combatTeam.bots), 'team combat state is missing');
       return `${body.state.bots.length} bots, ${body.state.construction.projects.length} project(s), ${body.state.combat.length} combat controllers`;
     });

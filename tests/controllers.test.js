@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const http = require('http');
 const { EventEmitter } = require('events');
 
-const { createRuntime } = require('../src/runtime');
+const { createRuntime, FLEET_NAMES } = require('./support/fleet');
 const { statusSnapshot } = require('../src/runtimeState');
 const { createDashboard } = require('../src/dashboard/server');
 const { RealBot } = require('../src/bot/realBot');
@@ -46,7 +46,8 @@ test('runtime snapshot exposes every dashboard section with live values', async 
     assert.ok(snapshot.schematics.stats.count >= 1100);
     assert.equal(snapshot.diagnostics.config.pvp, true);
     assert.equal(snapshot.diagnostics.config.pve, true);
-    assert.deepEqual(snapshot.diagnostics.config.roster, [...config.team.names]);
+    // The dashboard reports the roster the runtime actually started with.
+    assert.deepEqual(snapshot.diagnostics.config.roster, [...FLEET_NAMES]);
   } finally {
     await runtime.shutdown('test');
   }
@@ -253,7 +254,7 @@ class FakeBot extends EventEmitter {
 
 test('RealBot refuses autonomy until login and spawn are both verified', async () => {
   const fake = new FakeBot();
-  const real = new RealBot({ name: '________', createBot: () => fake, connectTimeoutMs: 2000, loginPassword: '', registerPassword: '' });
+  const real = new RealBot({ roster: FLEET_NAMES, name: '________', createBot: () => fake, connectTimeoutMs: 2000, loginPassword: '', registerPassword: '' });
   assert.equal(real.ready, false);
   const pre = await real.digBlock({ x: 1, y: 64, z: 1 });
   assert.equal(pre.ok, false);
@@ -263,7 +264,7 @@ test('RealBot refuses autonomy until login and spawn are both verified', async (
   assert.equal(timeout.ok, false);
   assert.equal(real.ready, false);
 
-  const second = new RealBot({ name: '10101000', createBot: () => fake, connectTimeoutMs: 2000, loginPassword: '', registerPassword: '' });
+  const second = new RealBot({ roster: FLEET_NAMES, name: '10101000', createBot: () => fake, connectTimeoutMs: 2000, loginPassword: '', registerPassword: '' });
   const pending = second.connect({ timeoutMs: 2000 });
   fake.emit('login');
   fake.emit('spawn');
@@ -285,7 +286,7 @@ test('RealBot refuses autonomy until login and spawn are both verified', async (
   const noItem = await second.placeBlock({ x: 2, y: 64, z: 1 }, 'oak_planks');
   assert.equal(noItem.ok, false);
   assert.ok(noItem.error.includes('no oak_planks'));
-  assert.throws(() => new RealBot({ name: 'extraBot', createBot: () => fake }), /fixed team roster/);
+  assert.throws(() => new RealBot({ roster: FLEET_NAMES, name: 'extraBot', createBot: () => fake }), /fixed team roster/);
   await second.disconnect('test');
   assert.equal(second.ready, false);
 });

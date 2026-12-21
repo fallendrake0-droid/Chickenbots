@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createRuntime } = require('../src/runtime');
+const { createRuntime, FLEET_NAMES } = require('./support/fleet');
 const { RealBot } = require('../src/bot/realBot');
 const { connectionStatus } = require('../src/bot/status');
 const { config } = require('../src/config');
@@ -16,7 +16,7 @@ test('automatic /login and /register are never sent, even with credentials confi
     clearControlStates() {},
     quit() {}
   };
-  const real = new RealBot({ name: '________', createBot: () => fake, loginPassword: 'secret', registerPassword: 'secret', registerOnFirstJoin: true });
+  const real = new RealBot({ roster: FLEET_NAMES, name: '________', createBot: () => fake, loginPassword: 'secret', registerPassword: 'secret', registerOnFirstJoin: true });
   real.bot = fake;
   real.connected = true;
   real.spawned = true;
@@ -40,7 +40,7 @@ test('automatic /login and /register are never sent, even with credentials confi
 test('a server manual-auth prompt keeps the session online but blocks gameplay', async () => {
   const commands = [];
   const fake = { entity: {}, chat(line) { commands.push(line); }, clearControlStates() {}, quit() {} };
-  const real = new RealBot({ name: '10101000', createBot: () => fake, loginPassword: 'secret' });
+  const real = new RealBot({ roster: FLEET_NAMES, name: '10101000', createBot: () => fake, loginPassword: 'secret' });
   real.bot = fake;
   real.connected = true;
   real.spawned = true;
@@ -71,36 +71,36 @@ test('one command fans out the same real action to the whole fleet with per-bot 
   try {
     const status = await runtime.commands.execute('bot all status', { source: 'internal' });
     assert.equal(status.result.ok, true);
-    assert.equal(status.result.count, config.team.names.length);
-    assert.equal(status.result.bots.length, config.team.names.length);
-    assert.equal(status.result.online, config.team.names.length);
-    assert.equal(status.result.ready, config.team.names.length);
+    assert.equal(status.result.count, FLEET_NAMES.length);
+    assert.equal(status.result.bots.length, FLEET_NAMES.length);
+    assert.equal(status.result.online, FLEET_NAMES.length);
+    assert.equal(status.result.ready, FLEET_NAMES.length);
     assert.ok(status.result.results.every((row) => row.ok === true && row.online === true));
 
     const eat = await runtime.commands.execute('eat all', { source: 'internal' });
     assert.equal(eat.result.ok, true, JSON.stringify(eat.result).slice(0, 400));
-    assert.equal(eat.result.bots, config.team.names.length);
-    assert.equal(eat.result.completed, config.team.names.length);
-    assert.deepEqual(eat.result.results.map((row) => row.bot), config.team.names);
+    assert.equal(eat.result.bots, FLEET_NAMES.length);
+    assert.equal(eat.result.completed, FLEET_NAMES.length);
+    assert.deepEqual(eat.result.results.map((row) => row.bot), FLEET_NAMES);
 
     const home = await runtime.commands.execute('return home all', { source: 'internal' });
     assert.equal(home.result.ok, true, JSON.stringify(home.result).slice(0, 400));
-    assert.equal(home.result.completed, config.team.names.length);
+    assert.equal(home.result.completed, FLEET_NAMES.length);
 
     const inventory = await runtime.commands.execute('bot all inventory', { source: 'internal' });
-    assert.equal(inventory.result.completed, config.team.names.length, JSON.stringify(inventory.result).slice(0, 400));
+    assert.equal(inventory.result.completed, FLEET_NAMES.length, JSON.stringify(inventory.result).slice(0, 400));
     assert.ok(inventory.result.results.every((row) => row.inventory && row.inventory.capacity));
 
     const collect = await runtime.commands.execute('bot all collect', { source: 'internal' });
-    assert.equal(collect.result.completed, config.team.names.length, JSON.stringify(collect.result).slice(0, 400));
+    assert.equal(collect.result.completed, FLEET_NAMES.length, JSON.stringify(collect.result).slice(0, 400));
 
     const defend = await runtime.commands.execute('bot all defend', { source: 'internal' });
-    assert.equal(defend.result.bots, config.team.names.length, JSON.stringify(defend.result).slice(0, 400));
-    assert.equal(defend.result.results.length, config.team.names.length);
+    assert.equal(defend.result.bots, FLEET_NAMES.length, JSON.stringify(defend.result).slice(0, 400));
+    assert.equal(defend.result.results.length, FLEET_NAMES.length);
 
     const explore = await runtime.commands.execute('explore all 1', { source: 'internal' });
-    assert.equal(explore.result.bots, config.team.names.length, JSON.stringify(explore.result).slice(0, 400));
-    assert.equal(explore.result.results.length, config.team.names.length);
+    assert.equal(explore.result.bots, FLEET_NAMES.length, JSON.stringify(explore.result).slice(0, 400));
+    assert.equal(explore.result.results.length, FLEET_NAMES.length);
   } finally {
     await runtime.shutdown('test');
   }
@@ -117,8 +117,8 @@ test('a batch runs multiple fleet actions in order and reports every step', asyn
 
     const tasks = await runtime.commands.execute('task fleet CHOP_WOOD types=oak', { source: 'internal' });
     assert.equal(tasks.result.ok, true);
-    assert.equal(tasks.result.tasks, config.team.names.length);
-    assert.equal(tasks.result.assigned.filter((row) => row.ok).length, config.team.names.length);
+    assert.equal(tasks.result.tasks, FLEET_NAMES.length);
+    assert.equal(tasks.result.assigned.filter((row) => row.ok).length, FLEET_NAMES.length);
   } finally {
     await runtime.shutdown('test');
   }
@@ -139,7 +139,7 @@ test('a not-ready bot is skipped by fleet commands and cannot execute a direct g
     const fleet = await runtime.commands.execute('eat all', { source: 'internal' });
     assert.equal(fleet.result.ok, false);
     assert.equal(fleet.result.skipped, 1);
-    assert.equal(fleet.result.completed, config.team.names.length - 1);
+    assert.equal(fleet.result.completed, FLEET_NAMES.length - 1);
     assert.equal(fleet.result.results.find((row) => row.bot === '________').code, 'BOT_NOT_READY');
   } finally {
     await runtime.shutdown('test');
@@ -163,7 +163,7 @@ test('fleet mining removes real ore blocks and reports per-bot evidence', async 
 
     const mined = await runtime.commands.execute('bot all mine iron', { source: 'internal' });
     const result = mined.result;
-    const expected = Math.max(3, config.team.names.length - 2);
+    const expected = Math.max(3, FLEET_NAMES.length - 2);
     assert.ok(result.completed >= expected, JSON.stringify(result.results));
     assert.ok(result.results.filter((row) => row.ok && row.mined > 0).length >= expected);
     const removed = targets.filter((target) => runtime.world.blockNameAt(target.x, target.y, target.z) !== 'iron_ore');

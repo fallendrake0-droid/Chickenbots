@@ -280,7 +280,7 @@ test('a mounted boat keeps steering from the last-known position when the player
 });
 
 test('boat command reports live state and toggles the capability', async () => {
-  const { createRuntime } = require('../src/runtime');
+  const { createRuntime } = require('./support/fleet');
   const runtime = await createRuntime({ simulate: true, dashboard: false, connect: false });
   try {
     const status = await runtime.commands.execute('players boat status', { source: 'cli' });

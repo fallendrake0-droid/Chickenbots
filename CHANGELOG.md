@@ -4,6 +4,57 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [6.4.0] — 2026-11-22
+
+**Deployment release.** Baseline `6.3.0`. The shipped configuration now runs a
+single bot, the default server is the Aternos host, and a destination with no
+standable stance is refused immediately instead of consuming the shared plan
+budget. No public contract changes: every Express route, CLI command, result
+code, dashboard control and configuration key behaves as before, and every
+existing navigation code keeps its meaning.
+
+### Changed
+
+- **One bot.** `BOT_NAMES` is the single frozen account `________`. The other
+  four accounts are never created or connected, and every gate (deploy check,
+  validation, config self-check, README/credential consistency) asserts the
+  single-name roster. Fleet cooperation is still supported: `createRuntime()`
+  accepts an explicit `botNames` list and `RealBot` a matching `roster`, which
+  is how the test suite exercises focus fire, shared leases and rescue.
+- **Server target.** `MC_HOST` defaults to `BGC1-d99X.aternos.me` on port
+  `25565` (`MC_VERSION=auto`). `.env.example`, the README, the terminal banner
+  and the dashboard configuration view report the same values.
+- **Roster-aware services.** Team memory attribution, player-directory team
+  exclusion, player-target teammate refusal, PvP target validation, fleet
+  command fan-out, task fan-out, dashboard bot actions and the dashboard's
+  reported roster all read the runtime roster instead of a literal five-name
+  list, so a multi-bot deployment keeps the same safety rules.
+
+### Fixed
+
+- **Goal with no standable cell.** `PlanSession` now answers
+  `goal-not-standable` (`NO_STANDABLE_GOAL`) after one bounded stance scan,
+  with zero A* expansions, instead of expanding the loaded envelope until the
+  shared 700 ms plan budget ran out. Unloaded goal areas are still reported as
+  `DESTINATION_UNLOADED`, and existing codes (`PATH_NOT_FOUND`,
+  `PATH_PLAN_TIMEOUT`, `NO_STANDABLE_DESTINATION`, `ARRIVAL_UNVERIFIED`) keep
+  their meaning. The plan budget itself is unchanged.
+- **Navigation manager.** A `NO_STANDABLE_GOAL` answer is normalised with an
+  operator-readable message ("the target is inside terrain or foliage") and no
+  longer burns the retry ladder on a coordinate that no plan can make legal.
+- **Woodcutting.** When the cells beside a trunk are foliage, the controller
+  falls back to the nearest legal stance around the canopy and chops from there
+  instead of failing the tree.
+
+### Tests
+
+- New `tests/single-bot-roster.test.js` guards the shipped one-bot runtime end
+  to end (runtime, dashboard state, fleet command fan-out, `RealBot` guard).
+- New `tests/navigation-goal-stance.test.js` covers the planner fast-fail, the
+  manager code mapping and the woodcutting canopy fallback.
+- Multi-bot behaviour keeps its existing assertions; those tests now opt into
+  the explicit five-bot roster in `tests/support/fleet.js`.
+
 ## [6.3.0] — 2026-11-22
 
 **Bug-fix release.** Baseline `6.2.0` (which itself stays on the `6.2.0` entry

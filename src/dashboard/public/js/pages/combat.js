@@ -268,7 +268,7 @@ export const combatPage = {
     return `<div class="page">
       ${pageHeader({
         eyebrow: 'Combat operations', title: 'Combat overview',
-        description: 'PvE and explicit PvP state for the five-bot team. Health, food, weapons, totems, targets and events all come from the live combat controller.',
+        description: 'PvE and explicit PvP state for the configured team. Health, food, weapons, totems, targets and events all come from the live combat controller.',
         actions: `<a class="button" href="#/combat-team">${icon('users')} Team fight</a><a class="button button--primary" href="#/combat-targets">${icon('target')} Targets</a>`
       })}
       ${combatSummaryStrip()}

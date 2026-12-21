@@ -24,7 +24,7 @@ function parseArgs(argv) {
 }
 
 function usage() {
-  process.stdout.write(`Chickenbots V6.3
+  process.stdout.write(`Chickenbots V6.4
 
 Usage: node src/index.js [options]
 
@@ -116,7 +116,7 @@ async function main() {
     process.stdout.write(`  Simulation ready: ${state.bots.filter((b) => b.ready).length}/${BOT_NAMES.length} bots, home ${state.home.x},${state.home.y},${state.home.z}\n`);
     process.stdout.write('  Try: node src/cli.js --simulate\n\n');
   } else if (args.connect) {
-    process.stdout.write('  Autonomy is gated until all five bots connect, authenticate and spawn.\n');
+    process.stdout.write('  Autonomy is gated until every roster bot connects, authenticates and spawns.\n');
     process.stdout.write(`  Connection errors are shown on the dashboard diagnostics tab.\n\n`);
   }
   let shuttingDown = false;

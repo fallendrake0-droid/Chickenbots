@@ -1,10 +1,11 @@
 'use strict';
 
 const { Logger } = require('../logger');
-const { config, BOT_NAMES } = require('../config');
+const { config } = require('../config');
 const { findBlocks, isHostile, ACTION_SCAN_BUDGET_MS } = require('./common');
 const { inWorkZone, clampToWorkZone, outsideWorkZone, workZone } = require('../world/workZone');
 const { treeKey } = require('./reservations');
+const { standableCandidates } = require('../navigation/standability');
 const {
   LOG_TYPES, LOG_PATTERN, SAPLING_FOR, SAPLINGS, TYPE_ALIASES,
   speciesFor, isLog, isLeaves, definition, saplingFor, plantableFor,
@@ -50,7 +51,7 @@ function zeroCounters() {
  * world confirms each log was removed.
  */
 class WoodcuttingController {
-  constructor({ bot, memory = null, ledger = null, logger = null, reserveTarget = 64, home = null, index = 0, reservations = null, inventory = null, version = null } = {}) {
+  constructor({ bot, memory = null, ledger = null, logger = null, reserveTarget = 64, home = null, index = 0, rosterSize = null, reservations = null, inventory = null, version = null } = {}) {
     if (!bot) throw new Error('WoodcuttingController requires a bot');
     this.bot = bot;
     this.memory = memory;
@@ -59,6 +60,9 @@ class WoodcuttingController {
     this.reserveTarget = Math.max(8, Number(reserveTarget) || 64);
     this.home = home ? { ...home } : null;
     this.index = Number(index) || 0;
+    // Wedge spacing depends on how many bots search at once. The shipped
+    // roster is one bot; a fleet passes its own size.
+    this.rosterSize = Number(rosterSize) > 0 ? Number(rosterSize) : config.team.names.length;
     this.reservations = reservations || null;
     this.inventory = inventory || null;
     this.teamCoordinator = null;
@@ -438,7 +442,7 @@ class WoodcuttingController {
         error: `no trees found inside the ${zone.label} work zone; refusing to leave it`
       };
     }
-    const angle = (this.index / BOT_NAMES.length) * Math.PI * 2 + Math.PI / 3 + this._searchAttempts * 1.15;
+    const angle = (this.index / Math.max(1, this.rosterSize)) * Math.PI * 2 + Math.PI / 3 + this._searchAttempts * 1.15;
     const x = Math.floor(origin.x + Math.cos(angle) * distance);
     const z = Math.floor(origin.z + Math.sin(angle) * distance);
     const target = clampToWorkZone({ x, y: position.y, z }, origin, { margin: config.workZone ? config.workZone.margin : 0 });
@@ -581,6 +585,47 @@ class WoodcuttingController {
     return out;
   }
 
+  /**
+   * Stances to try when the four cells beside a trunk are inside foliage.
+   *
+   * A trunk wrapped in a canopy has no standable neighbour, so an exact "stand
+   * beside the log" request fails for a reason that has nothing to do with the
+   * tree being unreachable. The nearest legal stance on the grass ring around
+   * the leaves can still reach the lowest logs, so resolve it with the shared
+   * standability search instead of giving up on the tree.
+   */
+  _fallbackStances(log) {
+    const reader = this.bot;
+    if (!reader || typeof reader.getBlock !== 'function') return [];
+    let rows = [];
+    try {
+      rows = standableCandidates(reader, log, {
+        maxNearbyRadius: Math.min(6, Math.max(2, Math.ceil(REACH))),
+        limit: 12,
+        maxDrop: config.navigation && config.navigation.maxDrop !== undefined ? config.navigation.maxDrop : 3,
+        allowWater: false,
+        allowHazard: false,
+        lowFirst: true
+      }) || [];
+    } catch (_) {
+      return [];
+    }
+    const margin = config.workZone ? config.workZone.margin : 0;
+    const seen = new Set();
+    const out = [];
+    for (const row of rows) {
+      const pos = row && row.position;
+      if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y) || !Number.isFinite(pos.z)) continue;
+      const clamped = clampToWorkZone(pos, this.home, { margin });
+      const key = `${clamped.x},${clamped.y},${clamped.z}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!this._inZone(clamped)) continue;
+      out.push(clamped);
+    }
+    return out;
+  }
+
   _eyeReach(log) {
     const eye = { x: this.bot.position.x, y: Number(this.bot.position.y) + 1.6, z: this.bot.position.z };
     return Math.hypot(log.x + 0.5 - eye.x, log.y + 0.5 - eye.y, log.z + 0.5 - eye.z);
@@ -666,10 +711,25 @@ class WoodcuttingController {
         // Try at most two adjacent stances. A blocked side of a 2x2 trunk
         // should not consume four pathfinding attempts before reporting that
         // the upper log is genuinely out of reach.
+        let blockedByTerrain = false;
         for (const stance of this._stancesFor(log).slice(0, 2)) {
           const move = await this.bot.goTo(stance, { range: 2, timeoutMs: 12000 });
-          if (move && move.ok === false) { moveError = move.error; continue; }
+          if (move && move.ok === false) {
+            moveError = move.error;
+            if (move.code === 'NO_STANDABLE_GOAL') blockedByTerrain = true;
+            continue;
+          }
           if (this._eyeReach(log) <= REACH && this._digReach(log) <= DIG_REACH) { positioned = true; break; }
+        }
+        // The trunk sits inside its own canopy: the adjacent cells are leaves,
+        // not stances. Walk to the nearest legal stance around the foliage and
+        // chop from there rather than failing the tree.
+        if (!positioned && blockedByTerrain) {
+          for (const stance of this._fallbackStances(log).slice(0, 3)) {
+            const move = await this.bot.goTo(stance, { range: 1, timeoutMs: 12000 });
+            if (move && move.ok === false) { moveError = move.error; continue; }
+            if (this._eyeReach(log) <= REACH && this._digReach(log) <= DIG_REACH) { positioned = true; break; }
+          }
         }
         if (!positioned) {
           failure = moveError

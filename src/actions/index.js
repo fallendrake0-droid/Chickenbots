@@ -66,12 +66,13 @@ class BotActions {
     this.combat = new CombatController({ bot, team, combatTeam, memory, logger: this.logger, comms, pvp: config.autonomy.pvp, pve: config.autonomy.pve });
     this.combat.playerRegistry = players;
     this.reservations = reservations || new ResourceReservations();
-    this.players = new PlayerController({ bot, registry: players, combat: this.combat, logger: this.logger });
+    this.players = new PlayerController({ bot, registry: players, combat: this.combat, logger: this.logger, teamNames: team ? team.botNames : undefined });
     this.mining = new MiningController({
       bot, memory, ledger, logger: this.logger, home: this.home, reservations: this.reservations
     });
     this.woodcutting = new WoodcuttingController({
-      bot, memory, ledger, logger: this.logger, home: this.home, index, reservations: this.reservations
+      bot, memory, ledger, logger: this.logger, home: this.home, index, reservations: this.reservations,
+      rosterSize: team && Array.isArray(team.botNames) ? team.botNames.length : undefined
     });
     this.farming = new FarmingController({
       bot, memory, home: this.home, logger: this.logger, reservations: this.reservations

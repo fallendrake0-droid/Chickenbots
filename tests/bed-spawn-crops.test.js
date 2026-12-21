@@ -11,6 +11,7 @@ const { FarmingController } = require('../src/actions/farming');
 const { TaskBoard } = require('../src/team/taskBoard');
 const { TeamMemory } = require('../src/team/teamMemory');
 const { key } = require('../src/util/vec');
+const { FLEET_NAMES } = require('./support/fleet');
 
 function worldBot({ name = '00110000', inventory = {}, position = null } = {}) {
   const world = new MockWorld();
@@ -52,7 +53,7 @@ test('a nearby bed becomes the verified spawn point and the dashboard sees it', 
 
 test('a claimed spawn point is recorded in team memory', async () => {
   const { bot } = worldBot({ position: { x: 5, y: 65, z: 0 } });
-  const memory = new TeamMemory();
+  const memory = new TeamMemory({ botNames: FLEET_NAMES });
   const sleep = new SleepController({ bot, memory });
   const claimed = await sleep.ensureSpawnPoint({ radius: 16 });
   assert.equal(claimed.ok, true, claimed.error);
@@ -110,7 +111,7 @@ test('unloaded spawn blocks are not reported as suffocation or unsupported groun
 });
 
 test('sleep spawn <bot> is an explicit, verified bed claim command', async () => {
-  const { createRuntime } = require('../src/runtime');
+  const { createRuntime, FLEET_NAMES } = require('./support/fleet');
   const runtime = await createRuntime({ simulate: true, dashboard: false });
   runtime.start();
   try {
@@ -145,7 +146,7 @@ test('a carried bed is placed when no bed exists, instead of returning NO_BED', 
 });
 
 test('sleep spawn reports BOT_NOT_READY instead of a misleading UNREACHABLE', async () => {
-  const { createRuntime } = require('../src/runtime');
+  const { createRuntime, FLEET_NAMES } = require('./support/fleet');
   const runtime = await createRuntime({ simulate: true, dashboard: false });
   runtime.start();
   try {

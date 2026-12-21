@@ -10,7 +10,7 @@ const { classifyKick } = require('../src/bot/connection');
 const { TaskBoard } = require('../src/team/taskBoard');
 const { ResourceLedger } = require('../src/team/resourceLedger');
 const { TeamMemory } = require('../src/team/teamMemory');
-const { createRuntime } = require('../src/runtime');
+const { createRuntime, FLEET_NAMES } = require('./support/fleet');
 const { createDashboard } = require('../src/dashboard/server');
 
 function request(port, path, { method = 'GET', headers = {}, auth = null } = {}) {
@@ -130,7 +130,7 @@ test('ledger reservation accounting cannot go negative and history stays bounded
 });
 
 test('team memory rejects observations attributed to a non-roster player', () => {
-  const memory = new TeamMemory();
+  const memory = new TeamMemory({ botNames: FLEET_NAMES });
   const rejected = memory.observe({ type: 'ORE_DEPOSIT', reportedBy: 'NotABot', position: { x: 0, y: 0, z: 0 } });
   assert.equal(rejected.ok, false);
   const accepted = memory.observe({ type: 'ORE_DEPOSIT', reportedBy: '10101000', position: { x: 0, y: 12, z: 0 } });
@@ -155,7 +155,7 @@ test('dashboard token protects state and static assets while healthz stays avail
     assert.equal(staticDenied.status, 401);
     const allowed = await request(port, '/api/state', { auth: 'Bearer audit-test-token-123456' });
     assert.equal(allowed.status, 200);
-    assert.equal(allowed.json.state.bots.length, require('../src/config').config.team.names.length);
+    assert.equal(allowed.json.state.bots.length, FLEET_NAMES.length);
     // Reuse the session cookie, which is what EventSource relies on.
     const cookie = String(allowed.headers['set-cookie'] || '').split(';')[0];
     assert.match(cookie, /^cb_dash=/);
@@ -225,7 +225,7 @@ test('redaction preserves shared references instead of calling them circular', (
 test('automatic planning backs off instead of recreating a failed objective every tick', () => {
   const { TeamCoordinator } = require('../src/team/teamCoordinator');
   let now = 1000;
-  const coordinator = new TeamCoordinator({ now: () => now, autoPlan: true });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, now: () => now, autoPlan: true });
   const first = coordinator.ensureObjectives();
   assert.equal(first.created, true);
   const task = coordinator.board.listTasks({ objectiveId: first.objective.id })[0];
@@ -390,7 +390,7 @@ test('per-packet traces are opt-in and cannot flood stdout by default', () => {
 test('repeated plan failures re-open the same objective and stop after three', () => {
   const { TeamCoordinator } = require('../src/team/teamCoordinator');
   let now = 1000;
-  const coordinator = new TeamCoordinator({ now: () => now, autoPlan: true });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, now: () => now, autoPlan: true });
   const first = coordinator.ensureObjectives();
   assert.ok(first && first.created);
   const objectiveId = first.objective.id;

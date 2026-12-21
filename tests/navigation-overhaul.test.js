@@ -383,9 +383,14 @@ test('planning a preview leaves the bot tick loop free to run', async () => {
     last = now;
     loopTicks++;
   }, 5);
+  // The destination must be a real stance: this test measures a long, sliced
+  // plan. A coordinate inside the canopy is now refused in one slice (see
+  // tests/navigation-goal-stance.test.js), which would finish before the
+  // heartbeat could tick even once.
+  const to = { x: 50, y: world.surfaceY(50, 50) + 1, z: 50 };
   try {
     await planRouteAsync({
-      reader, from: { x: -14, y: 67, z: 38 }, to: { x: 50, y: 66, z: 50 },
+      reader, from: { x: -14, y: 67, z: 38 }, to,
       range: 1, maxNodes: 12000, deadline: Date.now() + 30000
     }, { sliceMs: 5 });
   } finally {

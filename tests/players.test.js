@@ -8,7 +8,7 @@ const { PlayerController } = require('../src/players/controller');
 const { MockWorld } = require('../src/bot/mockWorld');
 const { MockBot } = require('../src/bot/mockBot');
 const { CombatController } = require('../src/actions/combat');
-const { createRuntime } = require('../src/runtime');
+const { createRuntime, FLEET_NAMES } = require('./support/fleet');
 
 function player(name = 'Alex', position = { x: 5, y: 65, z: 0 }) {
   return { id: `player-${name}`, type: 'player', username: name, name, position: { ...position }, health: 20, alive: true, hostile: false };
@@ -20,10 +20,10 @@ function fixture(inventory = { iron_sword: 1, oak_log: 200 }, { playerPosition =
   const alex = player('Alex', playerPosition);
   world.entities.push(alex);
   bot.serverPlayerList = [{ name: 'Alex', ping: 44, gamemode: 0 }, { name: 'Steve', ping: 120, gamemode: 1 }];
-  const registry = new PlayerRegistry();
+  const registry = new PlayerRegistry({ botNames: FLEET_NAMES });
   registry.observeBot(bot);
   const combat = new CombatController({ bot });
-  const controller = new PlayerController({ bot, registry, combat });
+  const controller = new PlayerController({ bot, registry, combat, teamNames: FLEET_NAMES });
   return { world, bot, alex, registry, combat, controller };
 }
 

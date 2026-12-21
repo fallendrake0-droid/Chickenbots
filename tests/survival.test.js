@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const { config, BOT_NAMES } = require('../src/config');
+const { FLEET_NAMES } = require('./support/fleet');
 const { MockWorld } = require('../src/bot/mockWorld');
 const { MockBot } = require('../src/bot/mockBot');
 const { TaskBoard } = require('../src/team/taskBoard');
@@ -25,11 +26,11 @@ function flatBot(name = '________', inventory = {}, y = 64) {
   return { bot, world };
 }
 
-test('configuration preserves the ten usernames, server defaults and safety switches', () => {
-  assert.deepEqual(config.team.names, ['________', '10101000', '01010100', '11001100', '00110000']);
+test('configuration preserves the single-bot roster, server defaults and safety switches', () => {
+  assert.deepEqual(config.team.names, ['________']);
   assert.deepEqual(BOT_NAMES, config.team.names);
-  assert.equal(config.server.host, 'EmpiSMP.aternos.me');
-  assert.equal(config.server.port, 32990);
+  assert.equal(config.server.host, 'BGC1-d99X.aternos.me');
+  assert.equal(config.server.port, 25565);
   assert.equal(config.server.version, 'auto');
   assert.ok(config.server.joinIntervalMs > 0, 'joins must be spaced, never a ten-bot burst');
   assert.ok(config.server.joinJitterMs > 0);
@@ -274,7 +275,7 @@ test('a bot with no free bed places another one when every visible bed is reserv
 
 test('exploration walks deterministic waypoints and records discoveries', async () => {
   const { bot, world } = flatBot('11001100', {}, 64);
-  const memory = new TeamMemory();
+  const memory = new TeamMemory({ botNames: FLEET_NAMES });
   const exploration = new ExplorationController({ bot, memory, home: { x: 0, y: 64, z: 0 }, radius: 16 });
   const first = exploration.nextWaypoint();
   const second = exploration.nextWaypoint();

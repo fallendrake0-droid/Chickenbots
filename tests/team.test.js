@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { BOT_NAMES } = require('../src/config');
+const { FLEET_NAMES } = require('./support/fleet');
 const { TeamMemory } = require('../src/team/teamMemory');
 const { TaskBoard } = require('../src/team/taskBoard');
 const { scoreTaskForBot, assignBotsToTasks } = require('../src/team/allocation');
@@ -20,13 +21,16 @@ function clock(start = 1000000) {
 }
 
 test('bot identities are exact and frozen', () => {
-  assert.deepEqual([...BOT_NAMES], ['________', '10101000', '01010100', '11001100', '00110000']);
+  // The shipped roster is a single account; multi-bot cooperation below is
+  // exercised through an explicit test fleet.
+  assert.deepEqual([...BOT_NAMES], ['________']);
+  assert.deepEqual([...FLEET_NAMES], ['________', '10101000', '01010100', '11001100', '00110000']);
   assert.throws(() => BOT_NAMES.push('extra'));
 });
 
 test('shared memory requires attribution, position and valid type', () => {
   const c = clock();
-  const mem = new TeamMemory({ now: c.now, defaultTtlMs: 1000 });
+  const mem = new TeamMemory({ now: c.now, defaultTtlMs: 1000, botNames: FLEET_NAMES });
   assert.equal(mem.observe({ type: 'ORE_DEPOSIT', position: { x: 1, y: 2, z: 3 } }).ok, false);
   assert.equal(mem.observe({ type: 'ORE_DEPOSIT', reportedBy: '10101000' }).ok, false);
   assert.equal(mem.observe({ type: 'NOT_A_TYPE', reportedBy: '10101000', position: { x: 0, y: 0, z: 0 } }).ok, false);
@@ -38,7 +42,7 @@ test('shared memory requires attribution, position and valid type', () => {
 
 test('shared memory expires observations and merges duplicates', () => {
   const c = clock();
-  const mem = new TeamMemory({ now: c.now, defaultTtlMs: 5000 });
+  const mem = new TeamMemory({ now: c.now, defaultTtlMs: 5000, botNames: FLEET_NAMES });
   mem.observe({ type: 'TREE', reportedBy: '10101000', position: { x: 5, y: 64, z: 5 }, resource: 'oak_log', confidence: 0.5 });
   const dup = mem.observe({ type: 'TREE', reportedBy: '01010100', position: { x: 5, y: 64, z: 5 }, resource: 'oak_log', confidence: 0.9 });
   assert.equal(dup.updated, true);
@@ -50,7 +54,7 @@ test('shared memory expires observations and merges duplicates', () => {
 });
 
 test('stale shared observations are rejected before travel', async () => {
-  const mem = new TeamMemory();
+  const mem = new TeamMemory({ botNames: FLEET_NAMES });
   const { observation } = mem.observe({ type: 'ORE_DEPOSIT', reportedBy: '10101000', position: { x: 0, y: 12, z: 0 }, resource: 'diamond_ore' });
   const bad = await mem.verify(observation.id, () => false);
   assert.equal(bad.ok, false);
@@ -269,10 +273,10 @@ test('allocation refuses disconnected and dying bots', () => {
 
 test('completed work feeds the scoring variety history instead of a dead field', () => {
   const c = clock();
-  const coordinator = new TeamCoordinator({ autoPlan: false, now: c.now });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, autoPlan: false, now: c.now });
   coordinator.enable();
   const name = '01010100';
-  for (const botName of BOT_NAMES) {
+  for (const botName of FLEET_NAMES) {
     coordinator.updateBot(botName, {
       connected: true, spawned: true, health: 20, food: 20,
       position: { x: 0, y: 64, z: 0 }, inventory: { bread: 5 },
@@ -380,8 +384,8 @@ test('protected/junk decisions never drop valuable items', () => {
 });
 
 test('leadership keeps the preferred bot, then elects a successor', () => {
-  const lead = new Leadership({ preferred: '________', order: BOT_NAMES });
-  const states = BOT_NAMES.map((name) => ({ name, connected: true, spawned: true, health: 20, food: 20 }));
+  const lead = new Leadership({ preferred: '________', order: FLEET_NAMES });
+  const states = FLEET_NAMES.map((name) => ({ name, connected: true, spawned: true, health: 20, food: 20 }));
   assert.equal(lead.update(states).leader, '________');
   assert.equal(lead.update(states).leader, '________');
   assert.equal(lead.update(states.filter((s) => s.name !== '________')).leader, '10101000');
@@ -390,7 +394,7 @@ test('leadership keeps the preferred bot, then elects a successor', () => {
 });
 
 test('leadership never elects a dead or unspawned bot', () => {
-  const lead = new Leadership({ preferred: '________', order: BOT_NAMES });
+  const lead = new Leadership({ preferred: '________', order: FLEET_NAMES });
   const res = lead.update([
     { name: '________', connected: true, spawned: false, health: 20 },
     { name: '10101000', connected: true, spawned: true, health: 1 },
@@ -401,17 +405,17 @@ test('leadership never elects a dead or unspawned bot', () => {
 
 test('formation slots are unique and separation avoids stacking', () => {
   const positions = {};
-  for (const name of BOT_NAMES) positions[name] = { x: 0, z: 0 };
-  const slots = computeSlots({ leader: '________', members: BOT_NAMES, formation: 'DEFENSIVE', heading: 0, positions });
+  for (const name of FLEET_NAMES) positions[name] = { x: 0, z: 0 };
+  const slots = computeSlots({ leader: '________', members: FLEET_NAMES, formation: 'DEFENSIVE', heading: 0, positions });
   const unique = new Set(slots.slots.map((s) => `${s.position.x},${s.position.z}`));
-  assert.equal(unique.size, BOT_NAMES.length);
+  assert.equal(unique.size, FLEET_NAMES.length);
   assert.equal(slots.slots[0].name, '________');
   const seps = separation(positions, { minDistance: 2 });
   assert.ok(Object.values(seps).some((v) => v.x !== 0 || v.z !== 0));
   for (const formation of ['FOLLOW', 'COMPACT', 'EXPLORATION', 'MINING', 'BUILDING', 'RETREAT', 'REGROUP']) {
-    const s = computeSlots({ leader: BOT_NAMES[0], members: BOT_NAMES, formation, positions });
-    assert.equal(s.slots.length, BOT_NAMES.length, formation);
-    assert.equal(new Set(s.slots.map((x) => `${x.position.x},${x.position.z}`)).size, BOT_NAMES.length, formation);
+    const s = computeSlots({ leader: FLEET_NAMES[0], members: FLEET_NAMES, formation, positions });
+    assert.equal(s.slots.length, FLEET_NAMES.length, formation);
+    assert.equal(new Set(s.slots.map((x) => `${x.position.x},${x.position.z}`)).size, FLEET_NAMES.length, formation);
   }
 });
 
@@ -460,7 +464,7 @@ test('rescue plans do not send the whole team into danger', () => {
   em.report(victim);
   const active = em.active();
   assert.equal(active.length, 1);
-  const states = [victim, ...BOT_NAMES.slice(1).map((name, i) => ({
+  const states = [victim, ...FLEET_NAMES.slice(1).map((name, i) => ({
     name, connected: true, spawned: true, health: 18, food: 18, position: { x: i + 1, y: 20, z: 0 }, equipment: { sword: 2 }, armor: 4, inventory: { bread: 10 }
   }))];
   const plan = em.planRescue(active[0], states, { teamSize: 5 });
@@ -478,7 +482,7 @@ test('rescue plans do not send the whole team into danger', () => {
 
 test('survival base plan has real dependencies and quotas', () => {
   const board = new TaskBoard();
-  const plan = createSurvivalBasePlan(board, { botNames: BOT_NAMES });
+  const plan = createSurvivalBasePlan(board, { botNames: FLEET_NAMES });
   assert.equal(plan.created, true);
   const tasks = board.listTasks({ objectiveId: plan.objective.id });
   assert.ok(tasks.length >= 10);
@@ -486,7 +490,7 @@ test('survival base plan has real dependencies and quotas', () => {
   assert.equal(woodTasks.reduce((s, t) => s + t.units.target, 0), 256);
   const foundation = tasks.find((t) => t.params.phase === 'FOUNDATION');
   assert.ok(foundation.dependsOn.length >= 2);
-  const again = createSurvivalBasePlan(board, { botNames: BOT_NAMES });
+  const again = createSurvivalBasePlan(board, { botNames: FLEET_NAMES });
   assert.equal(again.created, false);
   assert.deepEqual(splitQuota(256, 4), [64, 64, 64, 64]);
   assert.deepEqual(splitQuota(10, 4), [3, 3, 2, 2]);
@@ -506,7 +510,7 @@ test('collect plan splits work between four bots', () => {
 
 test('planning is opt-in and can be toggled without deleting existing work', () => {
   const c = clock();
-  const coordinator = new TeamCoordinator({ now: c.now });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, now: c.now });
   coordinator.enable();
   coordinator.tick();
   assert.equal(coordinator.planningStatus().autoPlan, false);
@@ -525,9 +529,9 @@ test('planning is opt-in and can be toggled without deleting existing work', () 
 
 test('coordinator assigns, reassigns after disconnect, and preserves objectives', () => {
   const c = clock();
-  const coordinator = new TeamCoordinator({ now: c.now, autoPlan: true });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, now: c.now, autoPlan: true });
   coordinator.enable();
-  for (const name of BOT_NAMES) {
+  for (const name of FLEET_NAMES) {
     coordinator.updateBot(name, {
       connected: true, spawned: true, health: 20, food: 20,
       position: { x: 0, y: 64, z: 0 }, inventory: { wooden_axe: 1, wooden_pickaxe: 1, bread: 10 },
@@ -546,7 +550,7 @@ test('coordinator assigns, reassigns after disconnect, and preserves objectives'
   coordinator.setDisconnected(assignedBot, 'socket reset');
   assert.equal(coordinator.getAssignment(assignedBot), null);
   const state = coordinator.getState();
-  assert.equal(state.team.online, BOT_NAMES.length - 1);
+  assert.equal(state.team.online, FLEET_NAMES.length - 1);
   assert.ok(state.team.objectives.length >= 1);
   // The remaining bots still work: nobody is blocked by the loss.
   coordinator.tick();
@@ -555,9 +559,9 @@ test('coordinator assigns, reassigns after disconnect, and preserves objectives'
 });
 
 test('coordinator detects a bot in danger and dispatches one rescuer', () => {
-  const coordinator = new TeamCoordinator({ autoPlan: false });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, autoPlan: false });
   coordinator.enable();
-  const names = BOT_NAMES;
+  const names = FLEET_NAMES;
   names.forEach((name, i) => coordinator.updateBot(name, {
     connected: true, spawned: true, health: name === '10101000' ? 4 : 20, food: 20,
     position: { x: i * 3, y: 64, z: 0 }, inventory: { bread: 5, iron_sword: 1 },
@@ -572,15 +576,15 @@ test('coordinator detects a bot in danger and dispatches one rescuer', () => {
 
 test('a resolved emergency releases its rescuer for allocation again', () => {
   const c = clock(1000000);
-  const coordinator = new TeamCoordinator({ autoPlan: false, now: c.now });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, autoPlan: false, now: c.now });
   coordinator.enable();
   const victim = '10101000';
-  const states = BOT_NAMES.map((name, i) => ({
+  const states = FLEET_NAMES.map((name, i) => ({
     connected: true, spawned: true, health: name === victim ? 4 : 20, food: 20,
     position: { x: i * 3, y: 64, z: 0 }, inventory: { bread: 5, iron_sword: 1 },
     equipment: { sword: 3, armor: 4 }, threats: 0, capabilities: ['mine']
   }));
-  BOT_NAMES.forEach((name, i) => coordinator.updateBot(name, states[i]));
+  FLEET_NAMES.forEach((name, i) => coordinator.updateBot(name, states[i]));
   const first = coordinator.tick();
   const dispatched = first.rescues.find((row) => row.responder);
   assert.ok(dispatched, JSON.stringify(first));
@@ -599,7 +603,7 @@ test('a resolved emergency releases its rescuer for allocation again', () => {
 
   // The freed bot must be eligible for ordinary work again. Leave it as the
   // only available worker so the allocation result is unambiguous.
-  for (const name of BOT_NAMES) if (name !== rescuer) coordinator.setDisconnected(name, 'test cleanup');
+  for (const name of FLEET_NAMES) if (name !== rescuer) coordinator.setDisconnected(name, 'test cleanup');
   const task = coordinator.board.addTask({ type: 'FIND_SITE', label: 'post-rescue work', units: { target: 1 } }).task;
   const third = coordinator.tick();
   assert.equal(coordinator.getAssignment(rescuer).taskId, task.id, JSON.stringify(third));
@@ -609,11 +613,11 @@ test('a resolved emergency releases its rescuer for allocation again', () => {
 
 test('rescue scoring sees a busy bot\'s real assignment instead of null', () => {
   const c = clock();
-  const coordinator = new TeamCoordinator({ autoPlan: false, now: c.now });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, autoPlan: false, now: c.now });
   coordinator.enable();
   const victim = '10101000';
   const busy = '________';
-  for (const name of BOT_NAMES) {
+  for (const name of FLEET_NAMES) {
     coordinator.updateBot(name, {
       connected: true, spawned: true, health: name === victim ? 4 : 20, food: 20,
       position: { x: name === victim ? 0 : 10, y: 64, z: 0 },
@@ -631,10 +635,10 @@ test('rescue scoring sees a busy bot\'s real assignment instead of null', () => 
 
 test('a disconnected victim\'s emergency expires and frees its rescuer', () => {
   const c = clock(1000000);
-  const coordinator = new TeamCoordinator({ autoPlan: false, now: c.now });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, autoPlan: false, now: c.now });
   coordinator.enable();
   const victim = '10101000';
-  BOT_NAMES.forEach((name, i) => coordinator.updateBot(name, {
+  FLEET_NAMES.forEach((name, i) => coordinator.updateBot(name, {
     connected: true, spawned: true, health: name === victim ? 4 : 20, food: 20,
     position: { x: i * 3, y: 64, z: 0 }, inventory: { bread: 5, iron_sword: 1 },
     equipment: { sword: 3, armor: 4 }, threats: 0, capabilities: ['mine']
@@ -657,10 +661,10 @@ test('a disconnected victim\'s emergency expires and frees its rescuer', () => {
 
 test('a rescue is replanned when its responders become unavailable', () => {
   const c = clock(1000000);
-  const coordinator = new TeamCoordinator({ autoPlan: false, now: c.now });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, autoPlan: false, now: c.now });
   coordinator.enable();
   const victim = '10101000';
-  BOT_NAMES.forEach((name, i) => coordinator.updateBot(name, {
+  FLEET_NAMES.forEach((name, i) => coordinator.updateBot(name, {
     connected: true, spawned: true, health: name === victim ? 4 : 20, food: 20,
     position: { x: i * 3, y: 64, z: 0 }, inventory: { bread: 5, iron_sword: 1 },
     equipment: { sword: 3, armor: 4 }, threats: 0, capabilities: ['mine']
@@ -717,9 +721,9 @@ test('reopening an objective releases the old owner locks and region', () => {
 
 test('an expired claim never leaves a connected bot permanently assigned to unowned work', () => {
   const c = clock();
-  const coordinator = new TeamCoordinator({ now: c.now, autoPlan: true });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, now: c.now, autoPlan: true });
   coordinator.enable();
-  for (const name of BOT_NAMES) {
+  for (const name of FLEET_NAMES) {
     coordinator.updateBot(name, {
       connected: true, spawned: true, health: 20, food: 20,
       position: { x: 0, y: 64, z: 0 }, inventory: { wooden_axe: 1, wooden_pickaxe: 1, bread: 10 },
@@ -755,7 +759,7 @@ test('an expired claim never leaves a connected bot permanently assigned to unow
 test('a disconnected bot does not keep publishing a stale work role', () => {
   const c = clock();
   const board = new TaskBoard({ now: c.now });
-  const coordinator = new TeamCoordinator({ board, now: c.now });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, board, now: c.now });
   coordinator.updateBot('________', {
     connected: true, spawned: true, health: 20, food: 20,
     position: { x: 0, y: 64, z: 0 }, inventory: {}, equipment: {}, capabilities: ['mine']
@@ -771,7 +775,7 @@ test('a disconnected bot does not keep publishing a stale work role', () => {
 test('a reconnect announces BOT_CONNECTED once, not once per changed flag', () => {
   const c = clock();
   const board = new TaskBoard({ now: c.now });
-  const coordinator = new TeamCoordinator({ board, now: c.now });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, board, now: c.now });
   const snapshot = {
     connected: true, spawned: true, health: 20, food: 20,
     position: { x: 0, y: 64, z: 0 }, inventory: {}, equipment: {}, capabilities: []
@@ -793,7 +797,7 @@ test('disconnect releases live work without rewriting completed-task attribution
   assert.equal(board.complete(task.id, { by: '________', verified: true }).ok, true);
   assert.equal(board.getTask(task.id).claimedBy, '________');
 
-  const coordinator = new TeamCoordinator({ board, now: c.now });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, board, now: c.now });
   coordinator.updateBot('________', {
     connected: true, spawned: true, health: 20, food: 20,
     position: { x: 0, y: 64, z: 0 }, inventory: {}, equipment: {}, capabilities: []

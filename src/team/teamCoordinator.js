@@ -57,7 +57,7 @@ class TeamCoordinator {
   } = {}) {
     this.botNames = botNames.slice();
     this.now = now;
-    this.memory = memory || new TeamMemory({ maxObservations: config.team.maxObservations, defaultTtlMs: config.team.observationTtlMs, now });
+    this.memory = memory || new TeamMemory({ maxObservations: config.team.maxObservations, defaultTtlMs: config.team.observationTtlMs, now, botNames: this.botNames });
     this.board = board || new TaskBoard({ claimTtlMs: config.team.claimTtlMs, lockTtlMs: config.team.lockTtlMs, now });
     this.ledger = ledger || new ResourceLedger({ reserves: config.reserves, now });
     this.leadership = leadership || new Leadership({ preferred: config.team.preferredLeader, order: botNames, now });

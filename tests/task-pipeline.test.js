@@ -3,7 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { BOT_NAMES, config } = require('../src/config');
+const { config } = require('../src/config');
+const { FLEET_NAMES } = require('./support/fleet');
 const { TaskBoard } = require('../src/team/taskBoard');
 const { TeamCoordinator } = require('../src/team/teamCoordinator');
 const { MockWorld } = require('../src/bot/mockWorld');
@@ -34,9 +35,9 @@ test('heartbeat keeps a long task claim alive past the TTL', () => {
 test('coordinator clears assignments for cancelled, failed and expired work', () => {
   const c = clock();
   const board = new TaskBoard({ claimTtlMs: 1000, now: c.now });
-  const coordinator = new TeamCoordinator({ board, now: c.now, autoPlan: false });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, board, now: c.now, autoPlan: false });
   coordinator.enable();
-  for (const name of BOT_NAMES) {
+  for (const name of FLEET_NAMES) {
     coordinator.updateBot(name, { connected: true, spawned: true, health: 20, food: 20, position: { x: 0, y: 64, z: 0 }, inventory: {} });
   }
   const a = board.addTask({ type: 'RETURN_HOME', label: 'back', priority: 1 }).task;
@@ -58,7 +59,7 @@ test('coordinator clears assignments for cancelled, failed and expired work', ()
 test('reassigning a bot releases its previous task instead of orphaning it', () => {
   const c = clock();
   const board = new TaskBoard({ now: c.now });
-  const coordinator = new TeamCoordinator({ board, now: c.now, autoPlan: false });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, board, now: c.now, autoPlan: false });
   coordinator.enable();
   const first = board.addTask({ type: 'RETURN_HOME', label: 'first' }).task;
   const second = board.addTask({ type: 'RETURN_HOME', label: 'second' }).task;
@@ -72,7 +73,7 @@ test('reassigning a bot releases its previous task instead of orphaning it', () 
 test('a task with no verified progress is handed back instead of pinning a bot', async () => {
   const c = clock();
   const board = new TaskBoard({ claimTtlMs: 60000, now: c.now });
-  const coordinator = new TeamCoordinator({ board, now: c.now, autoPlan: false });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, board, now: c.now, autoPlan: false });
   coordinator.enable();
   const world = new MockWorld({ flat: true });
   const bot = new MockBot({ name: '11001100', world, position: { x: 0, y: 64, z: 0 }, inventory: {} });
@@ -93,7 +94,7 @@ test('a task with no verified progress is handed back instead of pinning a bot',
 });
 
 test('task parameters are parsed and validated from the shared registry', async () => {
-  const { createRuntime } = require('../src/runtime');
+  const { createRuntime } = require('./support/fleet');
   const runtime = await createRuntime({ simulate: true, dashboard: false });
   await runtime.start();
   try {
@@ -129,7 +130,7 @@ test('task parameters are parsed and validated from the shared registry', async 
 });
 
 test('dashboard-created tasks execute through coordinator -> action step', async () => {
-  const { createRuntime } = require('../src/runtime');
+  const { createRuntime } = require('./support/fleet');
   const runtime = await createRuntime({ simulate: true, dashboard: false });
   await runtime.start();
   try {
@@ -151,9 +152,9 @@ test('dashboard-created tasks execute through coordinator -> action step', async
 test('a task that exhausted its retry budget is closed instead of staying PENDING forever', () => {
   const c = clock();
   const board = new TaskBoard({ now: c.now });
-  const coordinator = new TeamCoordinator({ board, now: c.now, autoPlan: false });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, board, now: c.now, autoPlan: false });
   coordinator.enable();
-  for (const name of BOT_NAMES) {
+  for (const name of FLEET_NAMES) {
     coordinator.updateBot(name, { connected: true, spawned: true, health: 20, food: 20, position: { x: 0, y: 64, z: 0 }, inventory: {} });
   }
   const task = board.addTask({ type: 'MINE_ORE', label: 'exhausted', maxAttempts: 2 }).task;
@@ -165,7 +166,7 @@ test('a task that exhausted its retry budget is closed instead of staying PENDIN
 
 test('successful plans keep re-planning instead of disabling autonomous planning', () => {
   const c = clock();
-  const coordinator = new TeamCoordinator({ now: c.now, autoPlan: true });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, now: c.now, autoPlan: true });
   const created = [];
   for (let i = 0; i < 5; i++) {
     let plan = coordinator.ensureObjectives();
@@ -200,7 +201,7 @@ test('an operator command is recorded on the task that it created', async () => 
 
 test('the queue command reports the real join queue and rejects unknown bots', async () => {
   const { createCommandHandler } = require('../src/commands');
-  const bots = new Map(BOT_NAMES.map((name) => [name, { name, ready: true }]));
+  const bots = new Map(FLEET_NAMES.map((name) => [name, { name, ready: true }]));
   const runtime = {
     joinCooldownUntil: 0,
     throttleStrikes: 0,
@@ -217,7 +218,7 @@ test('the queue command reports the real join queue and rejects unknown bots', a
   assert.match(bad.result.error, /unknown bot|requires a bot name/);
   const retried = await handler.execute('queue retry all', { source: 'dashboard', operator: 'test' });
   assert.equal(retried.ok, true);
-  assert.equal(retried.result.results.length, BOT_NAMES.length);
+  assert.equal(retried.result.results.length, FLEET_NAMES.length);
 });
 
 test('surface work climbs a real shaft instead of teleporting out of the mine', async () => {
@@ -307,7 +308,7 @@ test('ore progress only counts the requested ore, not any ore that happens to be
 test('real excavation work resets the stall timer even before the ore quota moves', async () => {
   const c = clock();
   const board = new TaskBoard({ claimTtlMs: 60000, now: c.now });
-  const coordinator = new TeamCoordinator({ board, now: c.now, autoPlan: false });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, board, now: c.now, autoPlan: false });
   coordinator.enable();
   const world = new MockWorld({ flat: true });
   const bot = new MockBot({ name: '11001100', world, position: { x: 0, y: 64, z: 0 }, inventory: {} });
@@ -338,14 +339,14 @@ test('woodcutting searches a fresh forest patch when the base is stripped', asyn
 
 test('the survival plan never demands more beds than the team actually owns', () => {
   const empty = new TaskBoard({ now: () => 1000 });
-  const noBeds = createSurvivalBasePlan(empty, { botNames: BOT_NAMES, bedStock: 0 });
+  const noBeds = createSurvivalBasePlan(empty, { botNames: FLEET_NAMES, bedStock: 0 });
   assert.equal(noBeds.created, true);
   assert.equal(noBeds.objective.requirements.bed, undefined);
   assert.ok(!noBeds.tasks.some((task) => task.type === 'PLACE_BED'), 'no impossible bed quota');
   assert.doesNotMatch(noBeds.objective.completionCondition, /ten beds/);
 
   const stocked = new TaskBoard({ now: () => 1000 });
-  const five = createSurvivalBasePlan(stocked, { botNames: BOT_NAMES, bedStock: 5 });
+  const five = createSurvivalBasePlan(stocked, { botNames: FLEET_NAMES, bedStock: 5 });
   const bedTask = five.tasks.find((task) => task.type === 'PLACE_BED');
   assert.ok(bedTask, 'real bed stock creates a bed task');
   assert.equal(bedTask.params.count, 5);

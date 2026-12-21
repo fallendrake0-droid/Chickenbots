@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { createRuntime } = require('../src/runtime');
+const { createRuntime } = require('./support/fleet');
 const { MockWorld } = require('../src/bot/mockWorld');
 const { MockBot } = require('../src/bot/mockBot');
 const { FarmingController } = require('../src/actions/farming');

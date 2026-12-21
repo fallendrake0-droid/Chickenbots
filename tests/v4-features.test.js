@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { createRuntime } = require('../src/runtime');
+const { createRuntime, FLEET_NAMES } = require('./support/fleet');
 const { MockWorld } = require('../src/bot/mockWorld');
 const { MockBot } = require('../src/bot/mockBot');
 const { TeamMemory } = require('../src/team/teamMemory');
@@ -74,7 +74,7 @@ test('a fishing task cannot exceed the command cast bound', async () => {
 
 test('structure clue search needs three blocks and only then records discovery', () => {
   const { bot, world } = flatBot('01010100');
-  const memory = new TeamMemory();
+  const memory = new TeamMemory({ botNames: FLEET_NAMES });
   const exploration = new ExplorationController({ bot, memory, home: { x: 0, y: 64, z: 0 } });
   const empty = exploration.findClue('village', { radius: 12 });
   assert.equal(empty.ok, true);

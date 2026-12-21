@@ -8,7 +8,7 @@ const { ClientTickScheduler } = require('../src/bot/clientTicker');
 const { JoinScheduler } = require('../src/bot/joinScheduler');
 const { RealBot } = require('../src/bot/realBot');
 const { connectionStatus } = require('../src/bot/status');
-const { TeamRuntime } = require('../src/runtime');
+const { TeamRuntime, FLEET_NAMES } = require('./support/fleet');
 const { isJoinStallError } = require('../src/bot/connection');
 const { config } = require('../src/config');
 
@@ -59,6 +59,7 @@ function newReal(name = '________', extra = {}) {
   let options = null;
   const real = new RealBot({
     name,
+    roster: FLEET_NAMES,
     createBot: (opts) => {
       options = opts;
       fake = new FakeBot();
@@ -205,7 +206,7 @@ test('a late client tick is treated as a freeze, not as normal movement', () => 
 });
 
 test('goTo refuses to start while the freeze resync window is open', async () => {
-  const real = new RealBot({ name: '________', now: () => 1000, createBot: () => new FakeBot() });
+  const real = new RealBot({ roster: FLEET_NAMES, name: '________', now: () => 1000, createBot: () => new FakeBot() });
   real.connected = true;
   real.spawned = true;
   real.authenticated = true;
@@ -222,7 +223,7 @@ test('goTo refuses to start while the freeze resync window is open', async () =>
 });
 
 test('chunk readiness is false until the block below the entity is loaded', () => {
-  const real = new RealBot({ name: '________', createBot: () => new FakeBot() });
+  const real = new RealBot({ roster: FLEET_NAMES, name: '________', createBot: () => new FakeBot() });
   real.connected = true;
   real.spawned = true;
   real.authenticated = true;
@@ -237,7 +238,7 @@ test('chunk readiness is false until the block below the entity is loaded', () =
 });
 
 function movementBot() {
-  const real = new RealBot({ name: '________', createBot: () => new FakeBot(), loginPassword: '', registerPassword: '', authEnabled: false });
+  const real = new RealBot({ roster: FLEET_NAMES, name: '________', createBot: () => new FakeBot(), loginPassword: '', registerPassword: '', authEnabled: false });
   real.connected = true;
   real.spawned = true;
   real.authenticated = true;
@@ -273,7 +274,7 @@ function movementBot() {
 }
 
 test('malformed movement payloads are rejected before the write guard sends them', () => {
-  const real = new RealBot({ name: '________', createBot: () => new FakeBot(), authEnabled: false, loginPassword: '', registerPassword: '' });
+  const real = new RealBot({ roster: FLEET_NAMES, name: '________', createBot: () => new FakeBot(), authEnabled: false, loginPassword: '', registerPassword: '' });
   assert.equal(real._movementPayloadValid('position', { x: 1, y: 64, z: 1, onGround: true }), true);
   assert.equal(real._movementPayloadValid('position', { x: NaN, y: 64, z: 1 }), false);
   assert.equal(real._movementPayloadValid('position_look', { x: Infinity, y: 64, z: 1, yaw: 0, pitch: 0 }), false);
@@ -342,7 +343,7 @@ test('movement refuses an invalid destination and a dead bot before touching pat
 
 test('freeze recovery stops the stale path and re-anchors the entity to the server', () => {
   const events = [];
-  const real = new RealBot({ name: '________', now: () => 100000, createBot: () => new FakeBot() });
+  const real = new RealBot({ roster: FLEET_NAMES, name: '________', now: () => 100000, createBot: () => new FakeBot() });
   const position = {
     x: 0, y: 0, z: 0,
     set(x, y, z) { this.x = x; this.y = y; this.z = z; events.push('position'); }
@@ -366,7 +367,7 @@ test('freeze recovery stops the stale path and re-anchors the entity to the serv
 });
 
 test('inbound socket reads yield between bursts so timers can run', async () => {
-  const real = new RealBot({ name: '________', createBot: () => new FakeBot() });
+  const real = new RealBot({ roster: FLEET_NAMES, name: '________', createBot: () => new FakeBot() });
   const socket = new EventEmitter();
   socket.destroyed = false;
   let pauses = 0;
@@ -407,7 +408,7 @@ test('auth confirmation is logged before held movement is released', async () =>
   const logs = [];
   const logger = { debug() {}, info(message) { logs.push(String(message)); }, warn() {}, error() {} };
   const fake = new FakeBot();
-  const real = new RealBot({ authCommandsEnabled: true, 
+  const real = new RealBot({ roster: FLEET_NAMES, authCommandsEnabled: true, 
     name: '11001100', createBot: () => fake, logger,
     loginPassword: 'secret', registerPassword: '', authEnabled: true, authDelayMs: 1, authTimeoutMs: 500
   });
@@ -442,7 +443,7 @@ test('a 26.1 system_chat packet is decoded and confirms password authentication'
       isActionBar: false
     }));
   };
-  const real = new RealBot({ authCommandsEnabled: true, 
+  const real = new RealBot({ roster: FLEET_NAMES, authCommandsEnabled: true, 
     name: '________', createBot: () => fake, logger,
     loginPassword: 'secret', registerPassword: '', authEnabled: true, authDelayMs: 1, authTimeoutMs: 500
   });
@@ -467,7 +468,7 @@ test('a 26.1 system_chat packet is decoded and confirms password authentication'
 test('camelCase and raw system chat for the same line are counted once', () => {
   const fake = new FakeBot();
   fake.registry = require('prismarine-registry')('26.1');
-  const real = new RealBot({ authCommandsEnabled: true,  name: '________', createBot: () => fake, loginPassword: 'secret', registerPassword: '' });
+  const real = new RealBot({ roster: FLEET_NAMES, authCommandsEnabled: true,  name: '________', createBot: () => fake, loginPassword: 'secret', registerPassword: '' });
   real.bot = fake;
   real._installChatCompat(fake);
   const component = { type: 'compound', value: { text: { type: 'string', value: 'Login successful.' } } };
@@ -480,7 +481,7 @@ test('an auth command with no reply is re-sent inside the same timeout budget', 
   const fake = new FakeBot();
   const commands = [];
   fake.chat = (line) => { commands.push(line); };
-  const real = new RealBot({ authCommandsEnabled: true, 
+  const real = new RealBot({ roster: FLEET_NAMES, authCommandsEnabled: true, 
     name: '________', createBot: () => fake,
     loginPassword: 'secret', registerPassword: '', authEnabled: true, authDelayMs: 0, authTimeoutMs: 700
   });
@@ -503,7 +504,7 @@ test('the protocol client chat path is used in production and its reply is inges
     commands.push(line);
     setImmediate(() => fake._client.emit('systemChat', { formattedMessage: JSON.stringify({ text: 'Login successful.' }) }));
   };
-  const real = new RealBot({ authCommandsEnabled: true,  name: '________', loginPassword: 'secret', registerPassword: '', authEnabled: true, authTimeoutMs: 500 });
+  const real = new RealBot({ roster: FLEET_NAMES, authCommandsEnabled: true,  name: '________', loginPassword: 'secret', registerPassword: '', authEnabled: true, authTimeoutMs: 500 });
   real.bot = fake;
   real.connected = true;
   real.spawned = true;
@@ -516,7 +517,7 @@ test('the protocol client chat path is used in production and its reply is inges
 test('a timeout diagnostic never echoes an auth password', async () => {
   const fake = new FakeBot();
   fake.chat = (line) => { setImmediate(() => real._ingestChatText(line, 'test-echo')); };
-  const real = new RealBot({ authCommandsEnabled: true, 
+  const real = new RealBot({ roster: FLEET_NAMES, authCommandsEnabled: true, 
     name: '________', createBot: () => fake,
     loginPassword: 'secret', registerPassword: '', authEnabled: true, authTimeoutMs: 300
   });
@@ -533,7 +534,7 @@ test('a timeout diagnostic never echoes an auth password', async () => {
 test('a synchronous protocol chat failure fails auth instead of timing out', async () => {
   const fake = new FakeBot();
   fake._client.chat = () => { throw new Error('chat write rejected'); };
-  const real = new RealBot({ authCommandsEnabled: true,  name: '________', loginPassword: 'secret', registerPassword: '', authEnabled: true, authTimeoutMs: 12000 });
+  const real = new RealBot({ roster: FLEET_NAMES, authCommandsEnabled: true,  name: '________', loginPassword: 'secret', registerPassword: '', authEnabled: true, authTimeoutMs: 12000 });
   real.bot = fake;
   real.connected = true;
   real.spawned = true;
@@ -546,7 +547,7 @@ test('a synchronous protocol chat failure fails auth instead of timing out', asy
 });
 
 test('a spawn that arrives before the spawn waiter is not lost when auth is still pending', async () => {
-  const real = new RealBot({ authCommandsEnabled: true,  name: '________', createBot: () => new FakeBot(), loginPassword: 'secret', registerPassword: '' });
+  const real = new RealBot({ roster: FLEET_NAMES, authCommandsEnabled: true,  name: '________', createBot: () => new FakeBot(), loginPassword: 'secret', registerPassword: '' });
   real.connection.begin({ host: 'example.test', port: 25565 });
   for (const state of [STATES.TCP_CONNECTING, STATES.HANDSHAKING, STATES.CONFIGURATION, STATES.AWAITING_SPAWN]) {
     assert.equal(real.connection.transition(state), true);
@@ -625,7 +626,7 @@ test('login, spawn and the client tick loop are one validated session', async ()
 test('stale events from a replaced socket cannot touch the new session', async () => {
   const fakes = [];
   const real = new RealBot({
-    name: '10101000',
+    roster: FLEET_NAMES, name: '10101000',
     createBot: () => {
       const fake = new FakeBot();
       fakes.push(fake);
@@ -702,7 +703,7 @@ test('a join-time respawn packet while auth is pending is not called a respawn',
   const logs = [];
   const logger = { debug() {}, info(message) { logs.push(String(message)); }, warn() {}, error() {} };
   const fake = new FakeBot();
-  const real = new RealBot({ authCommandsEnabled: true, 
+  const real = new RealBot({ roster: FLEET_NAMES, authCommandsEnabled: true, 
     name: '01010100', createBot: () => fake, logger,
     loginPassword: 'secret', registerPassword: '', authEnabled: true, authTimeoutMs: 500
   });
@@ -953,7 +954,7 @@ test('five independent bots keep five generations and their own tick loops', asy
 });
 
 test('the server anchor is read after relative teleport flags are applied', () => {
-  const real = new RealBot({ name: '________', createBot: () => new FakeBot(), authEnabled: false, loginPassword: '', registerPassword: '' });
+  const real = new RealBot({ roster: FLEET_NAMES, name: '________', createBot: () => new FakeBot(), authEnabled: false, loginPassword: '', registerPassword: '' });
   real.bot = new FakeBot();
   real.bot.entity = { position: { x: 5.123, y: 64, z: 6.456 }, yaw: 0.75, pitch: -0.25 };
   real.lastServerPosition = { x: 5, y: 64, z: 6, yaw: 0, pitch: 0 };

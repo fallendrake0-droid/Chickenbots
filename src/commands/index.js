@@ -5,6 +5,19 @@ const path = require('path');
 const { CommandRegistry, CommandError } = require('./registry');
 const { COMMAND_METADATA } = require('./metadata');
 const { config, BOT_NAMES } = require('../config');
+
+/** The roster this runtime actually runs: the coordinator's list, else the shipped one. */
+function rosterOf(services) {
+  if (services && services.coordinator && Array.isArray(services.coordinator.botNames) && services.coordinator.botNames.length) {
+    return services.coordinator.botNames;
+  }
+  // A partially wired service bag (tests, tooling) may only have the bot map.
+  if (services && services.bots && typeof services.bots.keys === 'function') {
+    const names = [...services.bots.keys()];
+    if (names.length) return names;
+  }
+  return BOT_NAMES;
+}
 const { SchematicLibrary } = require('../schematics/library');
 const { SchematicBuilder } = require('../builder/builder');
 const { validateLibrary, formatValidationReport } = require('../schematics/validate');
@@ -44,7 +57,7 @@ function parseOrigin(args, start = 0) {
 function pickBot(services, name = null) {
   if (name) {
     const bot = services.bots.get(name);
-    if (!bot) throw new CommandError(`unknown bot ${name}; roster: ${BOT_NAMES.join(', ')}`);
+    if (!bot) throw new CommandError(`unknown bot ${name}; roster: ${rosterOf(services).join(', ')}`);
     return bot;
   }
   const leader = services.coordinator ? services.coordinator.leader : null;
@@ -734,7 +747,7 @@ function registerAll(services, registry) {
     execute: async () => {
       const checks = [];
       checks.push({ name: 'roster', ok: JSON.stringify(config.team.names) === JSON.stringify(BOT_NAMES) && config.team.names.length === BOT_NAMES.length, detail: config.team.names.join(', ') });
-      checks.push({ name: 'server-default', ok: config.server.host === 'EmpiSMP.aternos.me' && config.server.port === 32990 && config.server.version === 'auto', detail: `${config.server.host}:${config.server.port} (${config.server.version})` });
+      checks.push({ name: 'server-default', ok: config.server.host === 'BGC1-d99X.aternos.me' && config.server.port === 25565 && config.server.version === 'auto', detail: `${config.server.host}:${config.server.port} (${config.server.version})` });
       checks.push({ name: 'pve-enabled', ok: config.autonomy.pve !== false, detail: String(config.autonomy.pve) });
       checks.push({ name: 'pvp-explicit-only', ok: config.autonomy.pvp === true, detail: `${config.autonomy.pvp} (explicit target list still required)` });
       checks.push({ name: 'ai-disabled', ok: config.autonomy.ai.enabled === false, detail: 'deterministic local intelligence' });
@@ -755,7 +768,7 @@ function registerAll(services, registry) {
           detail: `${libraryStats.uniqueGeometry}/${libraryStats.count} unique manifest geometries${custom ? ` + ${custom} custom design(s)` : ''}`
         });
       }
-      checks.push({ name: 'bots-configured', ok: services.bots.size === BOT_NAMES.length, detail: `${services.bots.size} bots loaded` });
+      checks.push({ name: 'bots-configured', ok: services.bots.size === rosterOf(services).length, detail: `${services.bots.size} bots loaded` });
       const zone = workZone(services.runtime ? services.runtime.home : null, { margin: config.workZone ? config.workZone.margin : 0 });
       checks.push({
         name: 'work-zone',
@@ -1673,11 +1686,11 @@ function registerAll(services, registry) {
           title: `Fleet ${type}${parsed.label ? `: ${parsed.label}` : ''}`,
           description: 'One command, one task per roster member.',
           priority: 50,
-          assignedBots: BOT_NAMES.slice(),
+          assignedBots: rosterOf(services).slice(),
           metadata: { source: 'task fleet', params: parsed.params }
         });
         const assigned = [];
-        for (const name of BOT_NAMES) {
+        for (const name of rosterOf(services)) {
           const created = services.taskBoard.addTask({
             type, label: `${parsed.label || type} (${name})`, priority: 50,
             params: { ...parsed.params },
@@ -1767,8 +1780,8 @@ function registerAll(services, registry) {
       if (action === 'retry') {
         const target = args[1];
         if (!target) throw new CommandError('queue retry requires a bot name or "all"');
-        const names = target === 'all' ? BOT_NAMES : [target];
-        for (const name of names) if (!services.bots.has(name)) throw new CommandError(`unknown bot ${name}; roster: ${BOT_NAMES.join(', ')}`);
+        const names = target === 'all' ? rosterOf(services) : [target];
+        for (const name of names) if (!services.bots.has(name)) throw new CommandError(`unknown bot ${name}; roster: ${rosterOf(services).join(', ')}`);
         const results = [];
         for (const name of names) results.push(await services.runtime.reconnectBot(name));
         return { ok: results.every((result) => result.ok !== false), results };

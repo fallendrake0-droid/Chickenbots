@@ -78,7 +78,10 @@ test('a gap with no safe landing is not turned into a jump edge', () => {
     maxNodes: 4000
   });
   assert.equal(result.ok, false);
-  assert.equal(result.reason, 'no-path');
+  // The landing cell has no support at all, so this is "the destination is not
+  // a stance", reported by name instead of as a generic empty search.
+  assert.equal(result.reason, 'goal-not-standable');
+  assert.equal(result.code, 'NO_STANDABLE_GOAL');
 });
 
 test('jump edges can be disabled for conservative callers', () => {

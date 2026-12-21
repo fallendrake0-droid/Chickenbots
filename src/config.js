@@ -119,13 +119,14 @@ const REQUESTED_VIEW_DISTANCE = envViewDistance('MC_VIEW_DISTANCE', 2);
 const VIEW_DISTANCE_MAX = envInt('MC_VIEW_DISTANCE_MAX', 2);
 
 /**
- * The five bot usernames are fixed. The roster was reduced from ten to five
- * so one process holds two chunks per bot without replaying the chunk-burst
- * stalls seen in the 2026-11-25 live run. Never rename, never add bots.
+ * The bot username is fixed. The roster was reduced from five to one: one
+ * process, one account, one Minecraft session, which also removes the
+ * join-throttle and chunk-burst pressure that shaped the older five-bot
+ * runtime. The fleet coordinator, teamwork and multi-bot controllers still
+ * accept any roster, and `TeamRuntime` takes an explicit `botNames` list, so
+ * the multi-bot behaviour stays exercised by the test suite.
  */
-const BOT_NAMES = Object.freeze([
-  '________', '10101000', '01010100', '11001100', '00110000'
-]);
+const BOT_NAMES = Object.freeze(['________']);
 
 const DEFAULT_RESERVES = Object.freeze({
   food: 128,
@@ -147,8 +148,8 @@ const config = {
     logs: path.join(ROOT, 'logs')
   },
   server: {
-    host: env('MC_HOST', 'EmpiSMP.aternos.me'),
-    port: envInt('MC_PORT', 32990),
+    host: env('MC_HOST', 'BGC1-d99X.aternos.me'),
+    port: envInt('MC_PORT', 25565),
     version: env('MC_VERSION', 'auto'),
     // Resolve 'auto' with a validated status ping before any login socket is
     // opened. A sleeping Aternos server can report protocol -1; retrying that
@@ -566,7 +567,7 @@ function validateConfig(candidate = config, { requireCredentials = false, simula
     fail('server.requestedViewDistance', "must be tiny, short, normal, far or an integer from 2 to 32");
   }
   if (Number.isInteger(server.viewDistanceMax) && viewDistanceNumber(requestedViewDistance) > server.viewDistanceMax) {
-    warn('server.viewDistance', `requested ${requestedViewDistance} is capped to ${server.viewDistanceMax} chunks for a five-bot process`);
+    warn('server.viewDistance', `requested ${requestedViewDistance} is capped to ${server.viewDistanceMax} chunks for a multi-bot process`);
   }
   integer('server.loginTimeoutMs', server.loginTimeoutMs, 1000, 600000);
   integer('server.configurationTimeoutMs', server.configurationTimeoutMs, 1000, 600000);

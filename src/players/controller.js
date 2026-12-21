@@ -29,9 +29,12 @@ function textOnly(value, max = 200) {
  * A player is never attacked by this controller.
  */
 class PlayerController {
-  constructor({ bot, registry = null, combat = null, logger = null } = {}) {
+  constructor({ bot, registry = null, combat = null, logger = null, teamNames = BOT_NAMES } = {}) {
     if (!bot) throw new Error('PlayerController requires a bot');
     this.bot = bot;
+    // Teammates are never valid targets. The shipped roster is one bot; a fleet
+    // passes its own list so every teammate name is still refused.
+    this.teamNames = Array.isArray(teamNames) && teamNames.length ? teamNames : BOT_NAMES;
     this.registry = registry;
     this.combat = combat;
     this.logger = logger;
@@ -142,7 +145,7 @@ class PlayerController {
     // before rejecting a player the fleet has in fact just seen.
     if (this.registry) this.registry.observeBot(this.bot);
     const raw = String(name || '').trim();
-    if (BOT_NAMES.some((bot) => bot.toLowerCase() === raw.toLowerCase())) {
+    if (this.teamNames.some((bot) => bot.toLowerCase() === raw.toLowerCase())) {
       return { ok: false, code: 'TEAMMATE', error: `${raw} is a team bot, not a player` };
     }
     const cleaned = cleanName(name);

@@ -68,10 +68,15 @@ class RealBot extends BotAdapter {
     authMaxAttempts = config.server.authMaxAttempts,
     authRetryDelayMs = config.server.authRetryDelayMs,
     authLoginTemplate = config.server.authLoginTemplate,
-    authRegisterTemplate = config.server.authRegisterTemplate
+    authRegisterTemplate = config.server.authRegisterTemplate,
+    roster = BOT_NAMES
   } = {}) {
     super({ name, logger: logger || new Logger({ level: config.logging.level }), speed: 1 });
-    if (!BOT_NAMES.includes(name)) throw new Error(`refusing to create a bot outside the fixed team roster: ${name}`);
+    // The shipped roster is one name. A caller that owns a different roster
+    // (a multi-bot test fleet, or an experimental deployment) must pass it
+    // explicitly; an unnamed extra account is still refused.
+    const allowed = Array.isArray(roster) && roster.length ? roster : BOT_NAMES;
+    if (!allowed.includes(name)) throw new Error(`refusing to create a bot outside the fixed team roster: ${name}`);
     this.host = host;
     this.port = port;
     this.version = version;

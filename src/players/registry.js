@@ -2,7 +2,9 @@
 
 const { BOT_NAMES } = require('../config');
 
-const TEAM = new Set(BOT_NAMES.map((name) => String(name).toLowerCase()));
+// Lower-cased roster names. The shipped roster is one bot; a fleet caller can
+// supply its own list so teammates are never recorded as unknown players.
+const DEFAULT_TEAM = new Set(BOT_NAMES.map((name) => String(name).toLowerCase()));
 const ONLINE_WINDOW_MS = 15000;
 const POSITION_FRESH_MS = 5000;
 const MAX_PLAYERS = 200;
@@ -12,18 +14,18 @@ const MAX_EVENTS = 500;
 const GAMEMODES = { 0: 'survival', 1: 'creative', 2: 'adventure', 3: 'spectator' };
 const UUID_PATTERN = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 
-function cleanName(value) {
+function cleanName(value, team = DEFAULT_TEAM) {
   const name = String(value || '').trim();
   if (!name || name.length > MAX_NAME_LENGTH) return null;
   // Minecraft names are ASCII; rejecting control characters keeps dashboard
   // rows and command output free of injected newlines.
   if (!/^[A-Za-z0-9_]{1,32}$/.test(name)) return null;
-  if (TEAM.has(name.toLowerCase())) return null;
+  if (team.has(name.toLowerCase())) return null;
   return name;
 }
 
-function nameKey(value) {
-  const cleaned = cleanName(value);
+function nameKey(value, team = DEFAULT_TEAM) {
+  const cleaned = cleanName(value, team);
   return cleaned ? cleaned.toLowerCase() : null;
 }
 
@@ -59,8 +61,10 @@ function validUuid(value) {
  * identity, position freshness and the relationship category shown to humans.
  */
 class PlayerRegistry {
-  constructor({ now = () => Date.now(), ttlMs = 30 * 60 * 1000, maxPlayers = MAX_PLAYERS } = {}) {
+  constructor({ now = () => Date.now(), ttlMs = 30 * 60 * 1000, maxPlayers = MAX_PLAYERS, botNames = BOT_NAMES } = {}) {
     this.now = now;
+    const roster = Array.isArray(botNames) && botNames.length ? botNames : BOT_NAMES;
+    this.team = new Set(roster.map((name) => String(name).toLowerCase()));
     this.ttlMs = ttlMs;
     this.maxPlayers = maxPlayers;
     this.players = new Map(); // lower-case name key -> entry
@@ -137,11 +141,16 @@ class PlayerRegistry {
   }
 
   /** Merge one sighting. Untrusted names and non-finite positions are refused. */
+  /** True when `name` is one of this registry's roster accounts. */
+  isTeam(name) {
+    return this.team.has(String(name || '').trim().toLowerCase());
+  }
+
   observe(name, {
     bot = null, position = null, health = null, gamemode = null, ping = null,
     uuid = null, dimension = null, source = 'entity', seenAt = null, manual = false
   } = {}) {
-    const cleaned = cleanName(name);
+    const cleaned = cleanName(name, this.team);
     if (!cleaned) { this.stats.rejected++; return null; }
     const entry = this._entry(cleaned);
     if (!entry) { this.stats.rejected++; return null; }
@@ -150,7 +159,7 @@ class PlayerRegistry {
     const previousOnline = this._isOnline(entry, at);
     entry.lastSeen = Math.max(entry.lastSeen, at);
     if (first) entry.firstSeen = at;
-    if (bot && BOT_NAMES.includes(bot)) entry.seenBy.add(bot);
+    if (bot && this.team.has(String(bot).toLowerCase())) entry.seenBy.add(bot);
     if (source === 'entity' || source === 'manual') entry.source = source;
     else if (source === 'server_list' && entry.source !== 'entity' && entry.source !== 'manual') entry.source = source;
     if (manual) entry.manual = true;
@@ -215,7 +224,7 @@ class PlayerRegistry {
     for (const entity of entities) {
       if (!entity) continue;
       const name = entity.username || entity.name;
-      if (!cleanName(name)) continue;
+      if (!cleanName(name, this.team)) continue;
       if (entity.type && entity.type !== 'player' && entity.type !== 'human') continue;
       const entry = this.observe(name, {
         bot: bot.name, position: entity.position, health: entity.health,
@@ -234,7 +243,7 @@ class PlayerRegistry {
       server = typeof bot.serverPlayers === 'function' ? (bot.serverPlayers() || []) : [];
     } catch (_) { server = []; }
     for (const row of server) {
-      if (!row || !cleanName(row.name)) continue;
+      if (!row || !cleanName(row.name, this.team)) continue;
       this.observe(row.name, {
         bot: bot.name, health: null, gamemode: row.gamemode, ping: row.ping,
         uuid: row.uuid || row.id, source: 'server_list', seenAt: at
@@ -250,7 +259,7 @@ class PlayerRegistry {
   }
 
   add(name, { notes = null, tags = [], dimension = null } = {}) {
-    const cleaned = cleanName(name);
+    const cleaned = cleanName(name, this.team);
     if (!cleaned) return { ok: false, code: 'INVALID_NAME', error: `invalid player name '${name}'` };
     const entry = this._entry(cleaned);
     const existed = entry.lastSeen !== 0;

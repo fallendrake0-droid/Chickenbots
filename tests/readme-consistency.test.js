@@ -14,20 +14,21 @@ const README = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
 // so a version bump does not fail a roster test. The release wording itself is
 // owned by version-consistency.test.js and the changelog.
 const minor = version.split('.').slice(0, 2).join('.');
-const VERSION_LINE = new RegExp(`^# Chickenbots V${minor.replace('.', '\\.')}\\n\\n\\*\\*Current release: V${minor.replace('.', '\\.')} — [^\\n]+\\*\\*\\n\\nFive autonomous Minecraft bots`, 'm');
+const VERSION_LINE = new RegExp(`^# Chickenbots V${minor.replace('.', '\\.')}\\n\\n\\*\\*Current release: V${minor.replace('.', '\\.')} — [^\\n]+\\*\\*\\n\\nOne autonomous Minecraft bot`, 'm');
 
-test('README describes the five-bot roster it actually configures', () => {
-  assert.equal(BOT_NAMES.length, 5, 'the runtime roster is frozen at five');
+test('README describes the single-bot roster it actually configures', () => {
+  assert.equal(BOT_NAMES.length, 1, 'the runtime roster is a single account');
   assert.match(README.slice(0, 900), VERSION_LINE);
   assert.doesNotMatch(README.slice(0, 900), /Ten autonomous Minecraft bots/);
+  assert.match(README.slice(0, 900), /One autonomous Minecraft bot that/);
 
   const roster = README.match(/roster \(fixed\):([\s\S]*?)\nserver:/);
   assert.ok(roster, 'README must publish the fixed roster');
   const names = roster[1].match(/[01_]{8}/g) || [];
   assert.deepEqual(names.sort(), BOT_NAMES.slice().sort(), 'README roster must equal src/config BOT_NAMES');
 
-  assert.match(README, /The five usernames are frozen in `src\/config\.js`/);
-  assert.match(README, /password for\nthe five accounts/);
+  assert.match(README, /The username is frozen in `src\/config\.js`/);
+  assert.match(README, /password for\nthe configured account/);
   assert.doesNotMatch(README, /the ten accounts/);
 });
 

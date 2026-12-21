@@ -10,7 +10,7 @@ const { TARGET_MODES } = require('../src/combat/players');
 const { ROLES: WOODCUTTING_ROLES } = require('../src/actions/woodcutting');
 const { SURVIVAL_FEATURES } = require('../src/actions/survival');
 const { FORMATIONS } = require('../src/team/formations');
-const { createRuntime } = require('../src/runtime');
+const { createRuntime } = require('./support/fleet');
 const { createDashboard } = require('../src/dashboard/server');
 const { normalizeMineTarget, isMineableTarget } = require('../src/actions/miningCatalog');
 

@@ -13,7 +13,7 @@ const { PvpPolicy } = require('../src/combat/players');
 const { TeamCombatCoordinator } = require('../src/combat/team');
 const { profileFor, isHostile, isNeutral, hostileRegistry, neutralRegistry } = require('../src/combat/mobs');
 const { COMBAT_STATES, ACTION_PRIORITY } = require('../src/combat/constants');
-const { TeamRuntime } = require('../src/runtime');
+const { TeamRuntime, FLEET_NAMES } = require('./support/fleet');
 const { RealBot } = require('../src/bot/realBot');
 
 const NAMES = ['________', '10101000', '01010100', '11001100', '00110000'];
@@ -189,7 +189,7 @@ test('a vanished target is unknown, not a verified kill', () => {
 });
 
 test('PvP policy is explicit, refuses teammates/protected players and requires enablement', () => {
-  const policy = new PvpPolicy({ enabled: false });
+  const policy = new PvpPolicy({ enabled: false, teamNames: FLEET_NAMES });
   const [enemy, friend] = players();
   assert.equal(policy.canEngage(enemy).code, 'PVP_DISABLED');
   policy.setEnabled(true);
@@ -293,7 +293,7 @@ test('five-bot coordinator uses unique roles, one focus target and non-overlappi
 
 
 test('combat commands control the real five-bot fleet and never authorise a teammate', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   await runtime.init();
   try {
     const run = (line) => runtime.commands.execute(line, { source: 'cli' });

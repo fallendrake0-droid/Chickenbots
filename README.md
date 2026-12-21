@@ -1,18 +1,18 @@
-# Chickenbots V6.3
+# Chickenbots V6.4
 
-**Current release: V6.3 — verified-completion bug-fix release.**
+**Current release: V6.4 — single-bot deployment, Aternos server target and a goal-stance navigation fix.**
 
-Five autonomous Minecraft bots that survive, prepare a real site, run materials and warehouse
-logistics, light and secure the ground, then build a validated schematic on a vanilla **Overworld**
-server. V6 adds a complete five-bot combat engine — PvE threat profiles, explicit-only PvP,
+One autonomous Minecraft bot that survives, prepares a real site, runs materials and warehouse
+logistics, lights and secures the ground, then builds a validated schematic on a vanilla **Overworld**
+server. V6 adds a complete fleet combat engine — PvE threat profiles, explicit-only PvP,
 weapon/armour evaluation, offhand totems, consumables, team roles, focus fire, rescue and retreat —
 on top of the V5 construction crew and the existing survival, excavation and builder stack. Everything
 is local, deterministic and configuration-driven. There is **no AI service, no API key and no cloud inference** anywhere in the
 runtime; the optional AI hook exists as a disabled flag.
 
 ```
-roster (fixed):  ________   10101000   01010100   11001100   00110000
-server:          EmpiSMP.aternos.me:32990   (MC_VERSION=auto, ViaVersion/ViaBackwards friendly)
+roster (fixed):  ________
+server:          BGC1-d99X.aternos.me:25565   (MC_VERSION=auto, ViaVersion/ViaBackwards friendly)
 dashboard:       http://127.0.0.1:3000      (loopback by default; preview opts into 0.0.0.0)
 ```
 
@@ -30,7 +30,7 @@ dashboard:       http://127.0.0.1:3000      (loopback by default; preview opts i
 ```bash
 npm install
 cp .env.example .env          # optional; defaults already match the required server
-npm start                     # live: connects all five bots
+npm start                     # live: connects the configured bot
 npm start -- --simulate       # deterministic local simulation (no network)
 npm run cli -- --simulate     # interactive command shell
 npm test                      # full test suite
@@ -60,7 +60,7 @@ Useful scripts:
 
 | script | what it actually does |
 | --- | --- |
-| `npm start` | creates the runtime, connects the five bots, starts autonomy + dashboard |
+| `npm start` | creates the runtime, connects the configured bot, starts autonomy + dashboard |
 | `npm start -- --simulate` | boots the deterministic mock world and the full dashboard |
 | `npm run cli -- --simulate "status"` | runs one command through the shared validated handler |
 | `npm test` | all layer tests (team, excavation, construction, schematics, builder, survival, combat, controllers) |
@@ -464,8 +464,8 @@ All values can be set in `.env` or the environment. Defaults matter and are pres
 
 | variable | default | meaning |
 | --- | --- | --- |
-| `MC_HOST` | `EmpiSMP.aternos.me` | server address |
-| `MC_PORT` | `32990` | server port |
+| `MC_HOST` | `BGC1-d99X.aternos.me` | server address |
+| `MC_PORT` | `25565` | server port (Aternos shows the real one in its panel; override if different) |
 | `MC_VERSION` | `auto` | protocol negotiation; Aternos ViaVersion handles the rest |
 | `MC_VERSION_PROBE_TIMEOUT_MS` | `8000` | validated status-ping timeout before opening login sockets |
 | `MC_SERVER_START_DELAY_MS` | `30000` | wait between probes while Aternos reports offline/starting (`protocol -1`) |
@@ -538,11 +538,13 @@ All values can be set in `.env` or the environment. Defaults matter and are pres
 **Credential note.** Earlier revisions of this repository contained a literal demo password in
 `src/config.js`, `.env.example` and this README. It has been removed from the current tree; no value is
 reproduced here. Treat that historical value as compromised, rotate the Minecraft/AuthMe password for
-the five accounts, and keep the new value only in an untracked `.env`. `npm run check:secrets` fails if
-a credential-shaped value or the old demo value is committed again.
+the configured account, and keep the new value only in an untracked `.env`. `npm run check:secrets`
+fails if a credential-shaped value or the old demo value is committed again.
 
-The five usernames are frozen in `src/config.js`. `RealBot` throws if asked to construct any other
-name, and the runtime always builds exactly the same five bots.
+The username is frozen in `src/config.js`. `RealBot` throws if asked to construct a name outside the
+roster, and the runtime builds exactly the configured list — one bot by default. `TeamRuntime` accepts
+an explicit `botNames` list (and `RealBot` a matching `roster`), which is how the test suite exercises
+fleet cooperation without changing the shipped single-bot configuration.
 
 ---
 
@@ -908,7 +910,7 @@ commissioning.
 ## Limitations / next commissioning step
 
 * Live server behaviour depends on the actual Aternos plugins, ViewDistance, pathfinding and
-  latency; the runtime surfaces connection errors and refuses autonomy until all five bots are ready.
+  latency; the runtime surfaces connection errors and refuses autonomy until every roster bot is ready.
   Bots are spaced by `MC_CONNECT_STAGGER_MS` and `MC_JOIN_INTERVAL_MS` (positive by default, with jitter). If Paper/Aternos applies a
   per-IP join throttle, that throttle or a socket that never reaches spawn pauses **every** join. All failures in the same
   outage are one strike, so four bots timing out do not turn a 90s pause into 10 minutes; a bot that

@@ -9,12 +9,13 @@ const { TeamCoordinator } = require('../src/team/teamCoordinator');
 const { ExcavationManager } = require('../src/excavate/manager');
 const { ExcavationExecutor } = require('../src/excavate/executor');
 const { ExcavationVerifier } = require('../src/excavate/verifier');
+const { FLEET_NAMES } = require('./support/fleet');
 const { BOT_NAMES } = require('../src/config');
 
 function setup({ flat = true } = {}) {
   const world = new MockWorld({ flat, guaranteedOres: false });
   const bots = new Map();
-  for (const name of BOT_NAMES) {
+  for (const name of FLEET_NAMES) {
     const bot = new MockBot({
       name,
       world,
@@ -23,7 +24,7 @@ function setup({ flat = true } = {}) {
     });
     bots.set(name, bot);
   }
-  const coordinator = new TeamCoordinator({ autoPlan: false });
+  const coordinator = new TeamCoordinator({ botNames: FLEET_NAMES, autoPlan: false });
   coordinator.enable();
   for (const [name, bot] of bots) coordinator.updateBot(name, bot.summary());
   coordinator.tick();
@@ -334,7 +335,7 @@ test('executeTask refuses a task owned by another bot or already terminal', asyn
   });
   const entry = res.excavation.tasks[0];
   const owner = entry.assignedTo;
-  const other = BOT_NAMES.find((name) => name !== owner && name !== '________');
+  const other = FLEET_NAMES.find((name) => name !== owner && name !== '________');
   const task = coordinator.board.getTask(entry.taskId);
   const target = { x: entry.region.min.x, y: entry.region.min.y, z: entry.region.min.z };
   assert.notEqual(world.getBlock(target).name, 'air');
@@ -435,7 +436,7 @@ test('a completion whose ownership changed is rejected, not reported as success'
   });
   const entry = res.excavation.tasks[0];
   const owner = entry.assignedTo;
-  const other = BOT_NAMES.find((name) => name !== owner && name !== '________');
+  const other = FLEET_NAMES.find((name) => name !== owner && name !== '________');
   const task = coordinator.board.getTask(entry.taskId);
   const originalRun = ExcavationExecutor.prototype.run;
   const originalVerify = ExcavationVerifier.prototype.verifyRegion;

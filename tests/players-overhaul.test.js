@@ -9,7 +9,7 @@ const { PvpPolicy } = require('../src/combat/players');
 const { MockWorld } = require('../src/bot/mockWorld');
 const { MockBot } = require('../src/bot/mockBot');
 const { CombatController } = require('../src/actions/combat');
-const { createRuntime } = require('../src/runtime');
+const { createRuntime, FLEET_NAMES } = require('./support/fleet');
 
 function entity(name, position = { x: 4, y: 65, z: 0 }, extra = {}) {
   return {
@@ -24,15 +24,15 @@ function fixture() {
   const alex = entity('Alex');
   world.entities.push(alex);
   bot.serverPlayerList = [{ name: 'Alex', ping: 20, gamemode: 0 }];
-  const registry = new PlayerRegistry();
+  const registry = new PlayerRegistry({ botNames: FLEET_NAMES });
   registry.observeBot(bot);
   const combat = new CombatController({ bot });
-  const controller = new PlayerController({ bot, registry, combat });
+  const controller = new PlayerController({ bot, registry, combat, teamNames: FLEET_NAMES });
   return { world, bot, alex, registry, combat, controller };
 }
 
 test('player identity is case-insensitive and a UUID rename merges instead of duplicating', () => {
-  const registry = new PlayerRegistry();
+  const registry = new PlayerRegistry({ botNames: FLEET_NAMES });
   const uuid = '00000000-0000-4000-8000-000000000001';
   registry.observe('AlexOld', { uuid, position: { x: 1, y: 64, z: 2 }, source: 'entity', bot: '10101000' });
   registry.observe('alexold', { uuid, position: { x: 2, y: 64, z: 2 }, source: 'entity', bot: '01010100' });

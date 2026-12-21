@@ -19,8 +19,13 @@ const OBSERVATION_TYPES = Object.freeze([
  * before acting: `fresh()` only filters by age, never by truth.
  */
 class TeamMemory {
-  constructor({ maxObservations = 4000, defaultTtlMs = 300000, now = () => Date.now() } = {}) {
+  constructor({ maxObservations = 4000, defaultTtlMs = 300000, now = () => Date.now(), botNames = BOT_NAMES } = {}) {
     this.maxObservations = maxObservations;
+    // Attributable observations must come from a roster member. The shipped
+    // roster is one bot; a fleet caller passes its own list so teammates stay
+    // attributable without widening the shipped configuration.
+    const roster = Array.isArray(botNames) && botNames.length ? botNames : BOT_NAMES;
+    this.botNames = new Set(roster.map((name) => String(name)));
     this.defaultTtlMs = defaultTtlMs;
     this.now = now;
     this.observations = [];
@@ -47,7 +52,7 @@ class TeamMemory {
   }
 
   _isBotName(name) {
-    return typeof name === 'string' && BOT_NAMES.includes(name);
+    return typeof name === 'string' && this.botNames.has(name);
   }
 
   _identity(obs) {

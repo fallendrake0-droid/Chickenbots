@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { createRuntime } = require('../src/runtime');
+const { createRuntime } = require('./support/fleet');
 
 async function runtime(options = {}) {
   return createRuntime({ simulate: true, dashboard: false, ...options });

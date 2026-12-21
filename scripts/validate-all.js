@@ -4,7 +4,7 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { config } = require('../src/config');
+const { config, BOT_NAMES } = require('../src/config');
 const { loadManifest } = require('../src/schematics/library');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -40,8 +40,8 @@ function consistency() {
     checks.push({ name, ok, detail });
     process.stdout.write(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}\n`);
   };
-  check('roster is exactly five fixed usernames', () => ({ ok: JSON.stringify(config.team.names) === JSON.stringify(['________', '10101000', '01010100', '11001100', '00110000']) && config.team.names.length === 5, detail: config.team.names.join(', ') }));
-  check('default server preserved', () => ({ ok: config.server.host === 'EmpiSMP.aternos.me' && config.server.port === 32990 && config.server.version === 'auto', detail: `${config.server.host}:${config.server.port}` }));
+  check('roster matches the configured bot list', () => ({ ok: JSON.stringify(config.team.names) === JSON.stringify(BOT_NAMES) && BOT_NAMES.length >= 1, detail: config.team.names.join(', ') }));
+  check('default server preserved', () => ({ ok: config.server.host === 'BGC1-d99X.aternos.me' && config.server.port === 25565 && config.server.version === 'auto', detail: `${config.server.host}:${config.server.port}` }));
   check('release version agrees across package, README, changelog and notes', () => {
     const pkg = require('../package.json');
     const lock = require('../package-lock.json');

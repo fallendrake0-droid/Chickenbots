@@ -10,7 +10,7 @@ const { acquireLiveLock } = require('./liveLock');
 const { commandReport } = require('./commands/format');
 
 function usage() {
-  process.stdout.write(`Chickenbots V6.3 CLI
+  process.stdout.write(`Chickenbots V6.4 CLI
 
 Usage: node src/cli.js [--live] [--no-dashboard] ["command"]
 

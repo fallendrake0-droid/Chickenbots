@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createRuntime } = require('../src/runtime');
+const { createRuntime, FLEET_NAMES } = require('./support/fleet');
 const { config } = require('../src/config');
 const { RealBot } = require('../src/bot/realBot');
 
@@ -27,7 +27,7 @@ test('top-level goto moves the leader to x/y/z', async () => {
 test('top-level goto accepts a leading or trailing bot name', async () => {
   const runtime = await createRuntime({ simulate: true, dashboard: false });
   try {
-    const name = config.team.names[1];
+    const name = FLEET_NAMES[1];
     for (const line of [`goto ${name} 12 66 12`, `goto 12 66 12 ${name}`]) {
       const result = await runtime.commands.execute(line, { source: 'internal' });
       assert.equal(result.result.ok, true, `${line}: ${JSON.stringify(result.result).slice(0, 400)}`);
@@ -45,8 +45,8 @@ test('goto all fans out and reports every bot', async () => {
   try {
     const result = await runtime.commands.execute('goto all 0 65 0', { source: 'internal' });
     assert.equal(result.result.ok, true, JSON.stringify(result.result).slice(0, 400));
-    assert.equal(result.result.bots, config.team.names.length);
-    assert.equal(result.result.completed, config.team.names.length);
+    assert.equal(result.result.bots, FLEET_NAMES.length);
+    assert.equal(result.result.completed, FLEET_NAMES.length);
     assert.equal(result.result.failed, 0);
   } finally {
     await runtime.shutdown('test');
@@ -67,7 +67,7 @@ test('goto rejects missing or extra coordinates with a usable message', async ()
 });
 
 test('operator goto lifts a block Y into a standable feet position', () => {
-  const real = new RealBot({ name: config.team.names[0], createBot: () => ({}) });
+  const real = new RealBot({ name: FLEET_NAMES[0], createBot: () => ({}) });
   real.getBlock = (pos) => ({ name: pos.y === 64 ? 'grass_block' : 'air' });
   assert.equal(real._standableY({ x: 0, y: 64, z: 0 }), 65);
   assert.equal(real._standableY({ x: 0, y: 65, z: 0 }), 65);
@@ -98,9 +98,9 @@ test('goto all assigns every bot its own stance instead of stacking the fleet', 
   try {
     const result = await runtime.commands.execute('goto all 20 65 20', { source: 'internal' });
     assert.equal(result.result.ok, true, JSON.stringify(result.result).slice(0, 400));
-    assert.equal(result.result.completed, config.team.names.length);
+    assert.equal(result.result.completed, FLEET_NAMES.length);
     const stances = new Set(result.result.results.map((row) => `${row.position.x},${row.position.y},${row.position.z}`));
-    assert.equal(stances.size, config.team.names.length, `stacked stances: ${[...stances].join(' | ')}`);
+    assert.equal(stances.size, FLEET_NAMES.length, `stacked stances: ${[...stances].join(' | ')}`);
     for (const row of result.result.results) {
       assert.equal(row.ok, true, `${row.bot}: ${row.code || row.error}`);
     }
@@ -112,7 +112,7 @@ test('goto all assigns every bot its own stance instead of stacking the fleet', 
 test('goto still walks up to a solid thing instead of resolving onto its roof', async () => {
   const runtime = await createRuntime({ simulate: true, dashboard: false });
   try {
-    const name = config.team.names[0];
+    const name = FLEET_NAMES[0];
     const bot = runtime.bots.get(name);
     const feet = { x: Math.round(bot.position.x), y: Math.round(bot.position.y), z: Math.round(bot.position.z) };
     const trunk = { x: feet.x + 3, y: feet.y, z: feet.z };
@@ -131,7 +131,7 @@ test('goto still walks up to a solid thing instead of resolving onto its roof', 
 test('goto an air coordinate resolves a stance within two blocks and arrives exactly', async () => {
   const runtime = await createRuntime({ simulate: true, dashboard: false });
   try {
-    const name = config.team.names[1];
+    const name = FLEET_NAMES[1];
     const bot = runtime.bots.get(name);
     const feet = { x: Math.round(bot.position.x), y: Math.round(bot.position.y), z: Math.round(bot.position.z) };
     const requested = { x: feet.x + 5, y: feet.y + 2, z: feet.z + 5 };

@@ -708,11 +708,18 @@ class NavigationManager {
           // same map again. The old operator ladder spent all three attempts
           // (and several seconds) on exactly the same search; fail now with the
           // pathfinder's reason and the measured planning time instead.
-          if (last.noPath || last.code === 'PATH_NOT_FOUND') {
+          if (last.noPath || last.code === 'PATH_NOT_FOUND' || last.code === 'NO_STANDABLE_GOAL') {
+            // A coordinate with no standable stance is not a blocked route: no
+            // amount of replanning can make it legal. Report it as its own code
+            // with a message an operator can act on (pick another stance),
+            // and do not burn the retry ladder proving it twice.
+            const notStance = last.code === 'NO_STANDABLE_GOAL';
             last = {
               ...last,
-              code: last.code || 'PATH_NOT_FOUND',
-              error: last.error || 'pathfinder found no route to the destination'
+              code: notStance ? 'NO_STANDABLE_GOAL' : (last.code || 'PATH_NOT_FOUND'),
+              error: notStance
+                ? `no standable stance at ${(requestedGoal && `${requestedGoal.x},${requestedGoal.y},${requestedGoal.z}`) || 'the destination'}: the target is inside terrain or foliage`
+                : (last.error || 'pathfinder found no route to the destination')
             };
             break;
           }

@@ -320,7 +320,9 @@ function statusSnapshot(services) {
     diagnostics: {
       runtime,
       config: {
-        roster: config.team.names,
+        // The runtime owns the roster it actually started with; config is only
+        // the default for a process that has not started one.
+        roster: services.runtime && Array.isArray(services.runtime.roster) ? [...services.runtime.roster] : config.team.names,
         server: {
           host: config.server.host,
           port: config.server.port,

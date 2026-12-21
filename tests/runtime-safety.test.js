@@ -2,13 +2,13 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { TeamRuntime } = require('../src/runtime');
+const { TeamRuntime, FLEET_NAMES } = require('./support/fleet');
 const { MockWorld } = require('../src/bot/mockWorld');
 const { MockBot } = require('../src/bot/mockBot');
 const { config } = require('../src/config');
 
 test('ready bots run safety ticks while the team is still joining', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const calls = [];
   const readyBot = { name: '________', ready: true, connected: true, spawned: true, authenticated: true, health: 20 };
   const joiningBot = { name: '10101000', ready: false, connected: false, spawned: false, authenticated: false, health: 20 };
@@ -37,7 +37,7 @@ test('ready bots run safety ticks while the team is still joining', async () => 
 });
 
 test('pausing autonomy never stops reconnect supervision', async () => {
-  const runtime = new TeamRuntime({ simulate: false, connect: true, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: false, connect: true, dashboard: false, botNames: FLEET_NAMES });
   runtime.bots = new Map();
   runtime.actions = { list: () => [] };
   runtime.running = true;
@@ -52,7 +52,7 @@ test('pausing autonomy never stops reconnect supervision', async () => {
 });
 
 test('live autonomy waits for spawn chunks to settle before starting ten pathfinders', () => {
-  const runtime = new TeamRuntime({ simulate: false, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: false, connect: false, dashboard: false, botNames: FLEET_NAMES });
   Object.defineProperty(runtime, 'allBotsReady', { configurable: true, get: () => true });
   runtime.autonomyArmed = true;
   runtime.autonomyArmedAt = runtime.now() - 1000;
@@ -65,7 +65,7 @@ test('live autonomy waits for spawn chunks to settle before starting ten pathfin
 });
 
 test('a slow controller action never blocks the autonomy tick or the next bot', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
   const started = [];
@@ -96,7 +96,7 @@ test('a slow controller action never blocks the autonomy tick or the next bot', 
 });
 
 test('a bot whose spawn column is still streaming does safety work, not pathfinding', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const calls = [];
   const bot = { name: '________', connected: true, spawned: true, health: 20, isChunkReady: () => false };
   runtime.actions = {
@@ -116,7 +116,7 @@ test('a bot whose spawn column is still streaming does safety work, not pathfind
 });
 
 test('a terminal kick is reconnected even if the legacy connected flag is stale', async () => {
-  const runtime = new TeamRuntime({ simulate: false, connect: true, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: false, connect: true, dashboard: false, botNames: FLEET_NAMES });
   runtime.serverVersion = '26.1';
   const started = [];
   runtime._startConnection = (bot) => { started.push(bot.name); return Promise.resolve({ ok: true }); };
@@ -145,7 +145,7 @@ test('connect() reopens a socket after a terminal kick left connected=true', asy
 });
 
 test('reconnect supervision is callable even while a bot action is in flight', async () => {
-  const runtime = new TeamRuntime({ simulate: false, connect: true, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: false, connect: true, dashboard: false, botNames: FLEET_NAMES });
   runtime.serverVersion = '26.1';
   let recovered = 0;
   runtime._recoverDisconnected = async () => { recovered++; };
@@ -155,7 +155,7 @@ test('reconnect supervision is callable even while a bot action is in flight', a
 });
 
 test('bots wait for the version probe instead of burning attempts on VERSION_UNRESOLVED', async () => {
-  const runtime = new TeamRuntime({ simulate: false, connect: true, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: false, connect: true, dashboard: false, botNames: FLEET_NAMES });
   let releaseGate;
   const gate = new Promise((resolve) => { releaseGate = resolve; });
   runtime._ensureServerVersion = async () => {
@@ -184,7 +184,7 @@ test('bots wait for the version probe instead of burning attempts on VERSION_UNR
 });
 
 test('the supervisor only claims it restored a bot that had a previous session', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const logs = [];
   runtime.logger = { info: (message) => logs.push(String(message)), warn() {}, error() {}, debug() {} };
   const initial = {
@@ -209,7 +209,7 @@ test('the supervisor only claims it restored a bot that had a previous session',
 });
 
 test('a single bot login stall does not trigger the fleet-wide join pause', () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const backs = [];
   runtime._registerJoinBackoff = (kind, error) => backs.push({ kind, error });
   runtime.logger = { info() {}, warn() {}, error() {}, debug() {} };
@@ -229,7 +229,7 @@ test('a single bot login stall does not trigger the fleet-wide join pause', () =
 });
 
 test('the dashboard state exposes the per-bot retry attempt without a fleet pause', () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const bot = { name: '10101000', ready: false, connected: false, spawned: false, authenticated: false };
   runtime.bots = new Map([[bot.name, bot]]);
   const retry = { attempt: 3, nextRetryAt: Date.now() + 30000, lastError: 'timed out after 30000ms waiting for protocol login', since: Date.now() };
@@ -241,7 +241,7 @@ test('the dashboard state exposes the per-bot retry attempt without a fleet paus
 });
 
 test('an operator command takes an exclusive slot and cancels the autonomous step', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const cancelled = [];
   runtime.bots = new Map([['________', { name: '________', cancelAction: (reason) => cancelled.push(reason) }]]);
   let finishPrior;
@@ -263,7 +263,7 @@ test('an operator command takes an exclusive slot and cancels the autonomous ste
 });
 
 test('operator commands for one bot queue in FIFO order instead of racing', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   runtime.bots = new Map([['________', { name: '________' }]]);
   const order = [];
   let releaseFirst;
@@ -288,7 +288,7 @@ test('operator commands for one bot queue in FIFO order instead of racing', asyn
 });
 
 test('a command refuses to overlap work that ignores cancellation', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, commandCancelGraceMs: 20 });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES, commandCancelGraceMs: 20 });
   runtime.bots = new Map([['________', { name: '________', cancelAction: () => {} }]]);
   runtime.botSteps.set('________', new Promise(() => {}));
   // The grace timer is intentionally unref'ed, so keep the test process alive
@@ -311,7 +311,7 @@ test('a command refuses to overlap work that ignores cancellation', async () => 
 });
 
 test('an operator command also cancels an in-flight safety task', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const cancelled = [];
   runtime.bots = new Map([['________', { name: '________', cancelAction: (reason) => cancelled.push(reason) }]]);
   let finishSafety;
@@ -333,7 +333,7 @@ test('an operator command also cancels an in-flight safety task', async () => {
 });
 
 test('pre-join safety is scheduled per bot and never blocks the runtime tick', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const bot = new MockBot({ name: '________', world: new MockWorld({ flat: true }) });
   runtime.bots = new Map([[bot.name, bot]]);
   let started = 0;
@@ -358,7 +358,7 @@ test('pre-join safety is scheduled per bot and never blocks the runtime tick', a
 });
 
 test('per-stage safety timings survive for the dashboard diagnostics', () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   runtime._recordSafetyStages('________', { totalMs: 12, stages: { assess: 1, survival: 8, defend: 3 } }, Date.now() - 12);
   const stored = runtime.safetyStages.get('________');
   assert.equal(stored.totalMs, 12);
@@ -367,7 +367,7 @@ test('per-stage safety timings survive for the dashboard diagnostics', () => {
 });
 
 test('team rescue and healing are dispatched, never awaited by the tick', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
   const started = Date.now();
@@ -382,7 +382,7 @@ test('team rescue and healing are dispatched, never awaited by the tick', async 
 });
 
 test('a running task yields when damage or a hazard appears mid-action', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const now = Date.now();
   assert.equal(runtime._safetyPreemptReason({ ready: true, health: 20 }, now - 1000), null);
   assert.equal(runtime._safetyPreemptReason({ ready: true, health: 8 }, now - 1000), 'health 8');
@@ -397,7 +397,7 @@ test('a running task yields when damage or a hazard appears mid-action', async (
 });
 
 test('a long task is cancelled by the per-bot safety pre-emption timer', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   runtime.ticks = 20;
   const bot = { name: '________', ready: true, connected: true, spawned: true, authenticated: true, health: 20, lastDamageAt: 0 };
   runtime.bots = new Map([[bot.name, bot]]);
@@ -436,7 +436,7 @@ test('a long task is cancelled by the per-bot safety pre-emption timer', async (
 });
 
 test('a timed-out safety pass does not start a task beside the stuck await', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const bot = { name: '________', ready: true, connected: true, spawned: true, authenticated: true, health: 20 };
   runtime.bots = new Map([[bot.name, bot]]);
   let steps = 0;
@@ -453,7 +453,7 @@ test('a timed-out safety pass does not start a task beside the stuck await', asy
 });
 
 test('status cache refreshes yield between bots instead of blocking one turn', () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const calls = [];
   const bots = ['________', '10101000', '01010100'].map((name) => ({
     bot: { name, connected: true, spawned: true },
@@ -475,7 +475,7 @@ test('status cache refreshes yield between bots instead of blocking one turn', (
 });
 
 test('disconnecting a bot releases its resource and bed leases', async () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const released = [];
   runtime.bots = new Map([['________', { name: '________', disconnect: async () => {} }]]);
   runtime.actions = {
@@ -490,7 +490,7 @@ test('disconnecting a bot releases its resource and bed leases', async () => {
 });
 
 test('a failed state sync releases the bot leases along with its tasks', () => {
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const world = new MockWorld({ flat: true });
   const bot = new MockBot({ name: '________', world, inventory: {} });
   bot.position = { x: 0, y: 64, z: 0 };
@@ -513,7 +513,7 @@ test('a failed state sync releases the bot leases along with its tasks', () => {
 
 test('queue cooldown reset clears the authoritative join scheduler, not only its mirrors', () => {
   let now = 100000;
-  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, now: () => now });
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES, now: () => now });
   runtime.joinScheduler.now = () => now;
   runtime._registerJoinBackoff('throttled', 'slow down');
   assert.ok(runtime.joinCooldownUntil > now, 'the strike paused joins');

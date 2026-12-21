@@ -404,7 +404,7 @@ function createDashboard(services, { port = config.dashboard.port, host = config
         },
         dashboard: { host: config.dashboard.host, port: config.dashboard.port, allowInsecure: config.dashboard.allowInsecure === true },
         security: { tokenRequired: Boolean(accessToken), passwordConfigured: Boolean(config.server.loginPassword || config.server.registerPassword || Object.keys(config.server.credentials || {}).length), allowInsecure: config.dashboard.allowInsecure === true },
-        roster: config.team.names,
+        roster: services.runtime && Array.isArray(services.runtime.roster) ? [...services.runtime.roster] : config.team.names,
         pve: config.autonomy.pve,
         pvp: config.autonomy.pvp,
         ai: { enabled: config.autonomy.ai.enabled, provider: config.autonomy.ai.provider || null },
@@ -461,7 +461,8 @@ function createDashboard(services, { port = config.dashboard.port, host = config
   app.post('/api/bot/:name/:action', sameOrigin, rateLimit, async (req, res) => {
     if (!services.runtime) return res.status(503).json({ ok: false, error: 'runtime unavailable' });
     const { name, action } = req.params;
-    if (!config.team.names.includes(name)) return res.status(404).json({ ok: false, error: 'unknown bot' });
+    const roster = Array.isArray(services.runtime.roster) ? services.runtime.roster : config.team.names;
+    if (!roster.includes(name)) return res.status(404).json({ ok: false, error: 'unknown bot' });
     if (!['reconnect', 'disconnect', 'state'].includes(action)) return res.status(400).json({ ok: false, error: 'unknown action' });
     try {
       let result;

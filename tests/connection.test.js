@@ -1,5 +1,7 @@
 'use strict';
 
+const { FLEET_NAMES } = require('./support/fleet');
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { isThrottleError, reconnectDelay, staggerDelay, sleep, movementRetryVerdict, MOVEMENT_KICK_PAUSE_THRESHOLD } = require('../src/bot/connection');
@@ -262,7 +264,7 @@ test('a post-login respawn does not wipe a confirmed password session', () => {
   assert.equal(real._applySpawnAuth(), true);
   assert.equal(real.authenticated, true);
 
-  const fresh = new RealBot({ authCommandsEnabled: true,  name: '10101000', loginPassword: 'secret' });
+  const fresh = new RealBot({ authCommandsEnabled: true,  name: '10101000', roster: FLEET_NAMES, loginPassword: 'secret' });
   fresh.passwordRequired = true;
   fresh.authConfirmed = false;
   assert.equal(fresh._applySpawnAuth(), false);
