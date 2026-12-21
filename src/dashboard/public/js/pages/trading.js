@@ -8,7 +8,8 @@ function rows() {
   return (state.snapshot && state.snapshot.trading) || [];
 }
 
-function command(value, label, iconName, { danger = false, primary = false } = {}) {
+/** One dashboard button that issues a command line through the shell. */
+function runButton(value, label, iconName, { danger = false, primary = false } = {}) {
   const classes = ['button', 'button--sm'];
   if (primary) classes.push('button--primary');
   if (danger) classes.push('button--danger-ghost');
@@ -106,9 +107,9 @@ export const autoTradingPage = {
                 <td class="mono">${num(last && last.emeraldsDeposited)}</td>
                 <td class="mono">${row.enabled ? waitText(until(row)) : '—'}</td>
                 <td><div class="row gap-1">
-                  ${command(`trade on ${row.bot}`, 'Arm', 'play')}
-                  ${command(`trade run ${row.bot}`, 'Pass', 'refresh')}
-                  ${command(`trade off ${row.bot}`, 'Stop', 'stop', { danger: true })}
+                  ${runButton(`trade on ${row.bot}`, 'Arm', 'play')}
+                  ${runButton(`trade run ${row.bot}`, 'Pass', 'refresh')}
+                  ${runButton(`trade off ${row.bot}`, 'Stop', 'stop', { danger: true })}
                 </div></td>
               </tr>`;
             }).join('') : `<tr><td colspan="9">${emptyState('No trading status', 'The auto trading controller has not reported yet. Arm it with “trade on”.', 'boxes')}</td></tr>`}</tbody>

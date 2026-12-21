@@ -110,9 +110,16 @@ Modern versions send enchantments as **data components**, i.e. an object map
 
 Both are covered by regression tests in `tests/realbot-verification.test.js`.
 
+The Auto Trading page itself also shipped with a render-time bug: a local
+`const command` (the configured command string) shadowed the module-level
+`command()` button helper, so the dashboard showed "This view failed to render —
+command is not a function". The helper is now `runButton()`, and
+`tests/dashboard-trading-page.test.js` renders the actual page module in Node for
+the empty, disarmed, armed and failed states.
+
 ## Verified
 
-`npm test` 816/816 · `npm run lint` clean · `npm run validate` PASSED ·
+`npm test` 820/820 · `npm run lint` clean · `npm run validate` PASSED ·
 `npm run deploy:check` green · `npm run commands:audit` 0 failures over 50
 commands and 38 dashboard pages.
 

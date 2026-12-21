@@ -74,9 +74,18 @@ off by default and is armed with `trade on`.
   event handler is logged once and the last good inventory map is kept instead
   of terminating the runtime.
 
+- **The Auto Trading page rendered an error card.** `pages/trading.js` declared a
+  local `const command` (the configured command string) that shadowed the
+  module-level `command()` button helper, so `render()` threw
+  `command is not a function` and the shell showed "This view failed to render"
+  instead of the section. The helper is now `runButton()`, and
+  `tests/dashboard-trading-page.test.js` renders the real page module in Node
+  (imports stubbed, page logic untouched) for the empty, disarmed, armed and
+  failed states.
+
 ### Verified
 
-`npm test` 816/816, `npm run lint` clean, `npm run validate` PASSED,
+`npm test` 820/820, `npm run lint` clean, `npm run validate` PASSED,
 `npm run deploy:check` and `npm run commands:audit` green with 50 commands and
 38 navigation pages. The live connection path was not exercised against
 `chungismp.swiftservers.org`; the loop is verified against the same adapter contract in
