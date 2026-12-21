@@ -502,6 +502,11 @@ npm run schematics:stats
 
 All values can be set in `.env` or the environment. Defaults matter and are preserved.
 
+> `.env` is gitignored, so `git pull` never rewrites it. If you already had one, update `MC_HOST` by
+> hand when the target changes — the shipped default is `chungismp.swiftservers.org:25565`. A stale
+> `MC_HOST` from a retired host now produces a config warning at startup instead of silently probing
+> a server that no longer exists.
+
 | variable | default | meaning |
 | --- | --- | --- |
 | `MC_HOST` | `chungismp.swiftservers.org` | server address |

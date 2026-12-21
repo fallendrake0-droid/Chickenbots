@@ -582,6 +582,14 @@ function validateConfig(candidate = config, { requireCredentials = false, simula
   text('server.host', server.host, 255);
   integer('server.port', server.port, 1, 65535);
   text('server.version', server.version, 64);
+  // `.env` is gitignored, so `git pull` cannot move a local MC_HOST. Warn when
+  // the configuration still points at a retired target instead of letting the
+  // bot keep probing a server that no longer exists.
+  const retiredHosts = new Set(['empismp.aternos.me', 'bgc1-d99x.aternos.me']);
+  const configuredHost = String(server.host || '').trim().toLowerCase();
+  if (retiredHosts.has(configuredHost)) {
+    warn('server.host', `${server.host} is a retired target; update MC_HOST in .env to chungismp.swiftservers.org (port ${server.port === 32990 ? '25565' : server.port})`);
+  }
   if (server.auth !== 'offline' && server.auth !== 'microsoft') fail('server.auth', "must be 'offline' or 'microsoft'");
   integer('server.connectTimeoutMs', server.connectTimeoutMs, 1000, 600000);
   integer('server.dnsTimeoutMs', server.dnsTimeoutMs, 1000, 300000);

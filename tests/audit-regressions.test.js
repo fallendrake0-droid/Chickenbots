@@ -54,6 +54,21 @@ test('the repository ships no default credential and config validation is explic
   assert.ok(invalid.errors.some((error) => error.includes('autonomy.ai.enabled')));
 });
 
+test('a .env that still points at a retired host is warned about, not obeyed silently', () => {
+  // `.env` is gitignored, so `git pull` cannot move a local MC_HOST. The server
+  // default moved to chungismp.swiftservers.org; a stale value must be visible.
+  assert.equal(config.server.host, 'chungismp.swiftservers.org');
+  assert.equal(validateConfig(config).warnings.some((w) => /retired target/.test(w)), false);
+  for (const host of ['EmpiSMP.aternos.me', 'BGC1-d99X.aternos.me', '  EmpiSMP.Aternos.Me ']) {
+    const stale = JSON.parse(JSON.stringify(config));
+    stale.server.host = host;
+    const result = validateConfig(stale);
+    const warning = result.warnings.find((w) => /retired target/.test(w));
+    assert.ok(warning, `${host} must produce a retired-host warning`);
+    assert.match(warning, /chungismp\.swiftservers\.org/);
+  }
+});
+
 test('log messages and metadata are redacted before any sink sees them', () => {
   const previous = config.server.loginPassword;
   config.server.loginPassword = 'test-only-password-42';
