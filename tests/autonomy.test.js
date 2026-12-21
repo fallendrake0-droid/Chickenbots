@@ -21,7 +21,7 @@ test('a fresh runtime starts idle with an empty task board', async () => {
     assert.ok(state.bots.every((bot) => !bot.currentTaskId), 'no bot claims work');
     // Background idle work is also off: chopping here would change the world
     // while the task board claimed the team was idle.
-    const idleActions = rt.actions.bots.get('________');
+    const idleActions = rt.actions.bots.get('Bobthechicken');
     const logsBefore = idleActions.bot.countItem('oak_log');
     const idle = await rt._idleWork(idleActions);
     // Survival bookkeeping is allowed with the planner off: the bot may claim
@@ -61,7 +61,7 @@ test('the base plan stays active instead of failing on reachable work', async ()
 test('stone mining sinks a safe shaft when no surface block is reachable', async () => {
   const rt = await runtime();
   try {
-    const actions = rt.actions.bots.get('________');
+    const actions = rt.actions.bots.get('Bobthechicken');
     const before = actions.bot.countItem('cobblestone');
     const result = await actions.mining.mineBlocks({ block: 'stone', limit: 6 });
     assert.equal(result.ok, true, JSON.stringify(result.results.filter((r) => !r.ok).slice(0, 3)));

@@ -211,7 +211,7 @@ test('dashboard serves the operations console, state, commands and schematic dow
     assert.equal(/loginPassword|registerPassword|MC_LOGIN_PASSWORD/.test(exported.body), false, 'diagnostics export must not expose credentials');
     const settings = await httpGet(port, '/api/settings');
     assert.equal(JSON.parse(settings.body).ok, true);
-    const botState = await httpGet(port, '/api/bot/________/state', 'POST', {});
+    const botState = await httpGet(port, '/api/bot/Bobthechicken/state', 'POST', {});
     assert.equal(JSON.parse(botState.body).ok, true);
     const state = await httpGet(port, '/api/state');
     const parsed = JSON.parse(state.body);
@@ -254,7 +254,7 @@ class FakeBot extends EventEmitter {
 
 test('RealBot refuses autonomy until login and spawn are both verified', async () => {
   const fake = new FakeBot();
-  const real = new RealBot({ roster: FLEET_NAMES, name: '________', createBot: () => fake, connectTimeoutMs: 2000, loginPassword: '', registerPassword: '' });
+  const real = new RealBot({ roster: FLEET_NAMES, name: 'Bobthechicken', createBot: () => fake, connectTimeoutMs: 2000, loginPassword: '', registerPassword: '' });
   assert.equal(real.ready, false);
   const pre = await real.digBlock({ x: 1, y: 64, z: 1 });
   assert.equal(pre.ok, false);
@@ -277,7 +277,7 @@ test('RealBot refuses autonomy until login and spawn are both verified', async (
   // it as air would let build/vision code plan against unseen terrain.
   assert.equal(second.getBlock({ x: 1, y: 64, z: 1 }).name, 'unloaded');
 
-  const teammate = await second.attack({ id: 99, username: '________' });
+  const teammate = await second.attack({ id: 99, username: 'Bobthechicken' });
   assert.equal(teammate.ok, false);
   assert.ok(teammate.error.includes('teammates'));
   const player = await second.attack({ id: 98, username: 'SomePlayer' });
@@ -294,7 +294,7 @@ test('RealBot refuses autonomy until login and spawn are both verified', async (
 test('state-sync summaries reuse the safety threat evidence instead of rescanning entities', () => {
   const { BotAdapter } = require('../src/bot/adapter');
   const bot = new BotAdapter({
-    name: '________',
+    name: 'Bobthechicken',
     world: { entities: [{ id: 1, type: 'zombie', name: 'zombie', hostile: true, position: { x: 2, y: 64, z: 0 } }] }
   });
   const original = bot.entitiesNear.bind(bot);

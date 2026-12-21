@@ -9,6 +9,7 @@ import {
 } from './pages/gameplay.js';
 import { combatPage, combatTeamPage, combatGearPage, combatSuppliesPage, combatTargetsPage } from './pages/combat.js';
 import { playersPage } from './pages/players.js';
+import { autoTradingPage } from './pages/trading.js';
 import { builderPage, buildingPage, homeBasePage, schematicsPage, buildProjectsPage, projectHistoryPage, projectDetailPage } from './pages/construction.js';
 import {
   operationsOverview, builderProjectsPage, siteSurveyPage, sitePreparationPage,
@@ -52,6 +53,7 @@ export const NAV_GROUPS = [
       { path: 'woodcutting', label: 'Woodcutting', icon: 'axe' },
       { path: 'farming', label: 'Farming', icon: 'sprout' },
       { path: 'fishing', label: 'Fishing', icon: 'fish' },
+      { path: 'auto-trading', label: 'Auto Trading', icon: 'boxes' },
       { path: 'exploration', label: 'Exploration', icon: 'compass' },
       { path: 'sleep', label: 'Sleep', icon: 'bed' }
     ]
@@ -143,6 +145,7 @@ export function resolveRoute(hash = location.hash) {
     case 'woodcutting': return { ...base, page: woodcuttingPage, label: 'Woodcutting' };
     case 'farming': return { ...base, page: farmingPage, label: 'Farming' };
     case 'fishing': return { ...base, page: fishingPage, label: 'Fishing' };
+    case 'auto-trading': return { ...base, page: autoTradingPage, label: 'Auto Trading' };
     case 'exploration': return { ...base, page: explorationPage, label: 'Exploration' };
     case 'sleep': return { ...base, page: sleepPage, label: 'Sleep' };
     case 'operations': return { ...base, page: operationsOverview, label: 'Builder Overview' };

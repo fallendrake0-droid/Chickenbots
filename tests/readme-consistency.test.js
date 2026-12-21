@@ -24,7 +24,8 @@ test('README describes the single-bot roster it actually configures', () => {
 
   const roster = README.match(/roster \(fixed\):([\s\S]*?)\nserver:/);
   assert.ok(roster, 'README must publish the fixed roster');
-  const names = roster[1].match(/[01_]{8}/g) || [];
+  // Roster entries are plain account names (they are not required to be 8-bit strings).
+  const names = roster[1].trim().split(/[\s,]+/).filter(Boolean);
   assert.deepEqual(names.sort(), BOT_NAMES.slice().sort(), 'README roster must equal src/config BOT_NAMES');
 
   assert.match(README, /The username is frozen in `src\/config\.js`/);

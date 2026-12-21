@@ -588,16 +588,16 @@ test('a crop leased by a teammate is deferred, and the lease is released after h
   const reservations = new ResourceReservations({ now: () => 5000 });
   const farming = new FarmingController({ bot, home: { ...pos }, reservations });
 
-  const lease = reservations.claim(cropKey(pos), '________', { ttlMs: 30000 });
+  const lease = reservations.claim(cropKey(pos), 'Bobthechicken', { ttlMs: 30000 });
   assert.equal(lease.ok, true);
   assert.equal(reservations.claim(cropKey(pos), '11001100').ok, false, 'third bot also sees the lease');
-  assert.equal(reservations.claim(cropKey(pos), '________').ok, true, 'the owner can renew its own lease');
+  assert.equal(reservations.claim(cropKey(pos), 'Bobthechicken').ok, true, 'the owner can renew its own lease');
 
   const blocked = await farming.harvest(pos);
   assert.equal(blocked.ok, false);
   assert.equal(blocked.code, 'RESERVED');
   assert.equal(blocked.reserved, true);
-  assert.equal(blocked.holder, '________');
+  assert.equal(blocked.holder, 'Bobthechicken');
   assert.equal(world.getBlock(pos).name, 'wheat', 'a deferred bot must not dig the crop');
   assert.equal(farming.stats.cropsReserved, 1);
 
@@ -614,7 +614,7 @@ test('a crop leased by a teammate is deferred, and the lease is released after h
   assert.equal(maintained.reserved, 1);
   assert.equal(maintained.code, 'RESERVED');
 
-  reservations.release(cropKey(pos), '________');
+  reservations.release(cropKey(pos), 'Bobthechicken');
   const harvested = await farming.harvest(pos);
   assert.equal(harvested.ok, true, harvested.error);
   assert.equal(reservations.holder(cropKey(pos)), null, 'the harvesting bot releases its crop lease');
@@ -624,7 +624,7 @@ test('two bots planting at once claim different plots instead of overwriting one
   const world = new MockWorld();
   const y = world.surfaceY(0, 0) + 1;
   const reservations = new ResourceReservations();
-  const bots = ['________', '10101000'].map((name) => new MockBot({
+  const bots = ['Bobthechicken', '10101000'].map((name) => new MockBot({
     name, world, inventory: { wheat_seeds: 8, wooden_hoe: 1, water_bucket: 1 }, position: { x: 0, y, z: 0 }
   }));
   const controllers = bots.map((bot) => new FarmingController({

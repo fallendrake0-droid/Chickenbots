@@ -57,7 +57,7 @@ async function main() {
   check('roster is the single configured username', () => {
     const { config, BOT_NAMES } = requireLocal('src/config.js');
     assert(BOT_NAMES.length === 1, `roster has ${BOT_NAMES.length} names`);
-    assert(BOT_NAMES[0] === '________', 'roster name changed');
+    assert(BOT_NAMES[0] === 'Bobthechicken', 'roster name changed');
     assert(config.team.names.length === 1 && config.team.names[0] === BOT_NAMES[0], 'configured team names changed');
     return BOT_NAMES.join(', ');
   });
@@ -156,6 +156,24 @@ async function main() {
     }
     assert(router.includes('Builder Operations'), 'Builder Operations navigation group is missing');
     return `${routes.length} routes`;
+  });
+
+  check('auto trading loop, command and dashboard section are present', () => {
+    const cfg = read('src/config.js');
+    const trader = read('src/trading/autoTrader.js');
+    const commands = read('src/commands/index.js');
+    const router = read('src/dashboard/public/js/router.js');
+    const page = read('src/dashboard/public/js/pages/trading.js');
+    const server = read('src/dashboard/server.js');
+    assert(cfg.includes("command: env('MC_TRADE_COMMAND', '/strings')") || cfg.includes('/strings'), 'trading command default is missing');
+    assert(cfg.includes('MC_TRADE_INTERVAL_MS') && cfg.includes('65000'), 'the 65 s interval is not configured');
+    assert(cfg.includes("enabled: envBool('MC_TRADE_ENABLED', false)"), 'trading must default to off');
+    assert(commands.includes("name: 'trade'"), 'the trade command is not registered');
+    assert(trader.includes('openVillager'), 'the villager trade window is not used');
+    assert(router.includes("'auto-trading'") && router.includes('Auto Trading'), 'the Auto Trading route is missing');
+    assert(page.includes('export const autoTradingPage'), 'the Auto Trading page export is missing');
+    assert(server.includes("'auto-trading'"), 'the Auto Trading shell route is missing');
+    return 'loop + command + page';
   });
 
   check('browser assets do not call localhost', () => {

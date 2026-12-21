@@ -28,8 +28,8 @@ function request(port, path) {
 }
 
 test('the shipped roster is exactly one frozen account', () => {
-  assert.deepEqual(BOT_NAMES, ['________']);
-  assert.deepEqual(config.team.names, ['________']);
+  assert.deepEqual(BOT_NAMES, ['Bobthechicken']);
+  assert.deepEqual(config.team.names, ['Bobthechicken']);
   assert.ok(Object.isFrozen(BOT_NAMES));
   assert.equal(config.server.host, 'BGC1-d99X.aternos.me');
   assert.equal(config.server.port, 25565);
@@ -39,9 +39,9 @@ test('a default runtime connects one bot and reports one bot everywhere', async 
   const runtime = await createRuntime({ simulate: true, dashboard: false });
   const dash = createDashboard(runtime.services, { port: 0, host: '127.0.0.1' });
   try {
-    assert.deepEqual([...runtime.roster], ['________']);
+    assert.deepEqual([...runtime.roster], ['Bobthechicken']);
     assert.equal(runtime.bots.size, 1);
-    assert.deepEqual([...runtime.bots.keys()], ['________']);
+    assert.deepEqual([...runtime.bots.keys()], ['Bobthechicken']);
 
     const state = runtime.state();
     assert.equal(state.bots.length, 1);
@@ -49,15 +49,15 @@ test('a default runtime connects one bot and reports one bot everywhere', async 
     const { port } = await dash.start();
     const api = await request(port, '/api/state');
     assert.equal(api.status, 200);
-    assert.deepEqual(api.body.state.bots.map((bot) => bot.name), ['________']);
-    assert.deepEqual(api.body.state.diagnostics.config.roster, ['________']);
+    assert.deepEqual(api.body.state.bots.map((bot) => bot.name), ['Bobthechicken']);
+    assert.deepEqual(api.body.state.diagnostics.config.roster, ['Bobthechicken']);
     assert.equal(api.body.state.overview.total, 1);
 
     // Fleet fan-out still works; it simply has one member.
     const all = await runtime.commands.execute('bot all status', { source: 'internal' });
     assert.equal(all.result.ok, true);
     assert.equal(all.result.count, 1);
-    assert.deepEqual(all.result.bots.map((row) => (typeof row === 'string' ? row : row.name || row.bot)), ['________']);
+    assert.deepEqual(all.result.bots.map((row) => (typeof row === 'string' ? row : row.name || row.bot)), ['Bobthechicken']);
   } finally {
     await dash.stop();
     await runtime.shutdown('test');

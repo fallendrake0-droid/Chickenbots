@@ -189,12 +189,12 @@ test('mask-aware region volumes exclude preserved terrace/circle blocks', () => 
 test('region assignment uses four workers plus a supervisor, or all ten as a team', () => {
   const bounds = { min: { x: 0, y: 40, z: 0 }, max: { x: 15, y: 47, z: 15 } };
   const regions = splitRegions(bounds, 4);
-  const names = ['________', '10101000', '01010100', '11001100', '00110000'];
-  const quad = assignRegions(regions, names, { supervisor: '________' });
+  const names = ['Bobthechicken', '10101000', '01010100', '11001100', '00110000'];
+  const quad = assignRegions(regions, names, { supervisor: 'Bobthechicken' });
   assert.equal(quad.assignments.length, 4);
-  assert.ok(!quad.assignments.some((a) => a.bot === '________'));
-  const team = assignRegions(regions, names, { supervisor: '________', includeSupervisor: true });
-  assert.ok(team.assignments.some((a) => a.bot === '________'));
+  assert.ok(!quad.assignments.some((a) => a.bot === 'Bobthechicken'));
+  const team = assignRegions(regions, names, { supervisor: 'Bobthechicken', includeSupervisor: true });
+  assert.ok(team.assignments.some((a) => a.bot === 'Bobthechicken'));
   const re = reassignRegion(quad.assignments, '10101000', ['01010100', '11001100', '00110000']);
   assert.equal(re.ok, true);
   assert.ok(!re.assignments.some((a) => a.bot === '10101000'));

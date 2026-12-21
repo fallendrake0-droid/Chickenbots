@@ -25,7 +25,7 @@ const option = (name, fallback) => {
 const base = String(option('url', 'http://127.0.0.1:4180')).replace(/\/$/, '');
 const durationSec = Math.max(5, Number(option('duration', 60)) || 60);
 const intervalMs = Math.max(1000, Number(option('interval', 5000)) || 5000);
-const bot = option('bot', '________');
+const bot = option('bot', 'Bobthechicken');
 const timeoutMs = Math.max(5000, Number(option('timeout', 20000)) || 20000);
 
 const histogram = monitorEventLoopDelay({ resolution: 20 });

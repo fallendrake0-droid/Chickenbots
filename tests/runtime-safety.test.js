@@ -10,9 +10,9 @@ const { config } = require('../src/config');
 test('ready bots run safety ticks while the team is still joining', async () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const calls = [];
-  const readyBot = { name: '________', ready: true, connected: true, spawned: true, authenticated: true, health: 20 };
+  const readyBot = { name: 'Bobthechicken', ready: true, connected: true, spawned: true, authenticated: true, health: 20 };
   const joiningBot = { name: '10101000', ready: false, connected: false, spawned: false, authenticated: false, health: 20 };
-  const names = ['________', '10101000', '01010100', '11001100', '00110000'];
+  const names = ['Bobthechicken', '10101000', '01010100', '11001100', '00110000'];
   runtime.bots = new Map(names.map((name) => [name, name === readyBot.name ? readyBot : joiningBot]));
   runtime.actions = {
     list: () => [
@@ -29,7 +29,7 @@ test('ready bots run safety ticks while the team is still joining', async () => 
   // closed; coordinator state is synchronised before the autonomy check.
   const team = runtime.coordinator.getState();
   assert.equal(team.team.online, 1);
-  assert.equal(team.bots.find((bot) => bot.name === '________').online, true);
+  assert.equal(team.bots.find((bot) => bot.name === 'Bobthechicken').online, true);
   assert.equal(team.bots.find((bot) => bot.name === '10101000').online, false);
   const stats = runtime.eventLoopStats();
   assert.ok(stats && Number.isInteger(stats.samples), 'event loop delays must be measurable');
@@ -69,7 +69,7 @@ test('a slow controller action never blocks the autonomy tick or the next bot', 
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
   const started = [];
-  const bot = { name: '________', connected: true, spawned: true, health: 20 };
+  const bot = { name: 'Bobthechicken', connected: true, spawned: true, health: 20 };
   runtime.actions = {
     list: () => [{
       bot,
@@ -98,7 +98,7 @@ test('a slow controller action never blocks the autonomy tick or the next bot', 
 test('a bot whose spawn column is still streaming does safety work, not pathfinding', async () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const calls = [];
-  const bot = { name: '________', connected: true, spawned: true, health: 20, isChunkReady: () => false };
+  const bot = { name: 'Bobthechicken', connected: true, spawned: true, health: 20, isChunkReady: () => false };
   runtime.actions = {
     list: () => [{
       bot,
@@ -120,8 +120,8 @@ test('a terminal kick is reconnected even if the legacy connected flag is stale'
   runtime.serverVersion = '26.1';
   const started = [];
   runtime._startConnection = (bot) => { started.push(bot.name); return Promise.resolve({ ok: true }); };
-  runtime.bots = new Map([['________', {
-    name: '________',
+  runtime.bots = new Map([['Bobthechicken', {
+    name: 'Bobthechicken',
     connected: true,
     _transportDead: true,
     ready: false,
@@ -129,12 +129,12 @@ test('a terminal kick is reconnected even if the legacy connected flag is stale'
     connection: { snapshot: () => ({ generation: 1, state: 'failed', open: false, spawned: true, authenticated: true }) }
   }]]);
   await runtime._recoverDisconnected();
-  assert.deepEqual(started, ['________'], 'a dead transport must not be skipped because connected=true');
+  assert.deepEqual(started, ['Bobthechicken'], 'a dead transport must not be skipped because connected=true');
 });
 
 test('connect() reopens a socket after a terminal kick left connected=true', async () => {
   const { RealBot } = require('../src/bot/realBot');
-  const real = new RealBot({ name: '________', createBot: () => ({}) });
+  const real = new RealBot({ name: 'Bobthechicken', createBot: () => ({}) });
   let opened = 0;
   real.connected = true;
   real._transportDead = true;
@@ -168,7 +168,7 @@ test('bots wait for the version probe instead of burning attempts on VERSION_UNR
   runtime._anchorHomeToSpawn = () => {};
   const connects = [];
   const bot = {
-    name: '________', ready: false, retryPaused: false, lastSessionEndedAt: 0,
+    name: 'Bobthechicken', ready: false, retryPaused: false, lastSessionEndedAt: 0,
     version: 'auto', passwordRequired: false,
     connect: async () => { connects.push('connect'); bot.ready = true; return { ok: true }; }
   };
@@ -188,7 +188,7 @@ test('the supervisor only claims it restored a bot that had a previous session',
   const logs = [];
   runtime.logger = { info: (message) => logs.push(String(message)), warn() {}, error() {}, debug() {} };
   const initial = {
-    name: '________', connected: false, ready: false, spawned: false,
+    name: 'Bobthechicken', connected: false, ready: false, spawned: false,
     authenticated: false, lastSessionEndedAt: 0
   };
   runtime.bots = new Map([[initial.name, initial]]);
@@ -214,7 +214,7 @@ test('a single bot login stall does not trigger the fleet-wide join pause', () =
   runtime._registerJoinBackoff = (kind, error) => backs.push({ kind, error });
   runtime.logger = { info() {}, warn() {}, error() {}, debug() {} };
   const bot = { name: '10101000' };
-  const healthy = ['________', '01010100', '11001100', '00110000'].map((name) => ({
+  const healthy = ['Bobthechicken', '01010100', '11001100', '00110000'].map((name) => ({
     name, ready: true, connected: true, spawned: true, authenticated: true
   }));
   runtime.bots = new Map([[bot.name, bot], ...healthy.map((entry) => [entry.name, entry])]);
@@ -243,67 +243,67 @@ test('the dashboard state exposes the per-bot retry attempt without a fleet paus
 test('an operator command takes an exclusive slot and cancels the autonomous step', async () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const cancelled = [];
-  runtime.bots = new Map([['________', { name: '________', cancelAction: (reason) => cancelled.push(reason) }]]);
+  runtime.bots = new Map([['Bobthechicken', { name: 'Bobthechicken', cancelAction: (reason) => cancelled.push(reason) }]]);
   let finishPrior;
   const prior = new Promise((resolve) => { finishPrior = resolve; });
-  runtime.botSteps.set('________', prior);
+  runtime.botSteps.set('Bobthechicken', prior);
   let ran = false;
-  const command = runtime.runExclusive('________', async () => {
+  const command = runtime.runExclusive('Bobthechicken', async () => {
     ran = true;
-    assert.equal(runtime.commandLocks.has('________'), true, 'the lock is held while the command runs');
+    assert.equal(runtime.commandLocks.has('Bobthechicken'), true, 'the lock is held while the command runs');
     return { ok: true };
   });
-  assert.equal(runtime.commandLocks.has('________'), true);
+  assert.equal(runtime.commandLocks.has('Bobthechicken'), true);
   assert.deepEqual(cancelled, ['operator command']);
   finishPrior();
   const result = await command;
   assert.deepEqual(result, { ok: true });
   assert.equal(ran, true);
-  assert.equal(runtime.commandLocks.has('________'), false, 'the lock is released in finally');
+  assert.equal(runtime.commandLocks.has('Bobthechicken'), false, 'the lock is released in finally');
 });
 
 test('operator commands for one bot queue in FIFO order instead of racing', async () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
-  runtime.bots = new Map([['________', { name: '________' }]]);
+  runtime.bots = new Map([['Bobthechicken', { name: 'Bobthechicken' }]]);
   const order = [];
   let releaseFirst;
-  const first = runtime.runExclusive('________', async () => {
+  const first = runtime.runExclusive('Bobthechicken', async () => {
     order.push('first-start');
     await new Promise((resolve) => { releaseFirst = resolve; });
     order.push('first-end');
     return { ok: true };
   });
-  const second = runtime.runExclusive('________', async () => {
+  const second = runtime.runExclusive('Bobthechicken', async () => {
     order.push('second-start');
     return { ok: true };
   });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(order, ['first-start']);
-  assert.equal(runtime.commandLocks.has('________'), true);
+  assert.equal(runtime.commandLocks.has('Bobthechicken'), true);
   releaseFirst();
   await Promise.all([first, second]);
   assert.deepEqual(order, ['first-start', 'first-end', 'second-start']);
-  assert.equal(runtime.commandLocks.has('________'), false);
+  assert.equal(runtime.commandLocks.has('Bobthechicken'), false);
   assert.equal(runtime.commandWaiters.size, 0);
 });
 
 test('a command refuses to overlap work that ignores cancellation', async () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES, commandCancelGraceMs: 20 });
-  runtime.bots = new Map([['________', { name: '________', cancelAction: () => {} }]]);
-  runtime.botSteps.set('________', new Promise(() => {}));
+  runtime.bots = new Map([['Bobthechicken', { name: 'Bobthechicken', cancelAction: () => {} }]]);
+  runtime.botSteps.set('Bobthechicken', new Promise(() => {}));
   // The grace timer is intentionally unref'ed, so keep the test process alive
   // while the command decides whether the stuck step settled.
   const keepAlive = setInterval(() => {}, 50);
   try {
     let ran = false;
-    const result = await runtime.runExclusive('________', async () => {
+    const result = await runtime.runExclusive('Bobthechicken', async () => {
       ran = true;
       return { ok: true };
     });
     assert.equal(ran, false, 'the command must not run beside the stuck step');
     assert.equal(result.ok, false);
     assert.equal(result.code, 'BOT_BUSY');
-    assert.equal(runtime.commandLocks.has('________'), false, 'the failed command still releases its lock');
+    assert.equal(runtime.commandLocks.has('Bobthechicken'), false, 'the failed command still releases its lock');
   } finally {
     clearInterval(keepAlive);
     runtime.eventLoopDelay.disable();
@@ -313,28 +313,28 @@ test('a command refuses to overlap work that ignores cancellation', async () => 
 test('an operator command also cancels an in-flight safety task', async () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const cancelled = [];
-  runtime.bots = new Map([['________', { name: '________', cancelAction: (reason) => cancelled.push(reason) }]]);
+  runtime.bots = new Map([['Bobthechicken', { name: 'Bobthechicken', cancelAction: (reason) => cancelled.push(reason) }]]);
   let finishSafety;
   const safety = new Promise((resolve) => { finishSafety = resolve; });
-  runtime.botSafety.set('________', safety);
+  runtime.botSafety.set('Bobthechicken', safety);
   let ran = false;
-  const command = runtime.runExclusive('________', async () => {
+  const command = runtime.runExclusive('Bobthechicken', async () => {
     ran = true;
-    assert.equal(runtime.commandLocks.has('________'), true);
+    assert.equal(runtime.commandLocks.has('Bobthechicken'), true);
     return { ok: true };
   });
-  assert.equal(runtime.commandLocks.has('________'), true);
+  assert.equal(runtime.commandLocks.has('Bobthechicken'), true);
   assert.deepEqual(cancelled, ['operator command']);
   assert.equal(ran, false, 'the command waits for the cancelled safety task to settle');
   finishSafety();
   assert.deepEqual(await command, { ok: true });
   assert.equal(ran, true);
-  assert.equal(runtime.commandLocks.has('________'), false);
+  assert.equal(runtime.commandLocks.has('Bobthechicken'), false);
 });
 
 test('pre-join safety is scheduled per bot and never blocks the runtime tick', async () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
-  const bot = new MockBot({ name: '________', world: new MockWorld({ flat: true }) });
+  const bot = new MockBot({ name: 'Bobthechicken', world: new MockWorld({ flat: true }) });
   runtime.bots = new Map([[bot.name, bot]]);
   let started = 0;
   runtime.actions = {
@@ -359,8 +359,8 @@ test('pre-join safety is scheduled per bot and never blocks the runtime tick', a
 
 test('per-stage safety timings survive for the dashboard diagnostics', () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
-  runtime._recordSafetyStages('________', { totalMs: 12, stages: { assess: 1, survival: 8, defend: 3 } }, Date.now() - 12);
-  const stored = runtime.safetyStages.get('________');
+  runtime._recordSafetyStages('Bobthechicken', { totalMs: 12, stages: { assess: 1, survival: 8, defend: 3 } }, Date.now() - 12);
+  const stored = runtime.safetyStages.get('Bobthechicken');
   assert.equal(stored.totalMs, 12);
   assert.deepEqual(stored.stages, { assess: 1, survival: 8, defend: 3 });
   assert.ok(stored.at > 0);
@@ -399,7 +399,7 @@ test('a running task yields when damage or a hazard appears mid-action', async (
 test('a long task is cancelled by the per-bot safety pre-emption timer', async () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   runtime.ticks = 20;
-  const bot = { name: '________', ready: true, connected: true, spawned: true, authenticated: true, health: 20, lastDamageAt: 0 };
+  const bot = { name: 'Bobthechicken', ready: true, connected: true, spawned: true, authenticated: true, health: 20, lastDamageAt: 0 };
   runtime.bots = new Map([[bot.name, bot]]);
   let stepStarted = 0;
   let stepFinished = 0;
@@ -425,19 +425,19 @@ test('a long task is cancelled by the per-bot safety pre-emption timer', async (
   const task = runtime._startBotStep(actions);
   await new Promise((resolve) => setTimeout(resolve, 1000));
   assert.ok(cancelled, 'the pre-emption timer must fire while the task is awaited');
-  assert.equal(cancelled.name, '________');
+  assert.equal(cancelled.name, 'Bobthechicken');
   assert.match(cancelled.reason, /safety pre-empt: health 7/);
   assert.equal(actions.recovery.needsReplan, true, 'the old assignment is released for re-planning');
   assert.ok(cancelled.at - stepStarted < 1000, 'pre-emption must not wait for the 1.2s task');
   await task;
   assert.ok(stepFinished >= stepStarted);
   const state = runtime.state();
-  assert.equal(state.bots.find((entry) => entry.name === '________').safetyPreemption.reason, 'health 7');
+  assert.equal(state.bots.find((entry) => entry.name === 'Bobthechicken').safetyPreemption.reason, 'health 7');
 });
 
 test('a timed-out safety pass does not start a task beside the stuck await', async () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
-  const bot = { name: '________', ready: true, connected: true, spawned: true, authenticated: true, health: 20 };
+  const bot = { name: 'Bobthechicken', ready: true, connected: true, spawned: true, authenticated: true, health: 20 };
   runtime.bots = new Map([[bot.name, bot]]);
   let steps = 0;
   const actions = {
@@ -455,7 +455,7 @@ test('a timed-out safety pass does not start a task beside the stuck await', asy
 test('status cache refreshes yield between bots instead of blocking one turn', () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const calls = [];
-  const bots = ['________', '10101000', '01010100'].map((name) => ({
+  const bots = ['Bobthechicken', '10101000', '01010100'].map((name) => ({
     bot: { name, connected: true, spawned: true },
     refreshStatus: () => calls.push(name)
   }));
@@ -470,29 +470,29 @@ test('status cache refreshes yield between bots instead of blocking one turn', (
     chunks.shift()();
     assert.ok(calls.length - before <= 1, 'at most one bot refreshes per event-loop turn');
   }
-  assert.deepEqual(calls, ['________', '10101000', '01010100']);
+  assert.deepEqual(calls, ['Bobthechicken', '10101000', '01010100']);
   assert.equal(runtime._statusRefreshBusy, false, 'the busy flag is released after the last bot');
 });
 
 test('disconnecting a bot releases its resource and bed leases', async () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const released = [];
-  runtime.bots = new Map([['________', { name: '________', disconnect: async () => {} }]]);
+  runtime.bots = new Map([['Bobthechicken', { name: 'Bobthechicken', disconnect: async () => {} }]]);
   runtime.actions = {
-    get: (name) => (name === '________' ? { sleep: { release: () => released.push('bed') } } : null)
+    get: (name) => (name === 'Bobthechicken' ? { sleep: { release: () => released.push('bed') } } : null)
   };
   runtime.reservations = { releaseOwner: (name) => released.push(`resources:${name}`) };
   runtime.combatTeam = { releaseBot: (name) => released.push(`combat:${name}`) };
-  const result = await runtime.disconnectBot('________');
+  const result = await runtime.disconnectBot('Bobthechicken');
   assert.equal(result.ok, true, result.error);
-  assert.deepEqual(released, ['resources:________', 'combat:________', 'bed'], 'every lease owner is released');
+  assert.deepEqual(released, ['resources:Bobthechicken', 'combat:Bobthechicken', 'bed'], 'every lease owner is released');
   if (runtime.eventLoopDelay) runtime.eventLoopDelay.disable();
 });
 
 test('a failed state sync releases the bot leases along with its tasks', () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const world = new MockWorld({ flat: true });
-  const bot = new MockBot({ name: '________', world, inventory: {} });
+  const bot = new MockBot({ name: 'Bobthechicken', world, inventory: {} });
   bot.position = { x: 0, y: 64, z: 0 };
   bot.summary = () => { throw new Error('snapshot exploded'); };
   runtime.bots = new Map([[bot.name, bot]]);

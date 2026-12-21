@@ -85,6 +85,18 @@ class MockBot extends BotAdapter {
     this.world = world || new MockWorld();
     this.speed = speed;
     this.boatSupport = true;
+    // Deterministic stand-in for server-side chat commands. Auto trading types
+    // `/strings` to obtain the item; the simulator answers with a stack so the
+    // loop is exercised without a live plugin. Tests may override the amount.
+    this.stringsPerCommand = 16;
+    this.serverCommands = {
+      [String(config.trading && config.trading.command ? config.trading.command : '/strings').toLowerCase()]: () => {
+        const item = (config.trading && config.trading.stringItem) || 'string';
+        const amount = Math.max(1, Number(this.stringsPerCommand) || 16);
+        this.addItem(item, amount);
+        return { item, amount };
+      }
+    };
     // Construction workers on a real server use scaffolds for roofs; the mock
     // has no scaffold task, so it accepts the same placement from the ground
     // within a slightly larger (but still bounded) working reach.
@@ -1164,6 +1176,70 @@ class MockBot extends BotAdapter {
     };
   }
 
+  /**
+   * Normalised villager trade window.
+   *
+   * A world entity can declare `trades`: `{ input: { name, count }, output:
+   * { name, count }, maxUses, uses }`. The window mirrors the live adapter, so
+   * the auto-trading controller is identical in simulation and on a server.
+   */
+  async openVillager(entity) {
+    const wanted = entity && typeof entity === 'object' ? entity : { id: entity };
+    const live = (this.world.entities || []).find((row) => row && wanted.id !== undefined && row.id === wanted.id)
+      || (entity && typeof entity === 'object' && entity.trades ? entity : null);
+    if (!live) return { ok: false, error: `no villager with id ${wanted.id}` };
+    const kind = String(live.type || live.name || '').toLowerCase();
+    if (kind !== 'villager' && kind !== 'wandering_trader') {
+      return { ok: false, error: `${live.name || live.type || 'entity'} is not a villager` };
+    }
+    if (!Array.isArray(live.trades) || !live.trades.length) {
+      return { ok: true, entity: this._villagerSummary(live), trades: [], trade: async () => ({ ok: false, error: 'no trades' }), close: async () => ({ ok: true }) };
+    }
+    const rows = live.trades.map((trade, index) => ({
+      index,
+      input: { name: trade.input.name, count: Number(trade.input.count) || 1 },
+      secondInput: trade.secondInput ? { name: trade.secondInput.name, count: Number(trade.secondInput.count) || 1 } : null,
+      output: { name: trade.output.name, count: Number(trade.output.count) || 1 },
+      uses: Number(trade.uses) || 0,
+      maxUses: Number(trade.maxUses) || 12,
+      get disabled() { return this.uses >= this.maxUses; }
+    }));
+    const self = this;
+    return {
+      ok: true,
+      entity: this._villagerSummary(live),
+      trades: rows,
+      trade: async (index, count = 1) => {
+        const trade = live.trades[index];
+        const row = rows[index];
+        if (!trade || !row) return { ok: false, error: `no trade ${index}` };
+        if (row.disabled) return { ok: false, error: 'trade blocked: no uses left' };
+        const times = Math.min(Math.max(1, Math.floor(Number(count) || 1)), row.maxUses - row.uses);
+        const price = row.input.count;
+        const have = self.countItem(row.input.name);
+        const affordable = Math.floor(have / price);
+        const times2 = Math.min(times, affordable);
+        if (times2 < 1) return { ok: false, error: `not enough ${row.input.name} to trade` };
+        self.removeItem(row.input.name, price * times2);
+        self.addItem(row.output.name, row.output.count * times2);
+        trade.uses = (Number(trade.uses) || 0) + times2;
+        row.uses = trade.uses;
+        return { ok: true, count: times2, traded: times2, output: { ...row.output }, input: { ...row.input } };
+      },
+      close: async () => ({ ok: true })
+    };
+  }
+
+  _villagerSummary(entity) {
+    return {
+      id: entity.id,
+      name: entity.name || entity.type || 'villager',
+      type: entity.type || 'villager',
+      profession: entity.profession || entity.villagerProfession || null,
+      position: entity.position ? { ...entity.position } : null
+    };
+  }
+
   async closeContainer() { return { ok: true }; }
 
   async tossItem(itemName, count = 1) {
@@ -1395,7 +1471,18 @@ class MockBot extends BotAdapter {
   }
 
   async say(message) {
-    this.lastChat = String(message).slice(0, 250);
+    const line = String(message).slice(0, 250);
+    this.lastChat = line;
+    // A deterministic server would answer `/strings`. Only registered commands
+    // are answered; everything else stays plain chat.
+    if (line.startsWith('/')) {
+      const name = line.split(/\s+/)[0].toLowerCase();
+      const handler = this.serverCommands ? this.serverCommands[name] : null;
+      if (typeof handler === 'function') {
+        const granted = handler();
+        return { ok: true, command: name, granted };
+      }
+    }
     return { ok: true };
   }
 

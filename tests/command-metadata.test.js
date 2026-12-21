@@ -21,7 +21,7 @@ function handler() {
 test('every registered command has an enforced argument schema and semantics', () => {
   const commands = handler();
   const list = commands.list();
-  assert.equal(list.length, 49, 'the command surface changed; update the metadata table and this count together');
+  assert.equal(list.length, 50, 'the command surface changed; update the metadata table and this count together');
   for (const command of list) {
     assert.ok(Array.isArray(command.args), `${command.name}: args must be an array`);
     assert.deepEqual(command.argumentSchema, command.args, `${command.name}: argumentSchema must alias args`);
@@ -193,7 +193,7 @@ test('the dashboard API exposes metadata and only executes validated structured 
     const catalogue = await request(port, '/api/commands');
     assert.equal(catalogue.status, 200);
     assert.equal(catalogue.body.ok, true);
-    assert.equal(catalogue.body.commands.length, 49);
+    assert.equal(catalogue.body.commands.length, 50);
     const mine = catalogue.body.commands.find((entry) => entry.name === 'mine');
     assert.ok(mine.args.length >= 1);
     assert.ok(mine.variants.length >= 5);

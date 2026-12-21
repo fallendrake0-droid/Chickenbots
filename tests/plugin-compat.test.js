@@ -13,7 +13,7 @@ const { shouldPauseAuthRetry } = require('../src/runtime');
 function authBot({ profile = 'authme', maxAttempts = 2, reply = null, prompt = false, registerPassword = null, registration = false } = {}) {
   const commands = [];
   const real = new RealBot({
-    name: '________',
+    name: 'Bobthechicken',
     authProfile: profile,
     credentials: { password: 'secret', ...(registerPassword ? { registerPassword } : {}) },
     authEnabled: true,
@@ -56,10 +56,10 @@ test('auth profiles are explicit and unknown profiles fail closed', () => {
 });
 
 test('an explicit connection profile overrides the legacy MC_AUTH value', () => {
-  const microsoft = new RealBot({ name: '________', authProfile: 'microsoft', auth: 'offline' });
+  const microsoft = new RealBot({ name: 'Bobthechicken', authProfile: 'microsoft', auth: 'offline' });
   assert.equal(microsoft.connectionAuth, 'microsoft');
   assert.equal(microsoft.auth, 'microsoft');
-  const none = new RealBot({ name: '________', authProfile: 'none', auth: 'offline' });
+  const none = new RealBot({ name: 'Bobthechicken', authProfile: 'none', auth: 'offline' });
   assert.equal(none.auth, 'offline');
 });
 
@@ -126,7 +126,7 @@ test('authme and simpleauth use distinct registration forms and allow overrides'
   assert.equal(resolveAuthProfile('authme').registerTemplate, '/register {password} {password}');
   assert.equal(resolveAuthProfile('simpleauth').registerTemplate, '/register {password}');
   const custom = new RealBot({
-    name: '________', authProfile: 'simpleauth',
+    name: 'Bobthechicken', authProfile: 'simpleauth',
     authLoginTemplate: '/auth {password}', authRegisterTemplate: '/new {password} {password}'
   });
   assert.equal(custom.authProfile.loginTemplate, '/auth {password}');
@@ -217,7 +217,7 @@ test('an echoed auth command never leaks the password into an error result', asy
 });
 
 test('manual auth stays pending and never sends a command', async () => {
-  const real = new RealBot({ name: '________', authProfile: 'manual' });
+  const real = new RealBot({ name: 'Bobthechicken', authProfile: 'manual' });
   real.bot = { entity: {}, game: {}, chat() { throw new Error('must not send'); } };
   real.connected = true;
   real.spawned = true;
@@ -231,7 +231,7 @@ test('manual auth stays pending and never sends a command', async () => {
 test('per-bot credentials are redacted from log text', () => {
   const { redactString } = require('../src/util/redact');
   const previous = config.server.credentials;
-  config.server.credentials = { '________': { password: 'topsecret123' } };
+  config.server.credentials = { 'Bobthechicken': { password: 'topsecret123' } };
   try {
     const output = redactString('reply /login topsecret123 and password=topsecret123');
     assert.doesNotMatch(output, /topsecret123/);

@@ -19,7 +19,7 @@ function flatWorld(size = 32) {
 
 function flatBot(position = { x: 0, y: 65, z: 0 }) {
   const world = flatWorld();
-  return { world, bot: new MockBot({ name: '________', world, position }) };
+  return { world, bot: new MockBot({ name: 'Bobthechicken', world, position }) };
 }
 
 test('closed doors and gates are walls; only an actual open state is passable', () => {

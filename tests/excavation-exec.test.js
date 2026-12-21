@@ -58,8 +58,8 @@ test('excavation requires preview + explicit confirmation', () => {
       assert.equal(overlap, false);
     }
   }
-  assert.equal(started.excavation.supervisor, '________');
-  assert.ok(!started.excavation.assignments.some((a) => a.bot === '________'));
+  assert.equal(started.excavation.supervisor, 'Bobthechicken');
+  assert.ok(!started.excavation.assignments.some((a) => a.bot === 'Bobthechicken'));
 });
 
 test('protected blocks block a start until authorised', () => {
@@ -138,7 +138,7 @@ test('disconnected excavator regions are reassigned to healthy teammates', () =>
   const { coordinator, manager } = setup();
   const res = manager.start({
     mode: 'AT', origin: { x: -20, y: 58, z: -20 }, width: 8, length: 8, depth: 2,
-    blockAt: (p) => coordinator && manager && p ? manager.adapters.get('________').getBlock(p) : null,
+    blockAt: (p) => coordinator && manager && p ? manager.adapters.get('Bobthechicken').getBlock(p) : null,
     confirm: true
   });
   assert.equal(res.ok, true);
@@ -160,8 +160,8 @@ test('foundation excavation derives its footprint from a schematic', async () =>
   };
   const preview = manager.preview({
     mode: 'FOUNDATION', schematic, origin: { x: 0, y: 63, z: 0 },
-    blockAt: (p) => bots.get('________').getBlock(p),
-    surfaceAt: (x, z) => bots.get('________').surfaceAt(x, z)
+    blockAt: (p) => bots.get('Bobthechicken').getBlock(p),
+    surfaceAt: (x, z) => bots.get('Bobthechicken').surfaceAt(x, z)
   });
   assert.equal(preview.ok, true);
   assert.equal(preview.plan.schematicId, 'test_keep');
@@ -198,7 +198,7 @@ test('quarry excavation verifies terraces rather than demanding the full boundin
 
 test('stopping a paused executor keeps the stopped status', () => {
   const executor = new ExcavationExecutor({
-    botName: '________',
+    botName: 'Bobthechicken',
     bot: { position: { x: 0, y: 64, z: 0 }, getBlock: () => ({ name: 'air' }) },
     plan: { id: 'plan-test', options: {} },
     region: { id: 'R1', volume: 8, box: { min: { x: 0, y: 60, z: 0 }, max: { x: 1, y: 63, z: 1 } } },
@@ -216,11 +216,11 @@ test('excavation torches are placed on the floor of a cleared cell, not floating
   const world = new MockWorld({ flat: true, guaranteedOres: false });
   world.setBlock({ x: 0, y: 62, z: 0 }, 'stone');
   const bot = new MockBot({
-    name: '________', world, inventory: { iron_pickaxe: 1, torch: 4 },
+    name: 'Bobthechicken', world, inventory: { iron_pickaxe: 1, torch: 4 },
     position: { x: 0, y: 65, z: 0 }
   });
   const executor = new ExcavationExecutor({
-    botName: '________', bot,
+    botName: 'Bobthechicken', bot,
     plan: { id: 'torch-plan', options: {} },
     region: { id: 'R1', box: { min: { x: 0, y: 62, z: 0 }, max: { x: 0, y: 62, z: 0 } }, volume: 1 },
     options: { torchInterval: 1, progressEvery: 1 }
@@ -335,7 +335,7 @@ test('executeTask refuses a task owned by another bot or already terminal', asyn
   });
   const entry = res.excavation.tasks[0];
   const owner = entry.assignedTo;
-  const other = FLEET_NAMES.find((name) => name !== owner && name !== '________');
+  const other = FLEET_NAMES.find((name) => name !== owner && name !== 'Bobthechicken');
   const task = coordinator.board.getTask(entry.taskId);
   const target = { x: entry.region.min.x, y: entry.region.min.y, z: entry.region.min.z };
   assert.notEqual(world.getBlock(target).name, 'air');
@@ -436,7 +436,7 @@ test('a completion whose ownership changed is rejected, not reported as success'
   });
   const entry = res.excavation.tasks[0];
   const owner = entry.assignedTo;
-  const other = FLEET_NAMES.find((name) => name !== owner && name !== '________');
+  const other = FLEET_NAMES.find((name) => name !== owner && name !== 'Bobthechicken');
   const task = coordinator.board.getTask(entry.taskId);
   const originalRun = ExcavationExecutor.prototype.run;
   const originalVerify = ExcavationVerifier.prototype.verifyRegion;

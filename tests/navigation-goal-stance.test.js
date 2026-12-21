@@ -45,7 +45,7 @@ function canopyWorld() {
       }
     }
   }
-  const bot = new MockBot({ name: '________', world, inventory: { iron_axe: 1 }, position: { x: 0, y: 64, z: 0 } });
+  const bot = new MockBot({ name: 'Bobthechicken', world, inventory: { iron_axe: 1 }, position: { x: 0, y: 64, z: 0 } });
   return { world, bot, trunk: { x: 5, y: 64, z: 5 } };
 }
 

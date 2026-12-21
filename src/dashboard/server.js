@@ -20,7 +20,7 @@ const SHELL_ROUTES = Object.freeze(new Set([
   'overview', 'world', 'activity', 'notifications', 'commands',
   'bots', 'navigation', 'players', 'team', 'profiles', 'connections',
   'survival', 'inventory', 'mining', 'excavation', 'woodcutting', 'farming',
-  'fishing', 'exploration', 'sleep',
+  'fishing', 'auto-trading', 'exploration', 'sleep',
   'combat', 'combat-team', 'combat-gear', 'combat-supplies', 'combat-targets',
   'operations', 'builder-projects', 'site-survey', 'site-prep', 'lighting',
   'material-plan', 'warehouse', 'crew', 'qa', 'home', 'building', 'builder',

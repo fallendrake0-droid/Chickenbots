@@ -43,7 +43,7 @@ function makeReal({ inventory = {}, blocks = {}, container = null } = {}) {
     craft: async () => {}
   };
   fake.inventory.slots = [];
-  const real = new RealBot({ name: '________', authProfile: 'none', authEnabled: false });
+  const real = new RealBot({ name: 'Bobthechicken', authProfile: 'none', authEnabled: false });
   real.bot = fake;
   real.connected = true;
   real.spawned = true;

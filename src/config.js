@@ -126,7 +126,7 @@ const VIEW_DISTANCE_MAX = envInt('MC_VIEW_DISTANCE_MAX', 2);
  * accept any roster, and `TeamRuntime` takes an explicit `botNames` list, so
  * the multi-bot behaviour stays exercised by the test suite.
  */
-const BOT_NAMES = Object.freeze(['________']);
+const BOT_NAMES = Object.freeze(['Bobthechicken']);
 
 const DEFAULT_RESERVES = Object.freeze({
   food: 128,
@@ -283,7 +283,7 @@ const config = {
   team: {
     names: BOT_NAMES,
     // Initial coordinator. Leadership is elected, never assumed.
-    preferredLeader: '________',
+    preferredLeader: 'Bobthechicken',
     coordinatorTickMs: envInt('TEAM_TICK_MS', 1000),
     claimTtlMs: envInt('TASK_CLAIM_TTL_MS', 45000),
     lockTtlMs: envInt('TASK_LOCK_TTL_MS', 30000),
@@ -424,6 +424,35 @@ const config = {
     sleepEnd: 23459,
     bedSearchRadius: 32,
     shelterRadius: 8
+  },
+  /**
+   * Auto trading loop. The bot asks the server for string, sells it to a
+   * nearby villager that buys string for emeralds, banks the emeralds in the
+   * nearest chest, then waits `intervalMs` and starts again. Off by default:
+   * `trade on` (terminal or dashboard) arms it.
+   */
+  trading: {
+    enabled: envBool('MC_TRADE_ENABLED', false),
+    // The server command the bot types in chat to receive string.
+    command: env('MC_TRADE_COMMAND', '/strings'),
+    stringItem: env('MC_TRADE_STRING_ITEM', 'string'),
+    currencyItem: env('MC_TRADE_CURRENCY_ITEM', 'emerald'),
+    // The full loop period: after a pass (or a failed pass) the bot waits this
+    // long before asking for string again.
+    intervalMs: envInt('MC_TRADE_INTERVAL_MS', 65000),
+    // How long to wait for the command's items to reach the inventory before
+    // the pass is reported as STRINGS_NOT_DELIVERED.
+    stringWaitMs: envInt('MC_TRADE_STRING_WAIT_MS', 6000),
+    stringPollMs: envInt('MC_TRADE_STRING_POLL_MS', 250),
+    villagerRadius: envInt('MC_TRADE_VILLAGER_RADIUS', 24),
+    chestRadius: envInt('MC_TRADE_CHEST_RADIUS', 16),
+    approachRange: envInt('MC_TRADE_APPROACH_RANGE', 3),
+    // Upper bound on one pass so a generous trade table cannot empty the
+    // inventory into a single cycle.
+    maxTradesPerCycle: envInt('MC_TRADE_MAX_PER_CYCLE', 16),
+    // `/strings` is repeated up to this many times per pass so the bot can
+    // afford a fisherman whose price is higher than one grant.
+    maxStringCommandsPerCycle: envInt('MC_TRADE_MAX_STRING_COMMANDS', 4),
   },
   reserves: { ...DEFAULT_RESERVES },
   workZone: {
@@ -687,6 +716,22 @@ function validateConfig(candidate = config, { requireCredentials = false, simula
   integer('autonomy.stallGuardMs', autonomy.stallGuardMs, 500, 120000);
   integer('autonomy.stallResumeMs', autonomy.stallResumeMs, 0, 30000);
   integer('survival.spawnGuardMs', survival.spawnGuardMs, 0, 120000);
+  const trading = candidate.trading || {};
+  if (typeof trading.enabled !== 'boolean') fail('trading.enabled', 'must be a boolean');
+  for (const key of ['command', 'stringItem', 'currencyItem']) {
+    if (typeof trading[key] !== 'string' || !String(trading[key]).trim()) fail(`trading.${key}`, 'must be a non-empty string');
+  }
+  if (typeof trading.command === 'string' && !String(trading.command).trim().startsWith('/')) {
+    fail('trading.command', 'must be a server command (it must start with "/")');
+  }
+  integer('trading.intervalMs', trading.intervalMs, 1000, 3600000);
+  integer('trading.stringWaitMs', trading.stringWaitMs, 250, 60000);
+  integer('trading.stringPollMs', trading.stringPollMs, 50, 5000);
+  integer('trading.villagerRadius', trading.villagerRadius, 2, 64);
+  integer('trading.chestRadius', trading.chestRadius, 2, 64);
+  integer('trading.approachRange', trading.approachRange, 1, 8);
+  integer('trading.maxTradesPerCycle', trading.maxTradesPerCycle, 1, 256);
+  integer('trading.maxStringCommandsPerCycle', trading.maxStringCommandsPerCycle, 1, 16);
   boolean('navigation.strictDestinations', navigation.strictDestinations);
   integer('navigation.maxDrop', navigation.maxDrop, 0, 8);
   boolean('navigation.allowWater', navigation.allowWater);

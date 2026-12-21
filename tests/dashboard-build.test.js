@@ -95,7 +95,7 @@ test('dashboard serves a no-store shell, immutable hashed assets and bounded dee
     assert.match(deepLink.body, new RegExp(`href="/css/tokens\\.css\\?v=${build.frontendHash}"`));
     assert.match(deepLink.headers['cache-control'], /no-store/);
 
-    const nestedDeepLink = await httpGet(port, '/bots/________');
+    const nestedDeepLink = await httpGet(port, '/bots/Bobthechicken');
     assert.equal(nestedDeepLink.status, 200);
     assert.match(nestedDeepLink.body, new RegExp(`src="/js/app\\.js\\?v=${build.frontendHash}"`));
 

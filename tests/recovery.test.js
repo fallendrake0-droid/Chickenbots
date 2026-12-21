@@ -15,7 +15,7 @@ function clock(start = 1000000) {
 
 test('a single death is a suspect watch, not a permanent stop', () => {
   const c = clock();
-  const recovery = new RecoveryManager({ botName: '________', now: c.now });
+  const recovery = new RecoveryManager({ botName: 'Bobthechicken', now: c.now });
   recovery.recordDeath({ position: { x: 1, y: 64, z: 1 }, cause: 'zombie', threats: [{ name: 'zombie', distance: 2, hostile: true }] });
   assert.equal(recovery.state, RECOVERY_STATES.SUSPECT);
   assert.equal(recovery.canWork(), true);
@@ -118,7 +118,7 @@ test('RealBot records a real death with attacker evidence and clears it on spawn
     on(event, cb) { if (!handlers.has(event)) handlers.set(event, []); handlers.get(event).push(cb); return this; },
     emit(event) { for (const cb of handlers.get(event) || []) cb(); }
   };
-  const real = new RealBot({ name: '________', createBot: () => fake, loginPassword: '', registerPassword: '' });
+  const real = new RealBot({ name: 'Bobthechicken', createBot: () => fake, loginPassword: '', registerPassword: '' });
   real.bot = fake;
   real.connected = true;
   real.spawned = true;
@@ -173,7 +173,7 @@ const { config } = require('../src/config');
 });
 
 test('an unknown entity distance is reported as unknown, never NaNm', () => {
-  const recovery = new RecoveryManager({ botName: '________' });
+  const recovery = new RecoveryManager({ botName: 'Bobthechicken' });
   const assessment = recovery.assessSpawn({
     threats: [
       { name: 'spider', type: 'spider', hostile: true, position: { x: 1, y: 64, z: 1 }, distance: undefined },
@@ -191,7 +191,7 @@ test('an unknown entity distance is reported as unknown, never NaNm', () => {
 
 test('a first spawn into a zombie pack runs a verified emergency retreat, not a task', async () => {
   const world = new MockWorld({ flat: true });
-  const bot = new MockBot({ name: '________', world, speed: 0 });
+  const bot = new MockBot({ name: 'Bobthechicken', world, speed: 0 });
   bot.position = { x: 0, y: 64, z: 0 };
   bot.health = 18;
   for (const [x, z] of [[1, 0], [-1, 0], [0, 1]]) world.addMob('zombie', { x, y: 64, z });
@@ -237,12 +237,13 @@ test('the action watchdog can stop long controller loops', () => {
   const actions = new BotActions({ bot, world });
   const result = actions.cancelCurrent('test budget');
   assert.equal(result.ok, true);
-  assert.deepEqual(result.stopped.sort(), ['combat', 'farming', 'mining', 'players', 'woodcutting']);
+  assert.deepEqual(result.stopped.sort(), ['combat', 'farming', 'mining', 'players', 'trading', 'woodcutting']);
   assert.equal(actions.players.isActive(), false, 'a watchdog also clears a player watch');
   assert.equal(actions.woodcutting.stopRequested, true);
   assert.equal(actions.mining.stopRequested, true);
   assert.equal(actions.farming.stopRequested, true);
   assert.equal(actions.combat.stopRequested, true, 'combat loops must observe the same watchdog');
+  assert.equal(actions.trading.enabled, false, 'the watchdog also disarms the auto trading loop');
 });
 
 test('an unsafe spawn that turns out safe does not pin the bot in recovery for 90s', () => {
@@ -294,7 +295,7 @@ test('safety reports each stage and re-scans equipment after a respawn', async (
 
 test('death attribution does not blame the nearest entity without damage evidence', () => {
   const world = new MockWorld({ flat: true });
-  const bot = new MockBot({ name: '________', world, position: { x: 0, y: 64, z: 0 }, inventory: {} });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 }, inventory: {} });
   const actions = new BotActions({ bot });
   bot.entitiesNear = () => [
     { name: 'chicken', type: 'animal', hostile: false, distance: 5.8, position: { x: 1, y: 64, z: 0 } },

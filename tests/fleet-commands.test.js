@@ -16,7 +16,7 @@ test('automatic /login and /register are never sent, even with credentials confi
     clearControlStates() {},
     quit() {}
   };
-  const real = new RealBot({ roster: FLEET_NAMES, name: '________', createBot: () => fake, loginPassword: 'secret', registerPassword: 'secret', registerOnFirstJoin: true });
+  const real = new RealBot({ roster: FLEET_NAMES, name: 'Bobthechicken', createBot: () => fake, loginPassword: 'secret', registerPassword: 'secret', registerOnFirstJoin: true });
   real.bot = fake;
   real.connected = true;
   real.spawned = true;
@@ -127,12 +127,12 @@ test('a batch runs multiple fleet actions in order and reports every step', asyn
 test('a not-ready bot is skipped by fleet commands and cannot execute a direct gameplay action', async () => {
   const runtime = await createRuntime({ simulate: true, dashboard: false });
   try {
-    const bot = runtime.bots.get('________');
+    const bot = runtime.bots.get('Bobthechicken');
     bot.authenticated = false;
     bot.lastError = 'manual login required';
     bot.authRequiredManual = true;
 
-    const direct = await runtime.commands.execute('chop ________', { source: 'internal' });
+    const direct = await runtime.commands.execute('chop Bobthechicken', { source: 'internal' });
     assert.equal(direct.result.ok, false);
     assert.equal(direct.result.code, 'BOT_NOT_READY');
 
@@ -140,7 +140,7 @@ test('a not-ready bot is skipped by fleet commands and cannot execute a direct g
     assert.equal(fleet.result.ok, false);
     assert.equal(fleet.result.skipped, 1);
     assert.equal(fleet.result.completed, FLEET_NAMES.length - 1);
-    assert.equal(fleet.result.results.find((row) => row.bot === '________').code, 'BOT_NOT_READY');
+    assert.equal(fleet.result.results.find((row) => row.bot === 'Bobthechicken').code, 'BOT_NOT_READY');
   } finally {
     await runtime.shutdown('test');
   }

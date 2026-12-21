@@ -237,7 +237,7 @@ test('five independent scans cooperate and each keeps its own candidates', async
 });
 
 test('five miners run concurrently without losing their own work or starving the others', async () => {
-  const names = ['________', '10101000', '01010100', '11001100', '00110000'];
+  const names = ['Bobthechicken', '10101000', '01010100', '11001100', '00110000'];
   const miners = names.map((name, index) => {
     const world = new MockWorld({ flat: true, guaranteedOres: false });
     world.setBlock({ x: 2 + index, y: 63, z: 0 }, 'stone');
@@ -265,7 +265,7 @@ test('the cooperative scan returns the same nearest exposed ores as the compatib
     world.setBlock({ x, y: 64, z: 1 }, i < 2 ? 'iron_ore' : 'coal_ore');
   }
   const bot = new MockBot({
-    name: '________', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 }
+    name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 }
   });
   const mining = new MiningController({ bot });
   const sync = mining.findOres({ radius: 8, limit: 8 });
@@ -280,7 +280,7 @@ test('a target removed or invalidated after discovery is not mined', async () =>
   world.setBlock({ x: 2, y: 63, z: 0 }, 'stone');
   world.setBlock({ x: 2, y: 64, z: 0 }, 'iron_ore');
   const bot = new MockBot({
-    name: '________', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 }
+    name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 }
   });
   bot.connection = { generation: 7 };
   const mining = new MiningController({ bot });
@@ -333,7 +333,7 @@ test('a reconnect while walking to an ore aborts before the dig', async () => {
   world.setBlock({ x: 6, y: 63, z: 0 }, 'stone');
   world.setBlock({ x: 6, y: 64, z: 0 }, 'iron_ore');
   const bot = new MockBot({
-    name: '________', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 }
+    name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 }
   });
   bot.connection = { generation: 3 };
   let digs = 0;
@@ -355,7 +355,7 @@ test('a cave scan cancels on a world change and reports it truthfully', async ()
   let generation = 1;
   let reads = 0;
   const bot = {
-    name: '________', ready: true, connected: true,
+    name: 'Bobthechicken', ready: true, connected: true,
     position: { x: 0, y: 64, z: 0 }, dimension: 'overworld',
     connection: { generation },
     surfaceAt: () => 64,
@@ -417,7 +417,7 @@ test('a cancellation observed during a hazard yield stops the dig before any lea
 
 test('a dig that reports ok without removing the block is not counted as mined', async () => {
   const bot = {
-    name: '________', ready: true, connected: true,
+    name: 'Bobthechicken', ready: true, connected: true,
     position: { x: 0, y: 64, z: 0 },
     connection: { generation: 2 }, dimension: 'overworld',
     inventory: { iron_pickaxe: 1 },
@@ -437,7 +437,7 @@ test('a dig that reports ok without removing the block is not counted as mined',
 
 test('a stop observed in the shaft does not fall through into a fresh branch mine', async () => {
   const bot = {
-    name: '________', ready: true, connected: true,
+    name: 'Bobthechicken', ready: true, connected: true,
     position: { x: 0, y: 64, z: 0 },
     connection: { generation: 1 }, dimension: 'overworld',
     inventory: {}, getBlock: () => ({ name: 'stone' }),
@@ -467,7 +467,7 @@ test('a read-only find scan ignores an earlier mining stop latch', async () => {
   world.setBlock({ x: 2, y: 63, z: 0 }, 'stone');
   world.setBlock({ x: 2, y: 64, z: 0 }, 'iron_ore');
   const bot = new MockBot({
-    name: '________', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 }
+    name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 }
   });
   const mining = new MiningController({ bot });
   mining.stop();
@@ -486,7 +486,7 @@ test('the compatibility scan clamps a zero budget instead of reading the whole c
     return originalNameAt(x, y, z);
   };
   const bot = new MockBot({
-    name: '________', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 }
+    name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 }
   });
   const mining = new MiningController({ bot });
   // Virtual clock: one read costs 0.1 ms. This makes the budget deterministic

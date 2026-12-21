@@ -58,13 +58,13 @@ test('every catalog target has an explicit pickaxe tier', () => {
 test('reservations are owner-checked, reentrant and releasable', () => {
   const now = { at: 1000 };
   const reservations = new ResourceReservations({ now: () => now.at, defaultTtlMs: 5000 });
-  assert.equal(reservations.claim('tree:1,1', '________').ok, true);
-  assert.equal(reservations.claim('tree:1,1', '________').reentrant, true);
+  assert.equal(reservations.claim('tree:1,1', 'Bobthechicken').ok, true);
+  assert.equal(reservations.claim('tree:1,1', 'Bobthechicken').reentrant, true);
   const held = reservations.claim('tree:1,1', '10101000');
   assert.equal(held.ok, false);
-  assert.equal(held.owner, '________');
+  assert.equal(held.owner, 'Bobthechicken');
   assert.equal(reservations.release('tree:1,1', '10101000').ok, false);
-  assert.equal(reservations.release('tree:1,1', '________').released, true);
+  assert.equal(reservations.release('tree:1,1', 'Bobthechicken').released, true);
   assert.equal(reservations.claim('tree:1,1', '10101000').ok, true);
   now.at += 6000;
   assert.equal(reservations.holder('tree:1,1'), null);
@@ -76,7 +76,7 @@ test('two bots never chop the same tree and each claim is released', async () =>
   tree(world, 8);
   const home = { x: 0, y: 64, z: 0 };
   const reservations = new ResourceReservations();
-  const a = new MockBot({ name: '________', world, position: { x: 0, y: 64, z: 0 }, inventory: { iron_axe: 1, oak_sapling: 2 } });
+  const a = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 }, inventory: { iron_axe: 1, oak_sapling: 2 } });
   const b = new MockBot({ name: '10101000', world, position: { x: 1, y: 64, z: 0 }, inventory: { iron_axe: 1, oak_sapling: 2 } });
   const ca = new WoodcuttingController({ bot: a, home, index: 0, reservations });
   const cb = new WoodcuttingController({ bot: b, home, index: 1, reservations });
@@ -92,7 +92,7 @@ test('two bots never chop the same tree and each claim is released', async () =>
 
 test('woodcutting relocation never leaves the 100x100 zone', async () => {
   const world = flatWorld();
-  const bot = new MockBot({ name: '________', world, position: { x: 0, y: 64, z: 0 }, inventory: {} });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 }, inventory: {} });
   const controller = new WoodcuttingController({ bot, home: { x: 0, y: 64, z: 0 } });
   const result = await controller.tick({ relocate: true, maxRelocations: 3 });
   assert.equal(result.idle, true);
@@ -109,7 +109,7 @@ test('woodcutting refuses a tree outside the 100x100 zone', async () => {
   const world = flatWorld();
   tree(world, 49);
   tree(world, 60);
-  const bot = new MockBot({ name: '________', world, position: { x: 0, y: 64, z: 0 }, inventory: { iron_axe: 1 } });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 }, inventory: { iron_axe: 1 } });
   const controller = new WoodcuttingController({ bot, home: { x: 0, y: 64, z: 0 } });
   assert.deepEqual(controller.findTrees({ radius: 64 }).map((row) => row.base.x), [49]);
   const refused = await controller.chopTree({ x: 60, y: 64, z: 0 });
@@ -121,7 +121,7 @@ test('woodcutting refuses a tree outside the 100x100 zone', async () => {
 test('mining ores outside the work zone is refused, not silently skipped', async () => {
   const world = flatWorld();
   exposedOre(world, 60, 0, 'iron_ore');
-  const bot = new MockBot({ name: '________', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 } });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 } });
   const mining = new MiningController({ bot, home: { x: 0, y: 64, z: 0 } });
   assert.deepEqual(mining.findOres({ radius: 64, only: 'iron_ore' }), []);
   const refused = await mining.mineOre({ x: 60, y: 64, z: 0 });
@@ -146,7 +146,7 @@ test('mine diamonds bootstraps wood -> stone -> iron, smelts ingots, then mines 
   exposedOre(world, 2, 0, 'coal_ore');
   exposedOre(world, 7, 0, 'diamond_ore');
   const bot = new MockBot({
-    name: '________', world, position: { x: 0, y: 64, z: 0 },
+    name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 },
     inventory: { oak_log: 8, cobblestone: 12, coal: 1 }
   });
   const inventory = new InventoryManager({ bot, home });
@@ -168,7 +168,7 @@ test('mine diamonds bootstraps wood -> stone -> iron, smelts ingots, then mines 
 
 test('a block request also bootstraps its tier and hand-diggable blocks need no pick', async () => {
   const world = flatWorld();
-  const bot = new MockBot({ name: '________', world, position: { x: 0, y: 64, z: 0 }, inventory: { oak_log: 8 } });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 }, inventory: { oak_log: 8 } });
   const inventory = new InventoryManager({ bot, home: { x: 0, y: 64, z: 0 } });
   const mining = new MiningController({ bot, home: { x: 0, y: 64, z: 0 } });
   mining.attachHelpers({ inventory });
@@ -187,7 +187,7 @@ test('a second bot cannot mine an ore already reserved by the first', async () =
   const world = flatWorld();
   exposedOre(world, 3, 0, 'iron_ore');
   const reservations = new ResourceReservations();
-  const a = new MockBot({ name: '________', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 } });
+  const a = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 } });
   const b = new MockBot({ name: '10101000', world, position: { x: 0, y: 64, z: 0 }, inventory: { stone_pickaxe: 1 } });
   const ma = new MiningController({ bot: a, reservations, home: { x: 0, y: 64, z: 0 } });
   const mb = new MiningController({ bot: b, reservations, home: { x: 0, y: 64, z: 0 } });
@@ -198,7 +198,7 @@ test('a second bot cannot mine an ore already reserved by the first', async () =
   assert.equal(first.ok, true, JSON.stringify(first));
   assert.equal(second.ok, false);
   assert.equal(second.code, 'ORE_RESERVED');
-  assert.equal(second.holder, '________');
+  assert.equal(second.holder, 'Bobthechicken');
   assert.equal(reservations.status().count, 0);
 });
 
@@ -248,7 +248,7 @@ test('an expired mining deadline returns TIME_BUDGET before the action watchdog 
 test('a mined staircase shaft is walkable back to the surface', async () => {
   const world = flatWorld();
   const home = { x: 0, y: 64, z: 0 };
-  const bot = new MockBot({ name: '________', world, position: home, inventory: { wooden_pickaxe: 1 } });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: home, inventory: { wooden_pickaxe: 1 } });
   const mining = new MiningController({ bot, home });
   const result = await mining.mineBlocks({ block: 'stone', limit: 6 });
   assert.equal(result.ok, true, JSON.stringify(result).slice(0, 800));

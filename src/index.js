@@ -24,7 +24,7 @@ function parseArgs(argv) {
 }
 
 function usage() {
-  process.stdout.write(`Chickenbots V6.4
+  process.stdout.write(`Chickenbots V6.5
 
 Usage: node src/index.js [options]
 

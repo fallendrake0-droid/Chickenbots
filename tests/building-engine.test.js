@@ -45,7 +45,7 @@ function makeEngine(schematic = doorSchematic(), options = {}) {
   const world = new MockWorld({ flat: true });
   // A floor under the door, outside the schematic footprint.
   for (let x = -1; x <= 3; x++) for (let z = -1; z <= 3; z++) world.setBlock({ x, y: 63, z }, 'stone');
-  const bot = new MockBot({ name: '________', world, inventory: { stone: 8, oak_door: 4, torch: 8, sand: 4, dirt: 4 } });
+  const bot = new MockBot({ name: 'Bobthechicken', world, inventory: { stone: 8, oak_door: 4, torch: 8, sand: 4, dirt: 4 } });
   bot.position = { x: 2, y: 65, z: 2 };
   const engine = new BuildEngine({ schematic, origin: { x: 0, y: 64, z: 0 }, world, bots: [bot], ...options });
   return { engine, bot, world };

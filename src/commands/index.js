@@ -56,7 +56,8 @@ function parseOrigin(args, start = 0) {
 
 function pickBot(services, name = null) {
   if (name) {
-    const bot = services.bots.get(name);
+    const resolved = resolveBotName(services, name);
+    const bot = resolved ? services.bots.get(resolved) : null;
     if (!bot) throw new CommandError(`unknown bot ${name}; roster: ${rosterOf(services).join(', ')}`);
     return bot;
   }
@@ -65,6 +66,8 @@ function pickBot(services, name = null) {
   if (!bot) throw new CommandError('no bots available');
   return bot;
 }
+
+const TRADE_ACTIONS = new Set(['status', 'on', 'off', 'run']);
 
 const UNSAFE_PARAM_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
@@ -141,16 +144,33 @@ function allActions(services) {
   return services.actions.list();
 }
 
+/**
+ * Roster names are display names, so they are case sensitive on the wire but
+ * operators (and lowercasing call sites) should still reach them. Resolve an
+ * exact match first, then fall back to a case-insensitive one.
+ */
+function resolveBotName(services, value) {
+  if (!value || !services.bots) return null;
+  const raw = String(value);
+  if (services.bots.has(raw)) return raw;
+  const lower = raw.toLowerCase();
+  for (const name of services.bots.keys()) {
+    if (String(name).toLowerCase() === lower) return name;
+  }
+  return null;
+}
+
 function isBotName(services, value) {
-  return Boolean(value) && Boolean(services.bots && services.bots.has(String(value)));
+  return Boolean(resolveBotName(services, value));
 }
 
 function targetActions(services, target) {
-  const value = String(target || '').toLowerCase();
+  const raw = String(target || '');
+  const value = raw.toLowerCase();
   // FLEET_WORDS includes '*'. Keeping a second literal list here made
   // `players follow Alex *` fail with "unknown bot" instead of fanning out.
-  if (!value || isFleetTarget(value)) return allActions(services);
-  return [actionsFor(services, pickBot(services, value).name)];
+  if (!raw || isFleetTarget(value)) return allActions(services);
+  return [actionsFor(services, pickBot(services, raw).name)];
 }
 
 const MINE_BLOCK_TARGETS = new Set(Object.keys(BLOCK_TIERS));
@@ -1430,6 +1450,77 @@ function registerAll(services, registry) {
       const rawCasts = named ? args[1] : args[0];
       const casts = rawCasts === undefined ? 1 : intArg(rawCasts, 'casts', { min: 1, max: 3 });
       return runBotAction(services, bot, [bot.name, 'fish', String(casts)], {});
+    }
+  });
+
+  registry.register({
+    name: 'trade', category: 'trading',
+    summary: `Ask the server for string (${config.trading.command}), sell it to a nearby fisherman for emeralds, bank them, repeat every ${Math.round(config.trading.intervalMs / 1000)}s`,
+    usage: 'trade status [bot|all] | trade on [bot|all] | trade off [bot|all] | trade run [bot|all]',
+    execute: async (args) => {
+      // `trade` / `trade status` / `trade on` / `trade off` / `trade run`, with an
+      // optional bot or fleet token after the action. A bare bot name
+      // (`trade Bobthechicken`) means status for that bot.
+      const first = String(args[0] || 'status').toLowerCase();
+      const hasAction = TRADE_ACTIONS.has(first);
+      const action = hasAction ? first : 'status';
+      const targetToken = hasAction ? args[1] : args[0];
+      const fleet = !targetToken || isFleetTarget(String(targetToken).toLowerCase());
+      const targets = fleet ? allActions(services) : [actionsFor(services, pickBot(services, targetToken).name)];
+      const rows = [];
+      if (action === 'status') {
+        for (const actions of targets) {
+          if (!actions.trading) {
+            rows.push({ bot: actions.bot.name, ok: false, code: 'TRADE_UNSUPPORTED', error: 'auto trading is not wired for this bot' });
+            continue;
+          }
+          rows.push({ ok: true, ...actions.trading.status() });
+        }
+        const enabled = rows.filter((row) => row.enabled).length;
+        return {
+          ok: rows.every((row) => row.ok !== false),
+          action: 'status',
+          intervalSeconds: Math.round(config.trading.intervalMs / 1000),
+          command: config.trading.command,
+          enabled,
+          bots: rows.length,
+          results: rows
+        };
+      }
+      if (action === 'on' || action === 'off') {
+        for (const actions of targets) {
+          if (!actions.trading) {
+            rows.push({ bot: actions.bot.name, ok: false, code: 'TRADE_UNSUPPORTED', error: 'auto trading is not wired for this bot' });
+            continue;
+          }
+          const result = actions.trading.setEnabled(action === 'on', { reason: 'trade command' });
+          rows.push({ bot: actions.bot.name, ok: true, ...result });
+        }
+        const enabled = rows.filter((row) => row.enabled === true).length;
+        return {
+          ok: rows.every((row) => row.ok !== false), action, enabled,
+          bots: rows.length, results: rows,
+          nextRunAt: rows.map((row) => row.nextRunAt).filter((value) => value !== null && value !== undefined)[0] || null
+        };
+      }
+      // `trade run` executes one pass now, ignoring the wait. It does not arm
+      // the loop, so a debugging pass cannot leave trading running by accident.
+      const results = [];
+      for (const actions of targets) {
+        if (!actions.trading) {
+          results.push({ bot: actions.bot.name, ok: false, code: 'TRADE_UNSUPPORTED', error: 'auto trading is not wired for this bot' });
+          continue;
+        }
+        const result = await withBotExclusive(services, actions.bot, () => actions.trading.runCycle({ force: true }));
+        results.push({ bot: actions.bot.name, ...result });
+      }
+      return {
+        ok: results.every((row) => row.ok !== false),
+        action: 'run',
+        bots: results.length,
+        cycles: results.length,
+        results
+      };
     }
   });
 

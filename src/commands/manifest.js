@@ -40,6 +40,7 @@ const CATEGORY_UI = Object.freeze({
   excavation: { label: 'Excavation', icon: 'shovel', order: 55, page: 'excavation' },
   woodcutting: { label: 'Woodcutting', icon: 'axe', order: 60, page: 'woodcutting' },
   farming: { label: 'Farming', icon: 'sprout', order: 65, page: 'farming' },
+  trading: { label: 'Trading', icon: 'boxes', order: 67, page: 'auto-trading' },
   survival: { label: 'Survival', icon: 'heart', order: 70, page: 'survival' },
   combat: { label: 'Combat', icon: 'sword', order: 80, page: 'combat' },
   players: { label: 'Players', icon: 'user-plus', order: 85, page: 'players' },

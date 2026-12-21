@@ -22,7 +22,7 @@ function singleBlockSchematic(y = 0) {
 function fakeBot(world, extra = {}) {
   const calls = { dig: 0, place: 0 };
   return {
-    name: '________',
+    name: 'Bobthechicken',
     position: { x: 0, y: 1, z: 0 },
     countItem: () => 4,
     getBlock: (pos) => world.getBlock(pos),
@@ -118,7 +118,7 @@ test('levelling vacates a column a lone bot is standing on instead of skipping i
   const world = new MockWorld({ flat: true, guaranteedOres: false });
   world.setBlock({ x: 1, y: 64, z: 1 }, 'stone');
   world.setBlock({ x: 1, y: 65, z: 1 }, 'stone');
-  const bot = new MockBot({ name: '________', world, inventory: { wooden_pickaxe: 1 }, position: { x: 1, y: 66, z: 1 } });
+  const bot = new MockBot({ name: 'Bobthechicken', world, inventory: { wooden_pickaxe: 1 }, position: { x: 1, y: 66, z: 1 } });
   const preparer = new SitePreparer({ bots: [bot], world, preserveOres: false });
   const result = await preparer.levelFootprint({ minX: 1, maxX: 1, minZ: 1, maxZ: 1, targetY: 63 });
   assert.equal(result.stoppedReason, null);
@@ -131,7 +131,7 @@ test('levelling vacates a column a lone bot is standing on instead of skipping i
 
 test('missing fill material stops levelling once instead of failing every column', async () => {
   const world = new MockWorld({ flat: true, guaranteedOres: false });
-  const bot = new MockBot({ name: '________', world, position: { x: 20, y: 64, z: 20 } });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 20, y: 64, z: 20 } });
   const preparer = new SitePreparer({ bots: [bot], world, preserveOres: false });
   const result = await preparer.levelFootprint({ minX: 0, maxX: 2, minZ: 0, maxZ: 2, targetY: 66 });
   assert.equal(result.stoppedReason, 'no fill material');
@@ -144,7 +144,7 @@ test('clearance refuses to dig chunks it has not observed', async () => {
   const world = { getBlock: () => ({ name: 'unloaded' }), surfaceY: () => 63 };
   let digs = 0;
   const bot = {
-    name: '________', position: { x: 0, y: 64, z: 0 }, inventory: {},
+    name: 'Bobthechicken', position: { x: 0, y: 64, z: 0 }, inventory: {},
     countItem: () => 0, getBlock: (pos) => world.getBlock(pos),
     async goTo() { return { ok: true }; },
     async digBlock() { digs++; return { ok: true }; }

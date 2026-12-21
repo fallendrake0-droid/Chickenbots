@@ -98,26 +98,26 @@ test('a failed multi-lock claim rolls back every lock it acquired', () => {
   const board = new TaskBoard();
   assert.equal(board.acquireLock('chest:b', '10101000').ok, true);
   const { task } = board.addTask({ type: 'STORE_ITEMS', lockKeys: ['chest:a', 'chest:b'] });
-  const claim = board.claim(task.id, '________');
+  const claim = board.claim(task.id, 'Bobthechicken');
   assert.equal(claim.ok, false);
-  assert.equal(board.locksHeldBy('________').length, 0);
+  assert.equal(board.locksHeldBy('Bobthechicken').length, 0);
   assert.equal(board.locksHeldBy('10101000').length, 1);
 
   // The same owner re-claiming is idempotent and does not inflate locks.
   assert.equal(board.releaseLock('chest:b', '10101000'), true);
-  assert.equal(board.claim(task.id, '________').ok, true);
-  const again = board.claim(task.id, '________');
+  assert.equal(board.claim(task.id, 'Bobthechicken').ok, true);
+  const again = board.claim(task.id, 'Bobthechicken');
   assert.equal(again.ok, true);
   assert.equal(again.already, true);
-  assert.equal(board.locksHeldBy('________').length, 2);
+  assert.equal(board.locksHeldBy('Bobthechicken').length, 2);
   assert.equal(board.complete(task.id, { by: '10101000', verified: true }).ok, false);
   assert.equal(board.complete(task.id, { verified: true }).ok, false);
-  assert.equal(board.complete(task.id, { by: '________', verified: true }).ok, true);
+  assert.equal(board.complete(task.id, { by: 'Bobthechicken', verified: true }).ok, true);
 });
 
 test('ledger reservation accounting cannot go negative and history stays bounded', () => {
   const ledger = new ResourceLedger({ maxHistory: 100 });
-  ledger.updateBotInventory('________', { dirt: 10 });
+  ledger.updateBotInventory('Bobthechicken', { dirt: 10 });
   const reserve = ledger.reserve('dirt', 5, { purpose: 'build' });
   assert.equal(reserve.ok, true);
   assert.equal(ledger.reserved('dirt', { excludePurpose: 'build' }), 0);
@@ -182,7 +182,7 @@ test('logger redacts secret-shaped metadata before sinks or history see it', () 
 
 test('simulated adapters disconnect honestly and can tick again after reconnect', async () => {
   const { MockBot } = require('../src/bot/mockBot');
-  const bot = new MockBot({ name: '________' });
+  const bot = new MockBot({ name: 'Bobthechicken' });
   assert.equal(bot.ready, true);
   const result = await bot.disconnect('test');
   assert.equal(result.ok, true);
@@ -202,7 +202,7 @@ test('emergency history and resolved records stay bounded', () => {
   const { EmergencyManager } = require('../src/team/emergencies');
   const manager = new EmergencyManager({ now: () => 1000 });
   for (let i = 0; i < 300; i++) {
-    const created = manager.report({ name: '________', connected: true, spawned: true, health: 3, food: 20 });
+    const created = manager.report({ name: 'Bobthechicken', connected: true, spawned: true, health: 3, food: 20 });
     assert.equal(created.length, 1);
     manager.resolve(created[0].id, { confirmedSafe: true, reason: 'test' });
   }
@@ -245,7 +245,7 @@ test('storage installation crafts, places and reports a verified quantity', asyn
   const { MockWorld } = require('../src/bot/mockWorld');
   const { BotActions } = require('../src/actions');
   const world = new MockWorld({ flat: true });
-  const bot = new MockBot({ name: '________', world, inventory: { oak_planks: 16, oak_log: 8 }, position: { x: 10, y: 64, z: 10 } });
+  const bot = new MockBot({ name: 'Bobthechicken', world, inventory: { oak_planks: 16, oak_log: 8 }, position: { x: 10, y: 64, z: 10 } });
   const board = new TaskBoard({ now: () => 1000 });
   const actions = new BotActions({ bot, taskBoard: board, ledger: new ResourceLedger({ now: () => 1000 }), home: { x: 10, y: 64, z: 10 } });
   const task = board.addTask({ type: 'STORE_ITEMS', params: { containers: 2 }, units: { target: 2 } });
@@ -374,11 +374,11 @@ test('per-packet traces are opt-in and cannot flood stdout by default', () => {
   try {
     delete process.env.MC_TRACE_PACKETS;
     logger.debug('lifecycle detail is still visible');
-    logger.debug('[________] TRACE out position pos=1,64,1');
+    logger.debug('[Bobthechicken] TRACE out position pos=1,64,1');
     assert.equal(seen.length, 1);
     assert.match(seen[0].msg, /lifecycle detail/);
     process.env.MC_TRACE_PACKETS = 'true';
-    logger.debug('[________] TRACE out position pos=2,64,2');
+    logger.debug('[Bobthechicken] TRACE out position pos=2,64,2');
     assert.equal(seen.length, 2);
     assert.match(seen[1].msg, /pos=2/);
   } finally {

@@ -106,7 +106,7 @@ test('the Live World page renders every advanced control without inventing terra
 
 test('the page source contains no hardcoded roster and delegates data to the backend', async () => {
   const source = fs.readFileSync(path.join(PUBLIC_JS, 'pages', 'world.js'), 'utf8');
-  for (const name of ['________', '10101000', '01010100', '11001100', '00110000']) {
+  for (const name of ['Bobthechicken', '10101000', '01010100', '11001100', '00110000']) {
     assert.equal(source.includes(name), false, `roster name ${name} must not be hardcoded in the page`);
   }
   assert.match(source, /api\.world\(/);
@@ -195,7 +195,7 @@ test('a browser without WebGL uses the documented 2D fallback and still draws re
     });
     assert.equal(viewer.mode, 'fallback');
     const world = new MockWorld({ seed: 'fallback-view' });
-    const bot = new MockBot({ name: '________', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
+    const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
     const snap = await worldSnapshot({ mode: 'simulation', bots: new Map([[bot.name, bot]]), runtime: { simulate: true } }, { bot: bot.name, radius: 8, height: 20 });
     viewer.setData(snap);
     assert.equal(viewer.data.columns.length, snap.columns.length);
@@ -213,7 +213,7 @@ test('a browser without WebGL uses the documented 2D fallback and still draws re
     listeners.get('pointerdown')({ pointerId: 1, clientX: 160, clientY: 120, button: 0, shiftKey: false });
     listeners.get('pointerup')({ pointerId: 1, clientX: 160, clientY: 120 });
     assert.equal(selected && selected.kind, 'bot');
-    assert.equal(selected && selected.name, '________');
+    assert.equal(selected && selected.name, 'Bobthechicken');
 
     // Taking over the camera releases follow ownership exactly once.
     viewer.setFollow(true);

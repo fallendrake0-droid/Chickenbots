@@ -82,6 +82,7 @@ function consistency() {
       'src/construction/manager.js', 'src/construction/pipeline.js', 'src/construction/siteSurvey.js',
       'src/construction/sitePreparer.js', 'src/construction/lighting.js', 'src/construction/materials.js',
       'src/construction/storage.js', 'src/dashboard/public/js/pages/operations.js',
+      'src/trading/autoTrader.js', 'src/dashboard/public/js/pages/trading.js',
       'tests/survival.test.js', 'tests/controllers.test.js', 'tests/schematics.test.js', 'tests/builder.test.js',
       'tests/construction.test.js', 'scripts/deploy-check.js'
     ];
@@ -90,7 +91,7 @@ function consistency() {
   });
   check('dashboard exposes every navigation page', () => {
     const js = fs.readFileSync(path.join(ROOT, 'src/dashboard/public/js/router.js'), 'utf8');
-    const pages = ['Overview', 'Live Activity', 'Notifications', 'All Bots', 'Navigation', 'Players', 'Team Management', 'Bot Profiles', 'Connection Management', 'Survival', 'Combat', 'Inventory', 'Mining', 'Excavation', 'Woodcutting', 'Farming', 'Fishing', 'Exploration', 'Sleep', 'Builder Overview', 'Builder Projects', 'Site Survey', 'Site Preparation', 'Lighting', 'Material Planning', 'Storage', 'Team Assignments', 'QA & Security', 'Home Base', 'Builder', 'Schematic Library', 'Build Projects', 'Project History', 'Task Manager', 'Logs & Diagnostics', 'Settings', 'Command Centre'];
+    const pages = ['Overview', 'Live Activity', 'Notifications', 'All Bots', 'Navigation', 'Players', 'Team Management', 'Bot Profiles', 'Connection Management', 'Survival', 'Combat', 'Inventory', 'Mining', 'Excavation', 'Woodcutting', 'Farming', 'Fishing', 'Auto Trading', 'Exploration', 'Sleep', 'Builder Overview', 'Builder Projects', 'Site Survey', 'Site Preparation', 'Lighting', 'Material Planning', 'Storage', 'Team Assignments', 'QA & Security', 'Home Base', 'Builder', 'Schematic Library', 'Build Projects', 'Project History', 'Task Manager', 'Logs & Diagnostics', 'Settings', 'Command Centre'];
     const missing = pages.filter((page) => !js.includes(page));
     return { ok: missing.length === 0, detail: missing.length ? missing.join(', ') : `${pages.length}/${pages.length}` };
   });

@@ -974,7 +974,7 @@ function wireGlobalActions() {
 }
 
 /**
- * A typed URL such as /players or /bots/________ is served the shell by the
+ * A typed URL such as /players or /bots/Bobthechicken is served the shell by the
  * backend so a refresh does not 404. Move that route into the hash before the
  * first render, otherwise the operator would land on Overview and lose context.
  */

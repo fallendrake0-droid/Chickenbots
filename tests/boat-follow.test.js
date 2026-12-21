@@ -340,7 +340,7 @@ test('RealBot boat primitives use a water reference block and verify mount state
     moveVehicle: (left, forward) => { calls.move.push({ left, forward }); },
     attack: (entity) => { calls.attack++; delete fake.entities[entity.id]; }
   };
-  const real = new RealBot({ name: '________', authProfile: 'none', authEnabled: false });
+  const real = new RealBot({ name: 'Bobthechicken', authProfile: 'none', authEnabled: false });
   real.bot = fake;
   real.connected = true;
   real.spawned = true;

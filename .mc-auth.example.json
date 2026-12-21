@@ -1,4 +1,4 @@
 {
   "_comment": "Copy to .mc-auth.json (ignored by Git). Replace every value. Never commit real credentials. Keys must match the configured roster in src/config.js.",
-  "________": { "password": "replace-me" }
+  "Bobthechicken": { "password": "replace-me" }
 }

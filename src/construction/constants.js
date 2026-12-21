@@ -58,7 +58,7 @@ const STATUS = Object.freeze({
 });
 
 const INITIAL_ROLES = Object.freeze({
-  '________': 'SITE_SUPERVISOR_AND_QC',
+  'Bobthechicken': 'SITE_SUPERVISOR_AND_QC',
   '10101000': 'EXCAVATION_LEAD',
   '01010100': 'MATERIALS_AND_WOODCUTTING',
   '11001100': 'SECURITY_AND_LIGHTING',

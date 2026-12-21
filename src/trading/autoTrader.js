@@ -1,0 +1,515 @@
+'use strict';
+
+const { config } = require('../config');
+const { distance } = require('../util/vec');
+const { findBlocks } = require('../actions/common');
+
+const CONTAINER_BLOCKS = Object.freeze(['chest', 'trapped_chest', 'barrel', 'shulker_box']);
+const VILLAGER_TYPES = new Set(['villager', 'wandering_trader']);
+
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+
+/**
+ * Auto trading loop.
+ *
+ * One pass is:
+ *   1. bank anything left over from a previous pass (idempotent),
+ *   2. ask the server for string by typing the configured command (`/strings`),
+ *   3. wait until the items are really in the inventory,
+ *   4. sell them to the nearest villager whose trade table buys string for
+ *      emeralds (a fisherman),
+ *   5. deposit the emeralds in the nearest chest,
+ *   6. wait `intervalMs` (65 s by default) and start again.
+ *
+ * Nothing is counted until the world agrees: the string must have arrived, the
+ * emerald count must have risen, and the deposit must have left the inventory.
+ * A failed pass is not a wedge — it schedules the same 65 s wait and reports
+ * the reason.
+ *
+ * The controller is deliberately adapter-agnostic: `openVillager()` returns a
+ * normalised trade window on both RealBot (mineflayer) and MockBot.
+ */
+class AutoTrader {
+  constructor({
+    bot,
+    inventory = null,
+    memory = null,
+    logger = null,
+    now = () => Date.now(),
+    sleep = defaultSleep,
+    settings = {}
+  } = {}) {
+    if (!bot) throw new Error('AutoTrader requires a bot');
+    const cfg = { ...(config.trading || {}), ...(settings || {}) };
+    this.bot = bot;
+    this.inventory = inventory;
+    this.memory = memory;
+    this.logger = logger;
+    this.now = typeof now === 'function' ? now : () => Date.now();
+    this.sleep = typeof sleep === 'function' ? sleep : defaultSleep;
+    this.command = String(cfg.command || '/strings');
+    this.stringItem = String(cfg.stringItem || 'string');
+    this.currencyItem = String(cfg.currencyItem || 'emerald');
+    this.intervalMs = Math.max(1000, Number(cfg.intervalMs) || 65000);
+    this.stringWaitMs = Math.max(250, Number(cfg.stringWaitMs) || 6000);
+    this.stringPollMs = Math.max(50, Number(cfg.stringPollMs) || 250);
+    this.villagerRadius = Math.max(2, Number(cfg.villagerRadius) || 24);
+    this.chestRadius = Math.max(2, Number(cfg.chestRadius) || 16);
+    this.approachRange = Math.max(1, Number(cfg.approachRange) || 3);
+    this.maxTradesPerCycle = Math.max(1, Number(cfg.maxTradesPerCycle) || 16);
+    // One fisherman price is often larger than one `/strings` grant, so a pass
+    // may repeat the command a bounded number of times to afford a trade.
+    this.maxStringCommandsPerCycle = Math.max(1, Number(cfg.maxStringCommandsPerCycle) || 4);
+
+    this.enabled = Boolean(cfg.enabled);
+    this.running = false;
+    this.stopRequested = false;
+    this.state = this.enabled ? 'idle' : 'disabled';
+    this.nextRunAt = null;
+    this.lastCycle = null;
+    this.lastError = null;
+    this.lastCode = null;
+    this.stats = {
+      cycles: 0,
+      completed: 0,
+      failed: 0,
+      stringsRequested: 0,
+      stringsReceived: 0,
+      trades: 0,
+      emeraldsEarned: 0,
+      emeraldsDeposited: 0
+    };
+    this._startedAt = this.now();
+    // Set by the action layer so the cached dashboard status is refreshed the
+    // moment trading changes, instead of waiting for the round-robin cursor.
+    this.onChange = null;
+  }
+
+  setEnabled(on, { reason = 'operator' } = {}) {
+    const enabled = Boolean(on);
+    if (enabled === this.enabled) return { ok: true, enabled: this.enabled, unchanged: true, state: this.state };
+    this.enabled = enabled;
+    this.lastError = null;
+    this.lastCode = null;
+    if (enabled) {
+      // Arm immediately: the operator just asked for a pass.
+      this.stopRequested = false;
+      this.nextRunAt = this.now();
+      this.state = 'idle';
+      this.logger && this.logger.info(`[${this.bot.name}] auto trading enabled (${reason}); first pass now, then every ${(this.intervalMs / 1000).toFixed(0)}s`);
+    } else {
+      this.stopRequested = true;
+      this.nextRunAt = null;
+      this.state = 'disabled';
+      this.logger && this.logger.info(`[${this.bot.name}] auto trading disabled (${reason})`);
+    }
+    this._changed();
+    return { ok: true, enabled: this.enabled, state: this.state, nextRunAt: this.nextRunAt };
+  }
+
+  enable(options = {}) { return this.setEnabled(true, options); }
+
+  disable(options = {}) { return this.setEnabled(false, options); }
+
+  /** Operator stop: cancel the pass in flight on its next checkpoint. */
+  stop(reason = 'operator') {
+    this.stopRequested = true;
+    this.lastError = reason;
+    this._changed();
+    return { ok: true, stopped: true, state: this.state };
+  }
+
+  _changed() {
+    if (typeof this.onChange === 'function') {
+      try { this.onChange(); } catch (_) { /* status cache is advisory */ }
+    }
+  }
+
+  strings() { return Number(this.bot.countItem ? this.bot.countItem(this.stringItem) : 0) || 0; }
+
+  emeralds() { return Number(this.bot.countItem ? this.bot.countItem(this.currencyItem) : 0) || 0; }
+
+  isDue() {
+    if (!this.enabled) return false;
+    if (this.running) return false;
+    if (this.nextRunAt === null || this.nextRunAt === undefined) return true;
+    return this.now() >= this.nextRunAt;
+  }
+
+  status() {
+    const now = this.now();
+    return {
+      bot: this.bot.name,
+      enabled: this.enabled,
+      state: this.state,
+      running: this.running,
+      intervalMs: this.intervalMs,
+      command: this.command,
+      stringItem: this.stringItem,
+      currencyItem: this.currencyItem,
+      strings: this.strings(),
+      emeralds: this.emeralds(),
+      nextRunAt: this.nextRunAt,
+      waitMs: this.nextRunAt ? Math.max(0, this.nextRunAt - now) : 0,
+      lastCycle: this.lastCycle,
+      lastError: this.lastError,
+      lastCode: this.lastCode,
+      stats: { ...this.stats }
+    };
+  }
+
+  /**
+   * Run one pass. Returns immediately when the bot is disabled, busy, or still
+   * inside its 65 s wait; those are not failures.
+   */
+  async runCycle({ force = false } = {}) {
+    if (!this.enabled && !force) return { ok: true, skipped: 'disabled' };
+    if (this.running) return { ok: false, skipped: 'busy', code: 'TRADE_BUSY', error: 'a trade pass is already running' };
+    if (!force && !this.isDue()) {
+      return { ok: true, skipped: 'cooldown', nextRunAt: this.nextRunAt, waitMs: Math.max(0, (this.nextRunAt || 0) - this.now()) };
+    }
+    this.running = true;
+    this.stopRequested = false;
+    const startedAt = this.now();
+    const cycle = {
+      at: startedAt, force: Boolean(force), ok: false, code: null, error: null,
+      steps: [], stringsRequested: 0, stringsReceived: 0, stringsCommands: 0, trades: 0,
+      emeraldsEarned: 0, emeraldsDeposited: 0, villager: null, chest: null
+    };
+    this.stats.cycles++;
+    try {
+      if (this.bot.ready === false || this.bot.health <= 0) {
+        return this._finishCycle(cycle, {
+          ok: false, code: 'BOT_NOT_READY',
+          error: this.bot.ready === false ? 'bot is not ready' : 'bot is dead'
+        });
+      }
+      // 1. Anything left from an earlier pass is banked first; a crash between
+      //    trading and depositing must not strand emeralds in the inventory.
+      if (this.emeralds() > 0) {
+        const banked = await this._deposit(cycle);
+        if (!banked.ok) this._step(cycle, 'deposit-pending', banked.code || 'DEPOSIT_FAILED');
+      }
+      if (this.stopRequested) return this._finishCycle(cycle, { ok: false, code: 'TRADE_STOPPED', error: 'trade pass stopped' });
+      // 2. Ask for string unless a previous command already paid out.
+      let strings = this.strings();
+      if (strings < 1) {
+        const asked = await this._requestStrings(cycle);
+        if (!asked.ok) return this._finishCycle(cycle, asked);
+        strings = this.strings();
+        if (strings < 1) {
+          return this._finishCycle(cycle, {
+            ok: false, code: 'STRINGS_NOT_DELIVERED',
+            error: `${this.command} did not deliver ${this.stringItem} within ${this.stringWaitMs}ms`
+          });
+        }
+      }
+      if (this.stopRequested) return this._finishCycle(cycle, { ok: false, code: 'TRADE_STOPPED', error: 'trade pass stopped' });
+      // 3. Sell to a nearby fisherman.
+      const traded = await this._trade(cycle);
+      if (!traded.ok) return this._finishCycle(cycle, traded);
+      // 4. Bank the emeralds.
+      const banked = await this._deposit(cycle);
+      if (!banked.ok) {
+        return this._finishCycle(cycle, {
+          ok: true, partial: true, code: banked.code || 'DEPOSIT_FAILED',
+          error: banked.error || 'emeralds could not be deposited'
+        });
+      }
+      return this._finishCycle(cycle, { ok: true, code: 'TRADED' });
+    } catch (err) {
+      return this._finishCycle(cycle, { ok: false, code: 'TRADE_ERROR', error: err && err.message ? err.message : String(err) });
+    }
+  }
+
+  _step(cycle, name, detail = null) {
+    cycle.steps.push({ at: this.now(), name, detail });
+  }
+
+  _finishCycle(cycle, outcome) {
+    const finishedAt = this.now();
+    const result = {
+      ...outcome,
+      bot: this.bot.name,
+      at: cycle.at,
+      durationMs: Math.max(0, finishedAt - cycle.at),
+      steps: cycle.steps,
+      stringsRequested: cycle.stringsRequested,
+      stringsReceived: cycle.stringsReceived,
+      trades: cycle.trades,
+      emeraldsEarned: cycle.emeraldsEarned,
+      emeraldsDeposited: cycle.emeraldsDeposited,
+      villager: cycle.villager,
+      chest: cycle.chest,
+      nextRunAt: this.enabled ? finishedAt + this.intervalMs : null
+    };
+    this.running = false;
+    this.stopRequested = false;
+    this.nextRunAt = result.nextRunAt;
+    this.lastCycle = {
+      at: result.at, finishedAt, ok: result.ok === true, partial: Boolean(result.partial),
+      code: result.code || null, error: result.error || null,
+      stringsReceived: result.stringsReceived, trades: result.trades,
+      emeraldsEarned: result.emeraldsEarned, emeraldsDeposited: result.emeraldsDeposited,
+      durationMs: result.durationMs, villager: result.villager, chest: result.chest
+    };
+    if (result.ok === true) {
+      this.stats.completed++;
+      this.stats.stringsReceived += result.stringsReceived;
+      this.stats.trades += result.trades;
+      this.stats.emeraldsEarned += result.emeraldsEarned;
+      this.stats.emeraldsDeposited += result.emeraldsDeposited;
+      this.lastCode = result.code;
+      this.lastError = result.partial ? (result.error || 'partial pass') : null;
+      this.state = this.enabled ? 'cooldown' : 'disabled';
+      this._remember(result);
+    } else {
+      this.stats.failed++;
+      this.lastCode = result.code || 'TRADE_FAILED';
+      this.lastError = result.error || 'trade pass failed';
+      this.state = this.enabled ? 'cooldown' : 'disabled';
+      if (result.code !== 'TRADE_STOPPED' && this.logger) {
+        this.logger.warn(`[${this.bot.name}] auto trading pass failed: ${this.lastCode} — ${this.lastError}`);
+      }
+    }
+    this._changed();
+    if (this.enabled && this.logger && result.ok === true) {
+      this.logger.info(`[${this.bot.name}] auto trading: ${result.trades} trade(s), ${result.emeraldsEarned} ${this.currencyItem} earned, ${result.emeraldsDeposited} banked; next pass in ${(this.intervalMs / 1000).toFixed(0)}s`);
+    }
+    return result;
+  }
+
+  /** Record the last successful pass as a shared observation (best effort). */
+  _remember(result) {
+    if (!this.memory || typeof this.memory.observe !== 'function') return;
+    if (!result.chest || !result.emeraldsDeposited) return;
+    try {
+      this.memory.observe({
+        type: 'STORAGE',
+        resource: this.currencyItem,
+        reportedBy: this.bot.name,
+        position: result.chest,
+        confidence: 1,
+        status: 'TRADE_BANK',
+        data: { emeralds: result.emeraldsDeposited, at: result.tradedAt || this.now() }
+      });
+    } catch (_) { /* memory is advisory */ }
+  }
+
+  async _requestStrings(cycle) {
+    if ((cycle.stringsCommands || 0) >= this.maxStringCommandsPerCycle) {
+      return {
+        ok: false, code: 'STRINGS_NOT_DELIVERED', received: 0,
+        error: `${this.command} already ran ${this.maxStringCommandsPerCycle}x this pass without enough ${this.stringItem}`
+      };
+    }
+    cycle.stringsCommands = (cycle.stringsCommands || 0) + 1;
+    const before = this.strings();
+    this.state = 'requesting-strings';
+    this._step(cycle, 'command', this.command);
+    cycle.stringsRequested += 1;
+    this.stats.stringsRequested++;
+    let sent = { ok: true };
+    try {
+      sent = await this.bot.chat(this.command);
+    } catch (err) {
+      return { ok: false, code: 'COMMAND_FAILED', error: err && err.message ? err.message : String(err) };
+    }
+    if (sent && sent.ok === false) {
+      return { ok: false, code: 'COMMAND_FAILED', error: sent.error || `${this.command} was rejected` };
+    }
+    this.state = 'waiting-for-strings';
+    const deadline = this.now() + this.stringWaitMs;
+    // The command's items arrive on a later server tick. Poll the inventory
+    // rather than trusting the command response.
+    while (this.now() < deadline) {
+      if (this.stopRequested) break;
+      if (this.strings() > before) break;
+      await this.sleep(this.stringPollMs);
+    }
+    const received = Math.max(0, this.strings() - before);
+    cycle.stringsReceived += received;
+    this._step(cycle, 'strings', received);
+    return { ok: true, received };
+  }
+
+  /** Nearest entity that could be a villager, closest first. */
+  _villagerCandidates() {
+    const list = typeof this.bot.entitiesNear === 'function'
+      ? this.bot.entitiesNear(this.villagerRadius)
+      : (Array.isArray(this.bot.entities) ? this.bot.entities : []);
+    const seen = new Set();
+    return list
+      .filter((entity) => entity && entity.position)
+      .filter((entity) => {
+        const kind = String(entity.type || entity.name || '').toLowerCase();
+        if (VILLAGER_TYPES.has(kind)) return true;
+        // A live snapshot can report the entity kind instead of the type name.
+        return String(entity.kind || '').toLowerCase() === 'hostile' ? false : VILLAGER_TYPES.has(String(entity.name || '').toLowerCase());
+      })
+      .filter((entity) => {
+        const key = entity.id === undefined ? `${entity.position.x},${entity.position.y},${entity.position.z}` : `id:${entity.id}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .map((entity) => ({ ...entity, distance: distance(this.bot.position || entity.position, entity.position) }))
+      .sort((a, b) => a.distance - b.distance);
+  }
+
+  /** The trade that buys our string and pays our currency. */
+  _matchingTrade(trades) {
+    const rows = Array.isArray(trades) ? trades : [];
+    return rows.find((trade) => {
+      if (!trade || trade.disabled) return false;
+      const input = trade.input || (Array.isArray(trade.inputs) ? trade.inputs[0] : null);
+      const output = trade.output || (Array.isArray(trade.outputs) ? trade.outputs[0] : null);
+      if (!input || !output) return false;
+      return String(input.name) === this.stringItem && String(output.name) === this.currencyItem;
+    }) || null;
+  }
+
+  async _trade(cycle) {
+    this.state = 'searching-villager';
+    const candidates = this._villagerCandidates();
+    this._step(cycle, 'villagers', candidates.length);
+    if (!candidates.length) {
+      return {
+        ok: false, code: 'NO_FISHERMAN',
+        error: `no villager within ${this.villagerRadius} blocks buys ${this.stringItem} for ${this.currencyItem}`
+      };
+    }
+    let lastError = null;
+    for (const villager of candidates.slice(0, 6)) {
+      if (this.stopRequested) break;
+      const label = villager.profession || villager.name || `entity ${villager.id}`;
+      if (typeof this.bot.goTo === 'function' && villager.position) {
+        const move = await this.bot.goTo(villager.position, { range: this.approachRange, timeoutMs: 15000, priority: 'task', owner: 'auto-trading' });
+        if (move && move.ok === false) {
+          lastError = move.error || 'could not reach the villager';
+          this._step(cycle, 'approach-failed', lastError);
+          continue;
+        }
+      }
+      this.state = 'trading';
+      const window = await this.bot.openVillager(villager);
+      if (!window || window.ok === false) {
+        lastError = (window && window.error) || 'could not open the villager';
+        this._step(cycle, 'open-failed', lastError);
+        continue;
+      }
+      try {
+        const trade = this._matchingTrade(window.trades);
+        if (!trade) {
+          lastError = `${label} does not buy ${this.stringItem} for ${this.currencyItem}`;
+          this._step(cycle, 'no-trade', lastError);
+          continue;
+        }
+        const price = Math.max(1, Number(trade.input.count) || 1);
+        const usesLeft = Math.max(0, (Number(trade.maxUses) || 0) - (Number(trade.uses) || 0));
+        let affordable = Math.floor(this.strings() / price);
+        let count = Math.min(this.maxTradesPerCycle, usesLeft || this.maxTradesPerCycle, affordable);
+        if (count < 1 && this.strings() > 0) {
+          // A fisherman asks for more string than one `/strings` grant. Ask the
+          // server again (bounded) instead of failing the pass.
+          const topUp = await this._requestStrings(cycle);
+          if (!topUp.ok) {
+            lastError = topUp.error;
+            this._step(cycle, 'top-up-failed', lastError);
+            continue;
+          }
+          affordable = Math.floor(this.strings() / price);
+          count = Math.min(this.maxTradesPerCycle, usesLeft || this.maxTradesPerCycle, affordable);
+        }
+        if (count < 1) {
+          lastError = `not enough ${this.stringItem} for ${label} (price ${price})`;
+          this._step(cycle, 'unaffordable', lastError);
+          continue;
+        }
+        const beforeCurrency = this.emeralds();
+        const beforeStrings = this.strings();
+        const result = await window.trade(trade.index, count);
+        if (!result || result.ok === false) {
+          lastError = (result && result.error) || 'the trade was rejected';
+          this._step(cycle, 'trade-failed', lastError);
+          continue;
+        }
+        // Verify the world, not the request.
+        const gained = Math.max(0, this.emeralds() - beforeCurrency);
+        const spent = Math.max(0, beforeStrings - this.strings());
+        // Count the trades the inventory proves: string actually spent, and
+        // never more than the emeralds that arrived.
+        const performed = Math.max(0, Math.min(count, Math.floor(spent / price)));
+        cycle.trades += performed || Math.max(0, Math.min(count, gained));
+        cycle.emeraldsEarned += gained;
+        cycle.villager = {
+          id: villager.id === undefined ? null : villager.id,
+          name: (window.entity && window.entity.name) || villager.name || 'villager',
+          profession: (window.entity && window.entity.profession) || villager.profession || null,
+          position: villager.position ? { ...villager.position } : null
+        };
+        this._step(cycle, 'traded', { count: cycle.trades, emeralds: gained });
+        if (gained < 1) {
+          return {
+            ok: false, code: 'TRADE_UNVERIFIED',
+            error: `the villager accepted ${count} trade(s) but no ${this.currencyItem} reached the inventory`
+          };
+        }
+        return { ok: true };
+      } finally {
+        try { await window.close(); } catch (_) { /* window already gone */ }
+      }
+    }
+    return {
+      ok: false, code: 'NO_TRADE',
+      error: lastError || `no villager within ${this.villagerRadius} blocks buys ${this.stringItem} for ${this.currencyItem}`
+    };
+  }
+
+  _chestCandidates() {
+    if (!this.bot || this.bot.ready === false) return [];
+    try {
+      const blocks = findBlocks(this.bot, CONTAINER_BLOCKS, { radius: this.chestRadius, limit: 8, near: this.bot.position });
+      return blocks
+        .map((block) => ({ position: { x: block.x, y: block.y, z: block.z }, name: block.name }))
+        .map((row) => ({ ...row, distance: distance(this.bot.position, row.position) }))
+        .sort((a, b) => a.distance - b.distance);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async _deposit(cycle) {
+    this.state = 'banking';
+    const held = this.emeralds();
+    if (held < 1) return { ok: true, skipped: 'empty' };
+    const chests = this._chestCandidates();
+    if (!chests.length) {
+      return {
+        ok: false, code: 'NO_CHEST',
+        error: `holding ${held} ${this.currencyItem}; no chest within ${this.chestRadius} blocks`
+      };
+    }
+    let lastError = null;
+    for (const chest of chests.slice(0, 3)) {
+      if (this.stopRequested) break;
+      if (!this.inventory || typeof this.inventory.deposit !== 'function') {
+        return { ok: false, code: 'DEPOSIT_UNSUPPORTED', error: 'no inventory manager is attached' };
+      }
+      const result = await this.inventory.deposit(this.currencyItem, held, chest.position);
+      if (!result || result.ok === false) {
+        lastError = (result && result.error) || 'deposit rejected';
+        this._step(cycle, 'deposit-failed', lastError);
+        continue;
+      }
+      const deposited = Number(result.count) || Math.max(0, held - this.emeralds());
+      cycle.emeraldsDeposited += deposited;
+      cycle.chest = { ...chest.position };
+      this._step(cycle, 'deposited', { count: deposited, chest: cycle.chest });
+      return { ok: true, count: deposited, chest: cycle.chest };
+    }
+    return { ok: false, code: 'DEPOSIT_FAILED', error: lastError || 'no deposit succeeded' };
+  }
+}
+
+module.exports = { AutoTrader, CONTAINER_BLOCKS, VILLAGER_TYPES };

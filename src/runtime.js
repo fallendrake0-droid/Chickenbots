@@ -1108,7 +1108,10 @@ class TeamRuntime {
       // An operator player-watch (follow/guard/escort) must pre-empt task work
       // for that bot; it runs inside the safety pass so emergencies still win.
       const playerWatch = Boolean(actions.players && actions.players.isActive());
-      if (!worldBlocked && !playerWatch && launched < cap && this.botSteps.size < cap) {
+      // An armed auto-trading bot owns its own movement loop. It still needs the
+      // step slot (safety first, then the trade pass), so it is not skipped.
+      const tradingArmed = Boolean(actions.trading && actions.trading.enabled);
+      if (!worldBlocked && (!playerWatch || tradingArmed) && launched < cap && this.botSteps.size < cap) {
         this._startBotStep(actions);
         launched++;
       } else {
@@ -1283,6 +1286,14 @@ class TeamRuntime {
         // safety pass that is still deciding what to do.
         inTask = true;
         taskStartedAt = Date.now();
+        // Auto trading is an operator-armed loop and takes the slot ahead of
+        // task work. It returns immediately when it is still inside its wait or
+        // when a pass is already running.
+        if (actions.trading && typeof actions.trading.runCycle === 'function' && actions.trading.enabled) {
+          this._lastPhase = `action:${name}:auto-trading`;
+          await actions.trading.runCycle();
+          return;
+        }
         const assignment = this.coordinator.getAssignment(name);
         if (assignment) {
           const assignmentType = assignment.type || 'task';

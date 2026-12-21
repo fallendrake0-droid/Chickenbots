@@ -60,13 +60,13 @@ test('an idle harvest row is reported as idle, not as a failure', () => {
   const lines = summarizeResult({
     ok: false, command: 'farm', target: 'all', bots: 2, completed: 0, failed: 0, idle: 2, skipped: 0,
     results: [
-      { bot: '________', ok: false, idle: true, code: 'NO_CROPS', reason: 'no crops nearby', harvested: 0 },
+      { bot: 'Bobthechicken', ok: false, idle: true, code: 'NO_CROPS', reason: 'no crops nearby', harvested: 0 },
       { bot: '10101000', ok: false, idle: true, code: 'NO_MATURE_CROPS', reason: 'no mature crops nearby', harvested: 0 }
     ]
   });
   const text = lines.join('\n');
   assert.match(text, /idle=2/, 'the fleet summary exposes the idle count');
-  assert.match(text, /#1 ________ idle/, 'the per-bot row is idle, not FAILED');
+  assert.match(text, /#1 Bobthechicken idle/, 'the per-bot row is idle, not FAILED');
   assert.match(text, /#2 10101000 idle/);
   assert.doesNotMatch(text, /FAILED/);
 });
@@ -90,8 +90,8 @@ test('a fleet deferred by teammate leases is not reported as failed bots', () =>
     result: {
       ok: false, command: 'farm', target: 'all', bots: 2, completed: 0, failed: 0, idle: 0, deferred: 2, skipped: 0,
       results: [
-        { bot: '________', ok: false, code: 'RESERVED', reserved: true, deferred: 1, holder: '10101000' },
-        { bot: '10101000', ok: false, code: 'RESERVED', reserved: true, deferred: 1, holder: '________' }
+        { bot: 'Bobthechicken', ok: false, code: 'RESERVED', reserved: true, deferred: 1, holder: '10101000' },
+        { bot: '10101000', ok: false, code: 'RESERVED', reserved: true, deferred: 1, holder: 'Bobthechicken' }
       ]
     }
   });
@@ -99,7 +99,7 @@ test('a fleet deferred by teammate leases is not reported as failed bots', () =>
   assert.match(report[0], /deferred farm in 410ms/, report[0]);
   assert.doesNotMatch(report[0], /FAILED/);
   assert.match(text, /deferred=2/);
-  assert.match(text, /#1 ________ deferred/);
+  assert.match(text, /#1 Bobthechicken deferred/);
   assert.doesNotMatch(text, /FAILED/);
 });
 
@@ -109,7 +109,7 @@ test('a fleet with successes and idle bots is partial, not failed', () => {
     result: {
       ok: false, command: 'farm', target: 'all', bots: 3, completed: 2, failed: 0, idle: 1, deferred: 0, skipped: 0, partial: true,
       results: [
-        { bot: '________', ok: true, harvested: 4 },
+        { bot: 'Bobthechicken', ok: true, harvested: 4 },
         { bot: '10101000', ok: true, harvested: 3 },
         { bot: '01010100', ok: false, idle: true, code: 'NO_MATURE_CROPS' }
       ]
@@ -123,7 +123,7 @@ test('a fleet with successes and idle bots is partial, not failed', () => {
 test('a fleet with a real failure stays FAILED even when another bot succeeded', () => {
   const lines = summarizeResult({
     ok: false, command: 'farm', target: 'all', bots: 2, completed: 1, failed: 1, idle: 0, skipped: 0, partial: true,
-    results: [{ bot: '________', ok: true }, { bot: '10101000', ok: false, code: 'HARVEST_FAILED', error: 'crop was not removed' }]
+    results: [{ bot: 'Bobthechicken', ok: true }, { bot: '10101000', ok: false, code: 'HARVEST_FAILED', error: 'crop was not removed' }]
   });
   const text = lines.join('\n');
   assert.match(text, /failed=1/);

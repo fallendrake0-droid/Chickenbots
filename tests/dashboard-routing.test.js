@@ -93,7 +93,7 @@ test('routing keeps API JSON, static 404s and the SPA shell separate', async () 
       assert.match(response.headers['content-type'], /text\/html/, `/${shellPath} should be HTML`);
       assert.match(response.body, /id="app"/, `/${shellPath} should contain the shell root`);
     }
-    const nested = await request(port, '/bots/________');
+    const nested = await request(port, '/bots/Bobthechicken');
     assert.equal(nested.status, 200);
     assert.match(nested.body, /id="app"/);
 

@@ -10,7 +10,7 @@ const { FarmingController } = require('../src/actions/farming');
 const { SitePreparer } = require('../src/construction/sitePreparer');
 
 function flatBot(world, position) {
-  const bot = new MockBot({ name: '________', world, inventory: {} });
+  const bot = new MockBot({ name: 'Bobthechicken', world, inventory: {} });
   bot.position = { ...position };
   return bot;
 }

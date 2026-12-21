@@ -11,7 +11,7 @@ const { createDashboard, dashboardBindProblem } = require('../src/dashboard/serv
 
 function fixture() {
   const world = new MockWorld({ seed: 'viewer-test' });
-  const bot = new MockBot({ name: '________', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
   const other = new MockBot({ name: '10101000', world, position: { x: 4, y: world.surfaceY(4, 0) + 1, z: 0 }, inventory: {} });
   world.addMob('zombie', { x: 3, y: world.surfaceY(3, 0) + 1, z: 2 });
   const assignment = { taskId: 'task-1', type: 'MINE_ORE', label: 'iron' };
@@ -63,7 +63,7 @@ test('surface snapshot is bounded, real and includes terrain, palette, chunks an
   const { services, bot } = fixture();
   const snap = await worldSnapshot(services, { bot: bot.name, radius: 8, height: 24 });
   assert.equal(snap.ok, true);
-  assert.equal(snap.bot, '________');
+  assert.equal(snap.bot, 'Bobthechicken');
   assert.equal(snap.radius, 8);
   assert.equal(snap.mode, 'surface');
   assert.ok(snap.columns.length > 20, `expected columns, got ${snap.columns.length}`);
@@ -78,7 +78,7 @@ test('surface snapshot is bounded, real and includes terrain, palette, chunks an
   }
   assert.ok(snap.chunks.length >= 1);
   assert.equal(snap.bots.length, 2);
-  assert.equal(snap.bots.find((entry) => entry.name === '________').task.type, 'MINE_ORE');
+  assert.equal(snap.bots.find((entry) => entry.name === 'Bobthechicken').task.type, 'MINE_ORE');
   assert.equal(snap.entities.length, 1);
   assert.equal(snap.entities[0].category, 'HOSTILE');
   assert.ok(snap.bounds.minY <= snap.baseY);
@@ -91,22 +91,22 @@ test('surface snapshot is bounded, real and includes terrain, palette, chunks an
 
 test('viewer radius, height and voxel mode are clamped before scanning', async () => {
   const { services } = fixture();
-  const surface = await worldSnapshot(services, { bot: '________', radius: 9999, height: 9999 });
+  const surface = await worldSnapshot(services, { bot: 'Bobthechicken', radius: 9999, height: 9999 });
   assert.equal(surface.radius, 32);
   assert.equal(surface.height, 64);
-  const voxel = await worldSnapshot(services, { bot: '________', radius: 9999, height: 9999, mode: 'voxel' });
+  const voxel = await worldSnapshot(services, { bot: 'Bobthechicken', radius: 9999, height: 9999, mode: 'voxel' });
   assert.equal(voxel.radius, 20);
   assert.equal(voxel.height, 32);
   assert.equal(voxel.mode, 'voxel');
-  const bad = await worldSnapshot(services, { bot: '________', mode: 'not-a-mode' });
+  const bad = await worldSnapshot(services, { bot: 'Bobthechicken', mode: 'not-a-mode' });
   assert.equal(bad.ok, false);
   assert.equal(bad.code, 'BAD_MODE');
 });
 
 test('the snapshot cache is short-lived and reports itself as cached, not fresh live data', async () => {
   const { services } = fixture();
-  const first = await worldSnapshot(services, { bot: '________', radius: 12 });
-  const second = await worldSnapshot(services, { bot: '________', radius: 12 });
+  const first = await worldSnapshot(services, { bot: 'Bobthechicken', radius: 12 });
+  const second = await worldSnapshot(services, { bot: 'Bobthechicken', radius: 12 });
   assert.equal(first.scan.cached, false);
   assert.equal(second.scan.cached, true);
   assert.equal(second.freshness.cached, true);
@@ -192,8 +192,8 @@ test('a null block in a loaded chunk is unknown, never air and never a surface',
 test('concurrent identical requests share one scan and both report coalescing', async () => {
   const { services } = fixture();
   const [a, b] = await Promise.all([
-    worldSnapshot(services, { bot: '________', radius: 10 }),
-    worldSnapshot(services, { bot: '________', radius: 10 })
+    worldSnapshot(services, { bot: 'Bobthechicken', radius: 10 }),
+    worldSnapshot(services, { bot: 'Bobthechicken', radius: 10 })
   ]);
   assert.equal(a.ok, true);
   assert.equal(b.ok, true);
@@ -290,7 +290,7 @@ test('a pre-aborted request stops before allocating terrain', async () => {
   const controller = new AbortController();
   controller.abort();
   await assert.rejects(
-    worldSnapshot(services, { bot: '________', radius: 8, signal: controller.signal }),
+    worldSnapshot(services, { bot: 'Bobthechicken', radius: 8, signal: controller.signal }),
     (err) => err.code === 'ABORTED'
   );
 });
@@ -323,12 +323,12 @@ test('the HTTP world route is async, no-store, and keeps explicit error codes', 
   const dash = createDashboard(services, { port: 0, host: '127.0.0.1' });
   try {
     const started = await dash.start();
-    const ok = await httpGet(started.port, '/api/world?bot=________&radius=6&height=16');
+    const ok = await httpGet(started.port, '/api/world?bot=Bobthechicken&radius=6&height=16');
     assert.equal(ok.status, 200);
     assert.match(ok.headers['cache-control'], /no-store/);
     const payload = JSON.parse(ok.body);
     assert.equal(payload.ok, true);
-    assert.equal(payload.bot, '________');
+    assert.equal(payload.bot, 'Bobthechicken');
     assert.ok(payload.columns.length > 0);
 
     const missing = await httpGet(started.port, '/api/world?bot=nobody');
@@ -337,11 +337,11 @@ test('the HTTP world route is async, no-store, and keeps explicit error codes', 
     assert.equal(missingPayload.ok, false);
     assert.equal(missingPayload.code, 'BOT_NOT_FOUND');
 
-    const badMode = await httpGet(started.port, '/api/world?bot=________&mode=bad');
+    const badMode = await httpGet(started.port, '/api/world?bot=Bobthechicken&mode=bad');
     assert.equal(badMode.status, 200);
     assert.equal(JSON.parse(badMode.body).code, 'BAD_MODE');
 
-    const explicit = await httpGet(started.port, '/api/world?bot=________&x=2&y=70&z=3&radius=4&height=8');
+    const explicit = await httpGet(started.port, '/api/world?bot=Bobthechicken&x=2&y=70&z=3&radius=4&height=8');
     assert.equal(JSON.parse(explicit.body).center.source, 'explicit');
   } finally {
     await dash.stop();
@@ -376,7 +376,7 @@ test('the SSE stream carries a bounded world delta with the same fleet revision'
     assert.equal(worldEvent.source, 'simulation');
     assert.equal(worldEvent.bots.length, 2);
     assert.ok(worldEvent.bots.every((bot) => Number.isFinite(bot.worldRevision)));
-    const snapshot = await worldSnapshot(services, { bot: '________', radius: 4, height: 8 });
+    const snapshot = await worldSnapshot(services, { bot: 'Bobthechicken', radius: 4, height: 8 });
     assert.equal(worldEvent.revision, snapshot.fleetRevision, 'the SSE hint and snapshot must agree on fleet identity');
   } finally {
     await dash.stop();
@@ -386,8 +386,8 @@ test('the SSE stream carries a bounded world delta with the same fleet revision'
 test('one cancelled coalesced request does not cancel the snapshot its peer is waiting for', async () => {
   const { services } = fixture();
   const firstController = new AbortController();
-  const first = worldSnapshot(services, { bot: '________', radius: 10, signal: firstController.signal });
-  const second = worldSnapshot(services, { bot: '________', radius: 10 });
+  const first = worldSnapshot(services, { bot: 'Bobthechicken', radius: 10, signal: firstController.signal });
+  const second = worldSnapshot(services, { bot: 'Bobthechicken', radius: 10 });
   firstController.abort();
   await assert.rejects(first, (err) => err && err.code === 'ABORTED');
   const survivor = await second;
@@ -401,8 +401,8 @@ test('cancelling every waiter releases the scan slot for the next request', asyn
   for (let cycle = 0; cycle < 4; cycle++) {
     const firstController = new AbortController();
     const secondController = new AbortController();
-    const first = worldSnapshot(services, { bot: '________', radius: 10, signal: firstController.signal });
-    const second = worldSnapshot(services, { bot: '________', radius: 10, signal: secondController.signal });
+    const first = worldSnapshot(services, { bot: 'Bobthechicken', radius: 10, signal: firstController.signal });
+    const second = worldSnapshot(services, { bot: 'Bobthechicken', radius: 10, signal: secondController.signal });
     firstController.abort();
     secondController.abort();
     await assert.rejects(first, (err) => err && err.code === 'ABORTED');
@@ -410,7 +410,7 @@ test('cancelling every waiter releases the scan slot for the next request', asyn
     // Let the aborted scan observe its controller and release the slot.
     await new Promise((resolve) => setImmediate(resolve));
   }
-  const fresh = await worldSnapshot(services, { bot: '________', radius: 10 });
+  const fresh = await worldSnapshot(services, { bot: 'Bobthechicken', radius: 10 });
   assert.equal(fresh.ok, true, JSON.stringify(fresh));
   assert.equal(fresh.scan.coalesced, false);
   assert.ok(fresh.columns.length > 20);

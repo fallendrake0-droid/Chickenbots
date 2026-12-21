@@ -214,6 +214,17 @@ const COMMAND_METADATA = Object.freeze({
     scope: 'botOrFleet', mutates: true, readOnly: false, confirmation: 'conditional', confirmSubcommands: ['stop'],
     cancellable: true, page: 'fishing', palette: true
   },
+  trade: {
+    args: [sub('action', { position: 0, values: ['status', 'on', 'off', 'run'] }), bot()],
+    subcommands: [{ name: 'status' }, { name: 'on' }, { name: 'off' }, { name: 'run' }],
+    variants: [
+      { name: 'leader', args: [], command: 'trade status', scope: 'bot' },
+      { name: 'bot', args: [bot()], command: 'trade <action> <bot>', scope: 'bot' },
+      { name: 'fleet', args: [enumArg('fleet', ['all', 'fleet', 'team'])], command: 'trade <action> all', scope: 'fleet' }
+    ],
+    scope: 'botOrFleet', mutates: true, readOnly: false, confirmation: 'never',
+    cancellable: true, page: 'auto-trading', palette: true
+  },
   sleep: {
     args: [bot(), sub('action', { position: 1 }), enumArg('value', ['on', 'off'], { position: 2 })],
     subcommands: [{ name: 'auto', args: [enumArg('value', ['on', 'off'])] }, { name: 'all' }, { name: 'stop' }],

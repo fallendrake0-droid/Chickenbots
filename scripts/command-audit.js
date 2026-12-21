@@ -56,6 +56,7 @@ const SAFE_INVOCATIONS = Object.freeze({
   mine: 'mine all stop',
   farm: 'farm all status',
   fish: 'fish all stop',
+  trade: 'trade status',
   home: 'home status',
   build: 'build status',
   builder: 'builder status',

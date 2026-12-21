@@ -11,7 +11,7 @@
  * `require('../src/runtime')` directly.
  */
 
-const FLEET_NAMES = Object.freeze(['________', '10101000', '01010100', '11001100', '00110000']);
+const FLEET_NAMES = Object.freeze(['Bobthechicken', '10101000', '01010100', '11001100', '00110000']);
 
 const base = require('../../src/runtime');
 

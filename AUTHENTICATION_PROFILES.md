@@ -48,7 +48,7 @@ Per-bot credentials are read from an ignored JSON file:
 
 ```json
 {
-  "________": { "password": "replace-me" },
+  "Bobthechicken": { "password": "replace-me" },
   "10101000": { "password": "replace-me", "registerPassword": "replace-me" }
 }
 ```

@@ -258,6 +258,7 @@ function statusSnapshot(services) {
     farming: controllerRows('farming'),
     sleep: controllerRows('sleep'),
     fishing: controllerRows('fishing'),
+    trading: controllerRows('trading'),
     exploration: controllerRows('exploration'),
     construction: constructionState,
     builder: {

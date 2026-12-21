@@ -8,7 +8,7 @@ const { config } = require('../src/config');
 function skinBot() {
   const lines = [];
   const real = new RealBot({
-    name: '________', createBot: () => null,
+    name: 'Bobthechicken', createBot: () => null,
     authEnabled: false, loginPassword: '', registerPassword: ''
   });
   real.bot = { chat: (line) => lines.push(String(line)), entity: {} };

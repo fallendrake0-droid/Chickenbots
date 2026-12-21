@@ -4,6 +4,64 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [6.5.0] — 2026-11-22
+
+**Auto trading release.** Baseline `6.4.0`. The shipped bot is
+**`Bobthechicken`**, and it can run a self-contained trading loop: type
+`/strings`, sell the string to the nearest fisherman villager for emeralds, put
+the emeralds in the nearest chest, wait 65 seconds and start again. Trading is
+off by default and is armed with `trade on`.
+
+### Added
+
+- **Auto trading controller** (`src/trading/autoTrader.js`). One pass is:
+  bank leftovers → type the configured command (`/strings`) → wait for the
+  string to reach the inventory → walk to the nearest villager whose trade
+  table buys string for emeralds → trade → deposit the emeralds in the nearest
+  chest → schedule the next pass `MC_TRADE_INTERVAL_MS` (65 000 ms) later. A
+  failed pass also waits the full interval and reports its code
+  (`BOT_NOT_READY`, `COMMAND_FAILED`, `STRINGS_NOT_DELIVERED`,
+  `NO_FISHERMAN`, `NO_TRADE`, `TRADE_UNVERIFIED`, `NO_CHEST`,
+  `DEPOSIT_FAILED`, `TRADE_STOPPED`, `TRADE_ERROR`, `TRADE_BUSY`).
+- **`trade` command** — `trade status [bot|all]`, `trade on [bot|all]`,
+  `trade off [bot|all]`, `trade run [bot|all]` (one pass now, without arming
+  the loop). The command is fleet-aware and rides the existing argument
+  schema, metadata catalogue and palette.
+- **Auto Trading dashboard section** (`#/auto-trading`) — armed state, string
+  and emerald counts, verified trades, earned/banked totals, per-bot countdown
+  to the next pass and arm/pass/stop buttons. The snapshot exposes a `trading`
+  section next to the other controllers.
+- **Adapter primitive `openVillager()`** — normalised trade windows on
+  `RealBot` (mineflayer `openVillager`) and `MockBot`; the base adapter answers
+  `TRADE_UNSUPPORTED` rather than pretending.
+- **Configuration** — `trading.{enabled, command, stringItem, currencyItem,
+  intervalMs, stringWaitMs, stringPollMs, villagerRadius, chestRadius,
+  approachRange, maxTradesPerCycle, maxStringCommandsPerCycle}` with
+  `MC_TRADE_*` environment overrides and range validation.
+
+### Changed
+
+- **The bot is `Bobthechicken`.** `BOT_NAMES` (and every gate that publishes
+  it: `.env.example`, auth profile example, README, deploy check, dashboard)
+  reports `Bobthechicken` instead of `________`.
+- **Roster names are case sensitive but operator-friendly.** Command targets
+  and controller names resolve an exact roster match first, then a
+  case-insensitive one, so `players follow Alex bobthechicken` still reaches a
+  `Bobthechicken` deployment.
+- **The watchdog disarms trading.** `cancelCurrent()` stops the trade loop with
+  the other controllers, so a recovery pass cannot race the trading pass.
+- **`/strings` may be repeated within a pass.** A fisherman price (20+ string)
+  is usually larger than one command grant, so a pass repeats the command up to
+  `MC_TRADE_MAX_STRING_COMMANDS` times (4) before reporting a shortfall.
+
+### Verified
+
+`npm test` 813/813, `npm run lint` clean, `npm run validate` PASSED,
+`npm run deploy:check` and `npm run commands:audit` green with 50 commands and
+38 navigation pages. The live connection path was not exercised against the
+Aternos server; the loop is verified against the same adapter contract in
+`tests/auto-trading.test.js`.
+
 ## [6.4.0] — 2026-11-22
 
 **Deployment release.** Baseline `6.3.0`. The shipped configuration now runs a

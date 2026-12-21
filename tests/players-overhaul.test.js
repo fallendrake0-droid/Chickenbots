@@ -46,7 +46,7 @@ test('player identity is case-insensitive and a UUID rename merges instead of du
   assert.equal(rows[0].seenBy.length, 3);
   assert.equal(registry.history('AlexNew').events.some((event) => event.type === 'RENAMED'), true);
   assert.equal(registry.get('alexold'), null, 'the old name is no longer a separate entry');
-  assert.equal(cleanName('________'), null);
+  assert.equal(cleanName('Bobthechicken'), null);
   assert.equal(cleanName('bad\nname'), null);
 });
 
@@ -207,7 +207,7 @@ test('a lost boat never hands a still-mounted bot to the walking pathfinder', as
 
 test('team bots are rejected as teammates, not reported as malformed player names', () => {
   const { controller } = fixture();
-  const result = controller.follow('________');
+  const result = controller.follow('Bobthechicken');
   assert.equal(result.ok, false);
   assert.equal(result.code, 'TEAMMATE');
 });
@@ -268,7 +268,7 @@ test('watch state and directory events are visible to the dashboard snapshot', a
 test('the players commands manage the shared policy, notes, history, observe and arenas', async () => {
   const runtime = await createRuntime({ simulate: true, dashboard: false });
   try {
-    const bot = runtime.bots.get('________');
+    const bot = runtime.bots.get('Bobthechicken');
     runtime.world.entities.push(entity('Alex', { x: bot.position.x + 3, y: bot.position.y, z: bot.position.z }));
     runtime.players.observeBots(runtime.bots.values());
 
@@ -296,11 +296,11 @@ test('the players commands manage the shared policy, notes, history, observe and
     assert.equal((await runtime.commands.execute('players history Alex', { source: 'cli' })).ok, true);
     assert.equal((await runtime.commands.execute('players list trusted', { source: 'cli' })).result.count, 1);
 
-    const observe = await runtime.commands.execute('players observe Alex ________', { source: 'cli' });
+    const observe = await runtime.commands.execute('players observe Alex Bobthechicken', { source: 'cli' });
     assert.equal(observe.ok, true, JSON.stringify(observe.result));
-    const watches = await runtime.commands.execute('players watches ________', { source: 'cli' });
+    const watches = await runtime.commands.execute('players watches Bobthechicken', { source: 'cli' });
     assert.equal(watches.result.watches.some((row) => row.mode === 'OBSERVE'), true);
-    const unwatch = await runtime.commands.execute('players unwatch Alex ________', { source: 'cli' });
+    const unwatch = await runtime.commands.execute('players unwatch Alex Bobthechicken', { source: 'cli' });
     assert.equal(unwatch.result.stopped, 1);
 
     const arena = await runtime.commands.execute('players arena on 16 test-arena', { source: 'cli' });

@@ -18,7 +18,7 @@ const { billOfMaterials, materialStatus, validateSubstitution, categoryForItem, 
 const { Warehouse } = require('../src/construction/storage');
 const { createCommandHandler } = require('../src/commands');
 
-const NAMES = ['________', '10101000', '01010100', '11001100', '00110000'];
+const NAMES = ['Bobthechicken', '10101000', '01010100', '11001100', '00110000'];
 
 function tmpState(name) {
   return path.join(os.tmpdir(), `chickenbots-${name}-${process.pid}-${Date.now()}.json`);
@@ -161,10 +161,10 @@ test('warehouse performs verified physical deposits/withdrawals, categorises che
   assert.equal(scan.ok, true);
   assert.equal(scan.containers.length, 1);
   const container = scan.containers[0];
-  const lock = warehouse.lock(container.id, '________');
+  const lock = warehouse.lock(container.id, 'Bobthechicken');
   assert.equal(lock.ok, true);
   assert.equal(warehouse.lock(container.id, 'other').ok, false);
-  warehouse.unlock(container.id, '________');
+  warehouse.unlock(container.id, 'Bobthechicken');
   const before = bot.countItem('cobblestone');
   const deposit = await warehouse.deposit({ item: 'cobblestone', count: 5, bot, container });
   assert.equal(deposit.ok, true);
@@ -374,7 +374,7 @@ test('a project survives a restart mid-preparation and a complete phase is never
 
 test('a failed material reservation rolls back every partial reservation', () => {
   const ledger = new ResourceLedger();
-  ledger.updateBotInventory('________', { oak_log: 10 });
+  ledger.updateBotInventory('Bobthechicken', { oak_log: 10 });
   const result = reserveProjectMaterials({
     ledger,
     owner: 'project-rollback',

@@ -31,7 +31,7 @@ test('runtime uptime includes wall time spent suspended, matching /api/build', (
 
 test('a status cache stays fresh across a wall-clock jump when the process resumes', () => {
   const world = new MockWorld({ flat: true });
-  const bot = new MockBot({ name: '________', world, position: { x: 0, y: 65, z: 0 } });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: 65, z: 0 } });
   let mono = 10_000;
   const actions = new BotActions({ bot, monoNow: () => mono });
   actions.warmStatus();

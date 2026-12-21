@@ -30,7 +30,7 @@ function makeBots(world, schematic, count = 5, { giveAll = true } = {}) {
   const inventory = giveAll ? { ...schematic.materials } : {};
   const bots = [];
   for (let i = 0; i < count; i++) {
-    const bot = new MockBot({ name: ['________', '10101000', '01010100', '11001100', '00110000'][i], world, inventory: { ...inventory } });
+    const bot = new MockBot({ name: ['Bobthechicken', '10101000', '01010100', '11001100', '00110000'][i], world, inventory: { ...inventory } });
     bot.position = { x: 4, y: 70, z: 4 };
     bots.push(bot);
   }
@@ -206,7 +206,7 @@ test('storage withdrawal records the pre-close snapshot and the measured amount'
   let closed = false;
   const contents = { oak_planks: 5 };
   const bot = {
-    name: '________',
+    name: 'Bobthechicken',
     world: {},
     position: { x: 0, y: 64, z: 0 },
     inventory: counts,

@@ -9,7 +9,7 @@ const { statusSnapshot } = require('../src/runtimeState');
 const { connectionStatus } = require('../src/bot/status');
 const { createDashboard } = require('../src/dashboard/server');
 
-const NAMES = ['________', '10101000', '01010100', '11001100', '00110000'];
+const NAMES = ['Bobthechicken', '10101000', '01010100', '11001100', '00110000'];
 
 function request(port, path, method = 'GET', body = null) {
   return new Promise((resolve, reject) => {
@@ -116,17 +116,17 @@ test('the snapshot never reports a kicked or failed bot as online', async () => 
     assert.equal(snapshot.overview.online, 5);
     assert.ok(snapshot.bots.every((bot) => bot.online === true && bot.status === 'online'));
 
-    const kicked = runtime.bots.get('________');
+    const kicked = runtime.bots.get('Bobthechicken');
     kicked.connected = false;
     kicked.spawned = false;
     kicked.authenticated = false;
     snapshot = statusSnapshot(runtime.services);
     assert.equal(snapshot.overview.online, 4);
-    const row = snapshot.bots.find((bot) => bot.name === '________');
+    const row = snapshot.bots.find((bot) => bot.name === 'Bobthechicken');
     assert.equal(row.online, false);
     assert.equal(row.status, 'offline');
-    assert.ok(snapshot.overview.alerts.some((alert) => alert.bot === '________'));
-    assert.equal(snapshot.diagnostics.bots.find((bot) => bot.name === '________').online, false);
+    assert.ok(snapshot.overview.alerts.some((alert) => alert.bot === 'Bobthechicken'));
+    assert.equal(snapshot.diagnostics.bots.find((bot) => bot.name === 'Bobthechicken').online, false);
 
     const auth = runtime.bots.get('10101000');
     auth.authenticated = false;
@@ -145,10 +145,10 @@ test('the snapshot never reports a kicked or failed bot as online', async () => 
 
 test('a throwing bot summary degrades to offline instead of blanking the dashboard', () => {
   const broken = {
-    name: '________', connected: true, spawned: true, authenticated: true, ready: true,
+    name: 'Bobthechicken', connected: true, spawned: true, authenticated: true, ready: true,
     summary() { throw new Error('adapter exploded'); }
   };
-  const snapshot = statusSnapshot({ bots: new Map([['________', broken]]) });
+  const snapshot = statusSnapshot({ bots: new Map([['Bobthechicken', broken]]) });
   assert.equal(snapshot.bots.length, 1);
   assert.equal(snapshot.overview.online, 0);
   assert.equal(snapshot.bots[0].online, false);
@@ -196,7 +196,7 @@ test('dashboard state and bot actions reflect connection truth immediately', asy
     assert.equal(reset.body.joinQueue.scheduler.strikes, 0, 'the scheduler strike level is cleared, not just the mirror');
     assert.equal(runtime.joinScheduler.waitMs(), 0, 'the authoritative scheduler cooldown is cleared');
 
-    const kicked = await request(port, '/api/bot/________/disconnect', 'POST', {});
+    const kicked = await request(port, '/api/bot/Bobthechicken/disconnect', 'POST', {});
     assert.equal(kicked.body.ok, true);
     assert.equal(kicked.body.bot.online, false);
     assert.equal(kicked.body.bot.status, 'offline');
@@ -204,7 +204,7 @@ test('dashboard state and bot actions reflect connection truth immediately', asy
     // The next state read must not reuse a pre-kick cached snapshot.
     state = await request(port, '/api/state');
     assert.equal(state.body.state.overview.online, 4);
-    const row = state.body.state.bots.find((bot) => bot.name === '________');
+    const row = state.body.state.bots.find((bot) => bot.name === 'Bobthechicken');
     assert.equal(row.online, false);
     assert.equal(row.status, 'offline');
   } finally {
@@ -214,7 +214,7 @@ test('dashboard state and bot actions reflect connection truth immediately', asy
 });
 
 test('the rejoin hold-down is recorded only after a real authenticated session ends', async () => {
-  const live = new (require('../src/bot/realBot').RealBot)({ name: '________', loginPassword: '', registerPassword: '', authEnabled: false });
+  const live = new (require('../src/bot/realBot').RealBot)({ name: 'Bobthechicken', loginPassword: '', registerPassword: '', authEnabled: false });
   live.bot = { entity: {}, quit() {} };
   live.connected = true;
   live.spawned = true;
@@ -222,7 +222,7 @@ test('the rejoin hold-down is recorded only after a real authenticated session e
   await live.disconnect('test');
   assert.ok(live.lastSessionEndedAt > 0);
 
-  const failed = new (require('../src/bot/realBot').RealBot)({ name: '________', loginPassword: '', registerPassword: '', authEnabled: false });
+  const failed = new (require('../src/bot/realBot').RealBot)({ name: 'Bobthechicken', loginPassword: '', registerPassword: '', authEnabled: false });
   failed.bot = { entity: {}, quit() {} };
   failed.connected = true;
   failed.spawned = false;

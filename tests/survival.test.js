@@ -19,7 +19,7 @@ const { SleepController } = require('../src/actions/sleep');
 const { ExplorationController } = require('../src/actions/exploration');
 const { InventoryManager } = require('../src/actions/inventory');
 
-function flatBot(name = '________', inventory = {}, y = 64) {
+function flatBot(name = 'Bobthechicken', inventory = {}, y = 64) {
   const world = new MockWorld({ flat: true });
   const bot = new MockBot({ name, world, inventory });
   bot.position = { x: 0, y, z: 0 };
@@ -27,7 +27,7 @@ function flatBot(name = '________', inventory = {}, y = 64) {
 }
 
 test('configuration preserves the single-bot roster, server defaults and safety switches', () => {
-  assert.deepEqual(config.team.names, ['________']);
+  assert.deepEqual(config.team.names, ['Bobthechicken']);
   assert.deepEqual(BOT_NAMES, config.team.names);
   assert.equal(config.server.host, 'BGC1-d99X.aternos.me');
   assert.equal(config.server.port, 25565);
@@ -48,7 +48,7 @@ test('configuration preserves the single-bot roster, server defaults and safety 
 });
 
 test('survival eats real food, heals and equips armour', async () => {
-  const { bot } = flatBot('________', { bread: 4, golden_apple: 1, iron_helmet: 1, iron_chestplate: 1, iron_leggings: 1, iron_boots: 1 });
+  const { bot } = flatBot('Bobthechicken', { bread: 4, golden_apple: 1, iron_helmet: 1, iron_chestplate: 1, iron_leggings: 1, iron_boots: 1 });
   bot.food = 6;
   bot.health = 6;
   const survival = new SurvivalController({ bot });
@@ -117,7 +117,7 @@ test('combat kills hostile mobs, never teammates or players, and retreats when h
   assert.equal(world.entities.length, 0);
   assert.equal(combat.stats.kills, 1);
 
-  const teammate = world.addMob('________', { x: 1, y: 64, z: 0 });
+  const teammate = world.addMob('Bobthechicken', { x: 1, y: 64, z: 0 });
   const refused = await combat.attackEntity(teammate);
   assert.equal(refused.ok, false);
   assert.ok(refused.error.includes('teammates'));
@@ -141,7 +141,7 @@ test('combat kills hostile mobs, never teammates or players, and retreats when h
 });
 
 test('mining respects tool tiers, hazards and removes a real ore', async () => {
-  const { bot, world } = flatBot('________', { iron_pickaxe: 1, stone_pickaxe: 1, torch: 8 });
+  const { bot, world } = flatBot('Bobthechicken', { iron_pickaxe: 1, stone_pickaxe: 1, torch: 8 });
   const orePos = { x: 2, y: 64, z: 2 };
   world.setBlock(orePos, 'diamond_ore');
   const mining = new MiningController({ bot });
@@ -205,7 +205,7 @@ test('farming harvests crops and replants seeds', async () => {
 
 test('sleep requires night, reserves beds and rejects double reservation', async () => {
   const world = new MockWorld({ flat: true });
-  const a = new MockBot({ name: '________', world });
+  const a = new MockBot({ name: 'Bobthechicken', world });
   const b = new MockBot({ name: '10101000', world });
   world.setBlock({ x: 2, y: 64, z: 0 }, 'white_bed');
   world.setTime(14000);
@@ -230,7 +230,7 @@ test('sleep requires night, reserves beds and rejects double reservation', async
 
 test('a sleeping bot skips a bed reserved by a teammate and takes the next real bed', async () => {
   const world = new MockWorld({ flat: true });
-  const a = new MockBot({ name: '________', world, position: { x: 0, y: 64, z: 0 } });
+  const a = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 } });
   const b = new MockBot({ name: '10101000', world, position: { x: 0, y: 64, z: 0 } });
   world.setBlock({ x: 2, y: 64, z: 0 }, 'white_bed');
   world.setBlock({ x: 6, y: 64, z: 0 }, 'red_bed');
@@ -252,7 +252,7 @@ test('a sleeping bot skips a bed reserved by a teammate and takes the next real 
 
 test('a bot with no free bed places another one when every visible bed is reserved', async () => {
   const world = new MockWorld({ flat: true });
-  const a = new MockBot({ name: '________', world, position: { x: 0, y: 64, z: 0 } });
+  const a = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: 64, z: 0 } });
   const b = new MockBot({ name: '10101000', world, position: { x: 0, y: 64, z: 0 } });
   const c = new MockBot({ name: '01010100', world, position: { x: 0, y: 64, z: 0 }, inventory: { white_bed: 1 } });
   world.setBlock({ x: 2, y: 64, z: 0 }, 'white_bed');
@@ -288,7 +288,7 @@ test('exploration walks deterministic waypoints and records discoveries', async 
 });
 
 test('inventory reserves, deposits, withdraws and shares real items', async () => {
-  const { bot, world } = flatBot('________', {}, 64);
+  const { bot, world } = flatBot('Bobthechicken', {}, 64);
   bot.addItem('oak_log', 20);
   bot.addItem('bread', 8);
   const ledger = new ResourceLedger();
@@ -332,7 +332,7 @@ test('mining status caches the expensive nearby-ore scan', () => {
 });
 
 test('survival equips armour into real slots and does not re-equip it every tick', async () => {
-  const { bot } = flatBot('________', { iron_helmet: 1, iron_chestplate: 1, iron_leggings: 1, iron_boots: 1 });
+  const { bot } = flatBot('Bobthechicken', { iron_helmet: 1, iron_chestplate: 1, iron_leggings: 1, iron_boots: 1 });
   bot.health = 20;
   bot.food = 20;
   const survival = new SurvivalController({ bot });

@@ -1,0 +1,90 @@
+# Chickenbots 6.5.0 — Auto Trading
+
+**Release 6.5.0.** Baseline `6.4.0`. Build identity **`6.5.0`**. Two changes: the shipped bot is
+**`Bobthechicken`**, and the bot can run a trading loop that pays for itself —
+it asks the server for string, sells it to a nearby fisherman, banks the
+emeralds and repeats every 65 seconds.
+
+## The loop
+
+```
+trade on
+  ↓
+/strings  ──────────────►  string in the inventory (verified, not assumed)
+  ↓
+nearest villager whose trades buy string for emeralds   (≤ 24 blocks)
+  ↓
+trade string → emeralds  ──►  emerald count must rise, or the pass fails
+  ↓
+nearest chest ≤ 16 blocks  ──►  deposit verified by the chest contents
+  ↓
+wait 65 000 ms  ─────────►  repeat until `trade off`
+```
+
+- A fisherman price is normally 20+ string while one `/strings` grant is
+  smaller, so a pass repeats the command up to four times before it reports a
+  shortfall.
+- Nothing is counted until the world agrees: string must arrive, the emerald
+  count must rise, the deposit must leave the inventory.
+- A failed pass is not a wedge. It reports a code and waits the same 65 seconds.
+
+## Starting and stopping
+
+Trading is **off by default**. Nothing trades until the operator asks.
+
+| Command | Effect |
+| --- | --- |
+| `trade status [bot\|all]` | armed state, string/emerald counts, verified trades, countdown |
+| `trade on [bot\|all]` | arm the loop; the first pass starts immediately |
+| `trade off [bot\|all]` | disarm; a pass in flight stops at its next checkpoint |
+| `trade run [bot\|all]` | run exactly one pass now, without arming the loop |
+
+The dashboard has the same surface at **Auto Trading** (`#/auto-trading`), with
+arm / one pass / stop buttons per bot and a live countdown to the next pass. The
+action watchdog (`cancelCurrent`) disarms trading along with the other
+controllers, so a recovery pass can never race a trading pass.
+
+## Failure codes
+
+`BOT_NOT_READY`, `COMMAND_FAILED`, `STRINGS_NOT_DELIVERED`, `NO_FISHERMAN`,
+`NO_TRADE`, `TRADE_UNVERIFIED`, `NO_CHEST`, `DEPOSIT_FAILED`, `TRADE_STOPPED`,
+`TRADE_ERROR`, `TRADE_BUSY`, `TRADE_UNSUPPORTED` (adapter cannot open a villager
+window). Each one names the step that failed, so the dashboard row is enough to
+fix the setup — stand a fisherman near the bot, put a chest within 16 blocks.
+
+## Configuration
+
+| Key | Env | Default |
+| --- | --- | --- |
+| `trading.enabled` | `MC_TRADE_ENABLED` | `false` |
+| `trading.command` | `MC_TRADE_COMMAND` | `/strings` |
+| `trading.stringItem` | `MC_TRADE_STRING_ITEM` | `string` |
+| `trading.currencyItem` | `MC_TRADE_CURRENCY_ITEM` | `emerald` |
+| `trading.intervalMs` | `MC_TRADE_INTERVAL_MS` | `65000` |
+| `trading.stringWaitMs` | `MC_TRADE_STRING_WAIT_MS` | `6000` |
+| `trading.stringPollMs` | `MC_TRADE_STRING_POLL_MS` | `250` |
+| `trading.villagerRadius` | `MC_TRADE_VILLAGER_RADIUS` | `24` |
+| `trading.chestRadius` | `MC_TRADE_CHEST_RADIUS` | `16` |
+| `trading.approachRange` | `MC_TRADE_APPROACH_RANGE` | `3` |
+| `trading.maxTradesPerCycle` | `MC_TRADE_MAX_PER_CYCLE` | `16` |
+| `trading.maxStringCommandsPerCycle` | `MC_TRADE_MAX_STRING_COMMANDS` | `4` |
+
+## The roster
+
+`BOT_NAMES` is the single frozen account **`Bobthechicken`**. The four other
+accounts from earlier releases are never created or connected. Fleet behaviour
+is still supported for a multi-bot deployment by passing an explicit
+`botNames` list; command targets resolve an exact roster name first and then a
+case-insensitive match, so `trade on bobthechicken` reaches `Bobthechicken`.
+
+## Verified
+
+`npm test` 813/813 · `npm run lint` clean · `npm run validate` PASSED ·
+`npm run deploy:check` green · `npm run commands:audit` 0 failures over 50
+commands and 38 dashboard pages.
+
+The live Aternos server path was not exercised. The loop is verified against the
+same adapter contract that `RealBot` (mineflayer) implements, including
+`openVillager()`, in `tests/auto-trading.test.js`. Before relying on it, check
+that the server's `/strings` plugin grants string and that a fisherman trades
+string for emeralds within 24 blocks of the bot, with a chest within 16.

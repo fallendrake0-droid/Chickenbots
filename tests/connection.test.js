@@ -30,7 +30,7 @@ test('join and recovery starts are staggered so bots do not retry in lockstep', 
 });
 
 test('kick reasons are flattened into readable chat text', () => {
-  const bot = new RealBot({ name: '________' });
+  const bot = new RealBot({ name: 'Bobthechicken' });
   const reason = {
     type: 'compound',
     value: {
@@ -44,7 +44,7 @@ test('kick reasons are flattened into readable chat text', () => {
 });
 
 function authHarness({ loginPassword = 'secret', registerPassword = null, registerOnFirstJoin = false, authRegistrationEnabled = false, reply = null } = {}) {
-  const real = new RealBot({ name: '________', loginPassword, registerPassword, registerOnFirstJoin, authRegistrationEnabled, authCommandsEnabled: true, authDelayMs: 0, authTimeoutMs: 500 });
+  const real = new RealBot({ name: 'Bobthechicken', loginPassword, registerPassword, registerOnFirstJoin, authRegistrationEnabled, authCommandsEnabled: true, authDelayMs: 0, authTimeoutMs: 500 });
   const commands = [];
   const fake = {
     entity: {},
@@ -74,7 +74,7 @@ test('shutdown abort wakes a reconnect sleep immediately', async () => {
 });
 
 test('periodic activity verifies the session without fabricating movement', () => {
-  const real = new RealBot({ name: '________' });
+  const real = new RealBot({ name: 'Bobthechicken' });
   let swings = 0;
   real.bot = {
     entity: { onGround: true },
@@ -161,7 +161,7 @@ test('status scans are skipped until a live bot is ready', () => {
   };
   assert.deepEqual(findBlocks(fake, ['stone']), []);
   assert.deepEqual(findBlocks(null, ['stone']), []);
-  const real = new RealBot({ name: '________' });
+  const real = new RealBot({ name: 'Bobthechicken' });
   real.bot = {};
   real.connected = true;
   real.spawned = true;
@@ -169,7 +169,7 @@ test('status scans are skipped until a live bot is ready', () => {
 });
 
 test('password auth can be disabled for a server without a plugin', () => {
-  const real = new RealBot({ authCommandsEnabled: true,  name: '________', authEnabled: false, loginPassword: 'secret', registerPassword: 'secret' });
+  const real = new RealBot({ authCommandsEnabled: true,  name: 'Bobthechicken', authEnabled: false, loginPassword: 'secret', registerPassword: 'secret' });
   assert.equal(real.passwordRequired, false);
 });
 
@@ -193,7 +193,7 @@ test('a handshake error fails the connection immediately instead of waiting for 
     quit() {}
   };
   const real = new RealBot({
-    name: '________', createBot: () => fake, version: '1.21.4',
+    name: 'Bobthechicken', createBot: () => fake, version: '1.21.4',
     loginPassword: '', registerPassword: '', connectTimeoutMs: 5000
   });
   const started = Date.now();
@@ -212,7 +212,7 @@ test('position packets are suppressed until password auth is released', () => {
     _client: { write(name) { writes.push(name); return true; } },
     quit() {}
   };
-  const real = new RealBot({ authCommandsEnabled: true,  name: '________', loginPassword: 'secret', registerPassword: null, authEnabled: true });
+  const real = new RealBot({ authCommandsEnabled: true,  name: 'Bobthechicken', loginPassword: 'secret', registerPassword: null, authEnabled: true });
   real.bot = fake;
   real.connected = true;
   real.spawned = true;
@@ -258,7 +258,7 @@ test('join throttles and spawn stalls share an exponential fleet cooldown', () =
 });
 
 test('a post-login respawn does not wipe a confirmed password session', () => {
-  const real = new RealBot({ authCommandsEnabled: true,  name: '________', loginPassword: 'secret' });
+  const real = new RealBot({ authCommandsEnabled: true,  name: 'Bobthechicken', loginPassword: 'secret' });
   real.passwordRequired = true;
   real.authConfirmed = true;
   assert.equal(real._applySpawnAuth(), true);

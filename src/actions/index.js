@@ -12,6 +12,7 @@ const { ExplorationController } = require('./exploration');
 const { InventoryManager } = require('./inventory');
 const { FishingController } = require('./fishing');
 const { HomeBaseManager } = require('./homeBase');
+const { AutoTrader } = require('../trading/autoTrader');
 
 // One cached status per controller. A dashboard snapshot must never call an
 // arbitrary controller.status() on the request path: some live status methods
@@ -20,7 +21,7 @@ const { HomeBaseManager } = require('./homeBase');
 // cache and reports its age.
 const STATUS_CONTROLLERS = Object.freeze([
   'survival', 'combat', 'mining', 'woodcutting', 'farming', 'sleep',
-  'fishing', 'exploration', 'inventory', 'players', 'homeBase', 'recovery'
+  'fishing', 'exploration', 'inventory', 'players', 'homeBase', 'recovery', 'trading'
 ]);
 const { RecoveryManager } = require('./recovery');
 const { PlayerController } = require('../players/controller');
@@ -81,6 +82,11 @@ class BotActions {
     this.fishing = new FishingController({ bot, memory, ledger, logger: this.logger });
     this.exploration = new ExplorationController({ bot, memory, home: this.home, logger: this.logger, teamIndex: index });
     this.inventory = new InventoryManager({ bot, ledger, memory, logger: this.logger, home: this.home });
+    // Auto trading reuses the inventory manager's leased, verified deposits.
+    this.trading = new AutoTrader({ bot, inventory: this.inventory, memory, logger: this.logger });
+    // Keep the cached status in step with the loop: trading changes on every
+    // pass, while the round-robin only revisits this controller every 13 ticks.
+    this.trading.onChange = () => this.refreshStatus({ name: 'trading' });
     this.woodcutting.inventory = this.inventory;
     this.woodcutting.combat = this.combat;
     this.farming.inventory = this.inventory;
@@ -173,6 +179,7 @@ class BotActions {
       players: at('players') ? at('players').status : null,
       homeBase: at('homeBase') ? at('homeBase').status : null,
       recovery: at('recovery') ? at('recovery').status : null,
+      trading: at('trading') ? at('trading').status : null,
       statusCache: {
         warmedAt: this._statusWarmedAt || null,
         refreshedAt: this._statusRefreshedAt || null,
@@ -192,7 +199,7 @@ class BotActions {
    */
   cancelCurrent(reason = 'action timeout') {
     const stopped = [];
-    for (const name of ['mining', 'woodcutting', 'farming', 'players', 'combat']) {
+    for (const name of ['mining', 'woodcutting', 'farming', 'players', 'combat', 'trading']) {
       const controller = this[name];
       if (controller && typeof controller.stop === 'function') {
         try { controller.stop(); stopped.push(name); } catch (_) { /* optional */ }

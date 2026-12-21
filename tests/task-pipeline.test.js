@@ -41,17 +41,17 @@ test('coordinator clears assignments for cancelled, failed and expired work', ()
     coordinator.updateBot(name, { connected: true, spawned: true, health: 20, food: 20, position: { x: 0, y: 64, z: 0 }, inventory: {} });
   }
   const a = board.addTask({ type: 'RETURN_HOME', label: 'back', priority: 1 }).task;
-  assert.equal(coordinator.assignTask('________', a.id).ok, true);
-  assert.equal(coordinator.getAssignment('________').taskId, a.id);
+  assert.equal(coordinator.assignTask('Bobthechicken', a.id).ok, true);
+  assert.equal(coordinator.getAssignment('Bobthechicken').taskId, a.id);
   board.cancel(a.id, 'operator cancel');
   coordinator.tick();
-  assert.equal(coordinator.getAssignment('________'), null, 'cancel must clear the assignment');
+  assert.equal(coordinator.getAssignment('Bobthechicken'), null, 'cancel must clear the assignment');
 
   const b = board.addTask({ type: 'RETURN_HOME', label: 'again', priority: 1 }).task;
-  assert.equal(coordinator.assignTask('________', b.id).ok, true);
+  assert.equal(coordinator.assignTask('Bobthechicken', b.id).ok, true);
   c.advance(1100);
   coordinator.tick(); // expire -> release -> reconciliation -> reallocate
-  const reassigned = coordinator.getAssignment('________');
+  const reassigned = coordinator.getAssignment('Bobthechicken');
   assert.ok(!reassigned || reassigned.taskId === b.id, 'expired work must be reallocated, not left stale');
   assert.ok(!reassigned || board.getTask(reassigned.taskId).claimExpiresAt > c.now(), 'reallocated claim must have a fresh TTL');
 });
@@ -206,13 +206,13 @@ test('the queue command reports the real join queue and rejects unknown bots', a
     joinCooldownUntil: 0,
     throttleStrikes: 0,
     nextJoinAt: 0,
-    state: () => ({ joinQueue: { waiting: ['________'] }, bots: [] }),
+    state: () => ({ joinQueue: { waiting: ['Bobthechicken'] }, bots: [] }),
     reconnectBot: async (name) => ({ ok: true, bot: { name } })
   };
   const handler = createCommandHandler({ taskBoard: new TaskBoard(), bots, runtime });
   const status = await handler.execute('queue status', { source: 'dashboard', operator: 'test' });
   assert.equal(status.ok, true);
-  assert.deepEqual(status.result.joinQueue.waiting, ['________']);
+  assert.deepEqual(status.result.joinQueue.waiting, ['Bobthechicken']);
   const bad = await handler.execute('queue retry nobody', { source: 'dashboard', operator: 'test' });
   assert.equal(bad.ok, false);
   assert.match(bad.result.error, /unknown bot|requires a bot name/);
@@ -261,7 +261,7 @@ test('a failed objective cancels its remaining work instead of leaving ACTIVE ro
   const first = board.addTask({ type: 'RETURN_HOME', objectiveId: objective.id }).task;
   const second = board.addTask({ type: 'RETURN_HOME', objectiveId: objective.id }).task;
   const third = board.addTask({ type: 'RETURN_HOME', objectiveId: objective.id }).task;
-  assert.equal(board.claim(second.id, '________').ok, true);
+  assert.equal(board.claim(second.id, 'Bobthechicken').ok, true);
   assert.equal(board.claim(third.id, '01010100').ok, true);
   board.fail(first.id, 'unrecoverable test failure', { retry: false });
   assert.equal(board.getTask(first.id).status, 'FAILED');

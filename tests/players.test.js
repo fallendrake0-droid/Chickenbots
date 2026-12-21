@@ -43,7 +43,7 @@ test('player directory excludes the team and records server-list players without
   assert.equal(steve.health, null, 'missing health must not become zero');
   assert.equal(steve.ping, 120);
   assert.equal(steve.gamemode, 'creative');
-  assert.equal(registry.observe('________', { bot: '10101000' }), null, 'team names are not players');
+  assert.equal(registry.observe('Bobthechicken', { bot: '10101000' }), null, 'team names are not players');
   assert.equal(registry.observe('bad\nname', { bot: '10101000' }), null, 'control characters are refused');
 });
 
@@ -226,7 +226,7 @@ test('inventory all returns a real per-bot row with capacity arithmetic', async 
 test('players command drives the fleet and reports every bot', async () => {
   const runtime = await createRuntime({ simulate: true, dashboard: false });
   try {
-    const leader = runtime.bots.get('________');
+    const leader = runtime.bots.get('Bobthechicken');
     runtime.world.entities.push(player('Alex', { x: leader.position.x + 3, y: leader.position.y, z: leader.position.z }));
     runtime.players.observeBots(runtime.bots.values());
     const list = await runtime.commands.execute('players', { source: 'cli' });
@@ -272,7 +272,7 @@ test('players command drives the fleet and reports every bot', async () => {
 test('follow <player> starts a persistent player watch and follow stop clears both layers', async () => {
   const runtime = await createRuntime({ simulate: true, dashboard: false });
   try {
-    const leader = runtime.bots.get('________');
+    const leader = runtime.bots.get('Bobthechicken');
     runtime.world.entities.push(player('Alex', { x: leader.position.x + 5, y: leader.position.y, z: leader.position.z }));
     runtime.players.observeBots(runtime.bots.values());
     const follow = await runtime.commands.execute('follow Alex 16', { source: 'cli' });

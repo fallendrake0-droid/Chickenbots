@@ -26,7 +26,7 @@ function fakeBot(name, overrides = {}) {
 
 test('malformed world query values never throw or escape the accepted bounds', async () => {
   const world = new MockWorld({ seed: 'fuzz' });
-  const bot = new MockBot({ name: '________', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
   const services = { mode: 'simulation', bots: new Map([[bot.name, bot]]), runtime: { simulate: true } };
   const junk = [undefined, null, '', ' ', 'abc', 'NaN', 'Infinity', '-Infinity', '-9999', '9999', '1e309', true, false, {}, [], '../', '\u0000', 0.5];
   for (let i = 0; i < 120; i++) {
@@ -127,7 +127,7 @@ test('world pulse tolerates malformed bots and never creates NaN', () => {
 
 test('adversarial HTTP world queries return parseable JSON rather than stack traces', async () => {
   const world = new MockWorld({ seed: 'fuzz-http' });
-  const bot = new MockBot({ name: '________', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
   const services = {
     mode: 'simulation', bots: new Map([[bot.name, bot]]), runtime: { simulate: true }, commands: null,
     logger: { info() {}, warn() {}, error() {}, debug() {} }
@@ -136,13 +136,13 @@ test('adversarial HTTP world queries return parseable JSON rather than stack tra
   try {
     const started = await dash.start();
     const paths = [
-      '/api/world?bot=________&radius=abc&height=-1&mode=__proto__',
-      '/api/world?bot=________&radius=-999999&height=999999',
-      '/api/world?bot=________&x=NaN&y=Infinity&z=1e309',
+      '/api/world?bot=Bobthechicken&radius=abc&height=-1&mode=__proto__',
+      '/api/world?bot=Bobthechicken&radius=-999999&height=999999',
+      '/api/world?bot=Bobthechicken&x=NaN&y=Infinity&z=1e309',
       '/api/world?bot%5B__proto__%5D=x',
-      '/api/world?bot=________&mode=voxel&radius=999&height=999',
-      '/api/world?bot=________&radius=%00&height=%00',
-      '/api/world?bot=________&radius[]=1&height[]=2',
+      '/api/world?bot=Bobthechicken&mode=voxel&radius=999&height=999',
+      '/api/world?bot=Bobthechicken&radius=%00&height=%00',
+      '/api/world?bot=Bobthechicken&radius[]=1&height[]=2',
       '/api/world?bot=nobody'
     ];
     for (const path of paths) {
@@ -170,7 +170,7 @@ test('adversarial HTTP world queries return parseable JSON rather than stack tra
 
 test('the world read path has its own bounded rate limit', async () => {
   const world = new MockWorld({ seed: 'rate-limit' });
-  const bot = new MockBot({ name: '________', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
   const services = {
     mode: 'simulation', bots: new Map([[bot.name, bot]]), runtime: { simulate: true }, commands: null,
     logger: { info() {}, warn() {}, error() {}, debug() {} }
@@ -182,7 +182,7 @@ test('the world read path has its own bounded rate limit', async () => {
     let limited = null;
     for (let i = 0; i < 121; i++) {
       const response = await new Promise((resolve, reject) => {
-        http.get({ host: '127.0.0.1', port, path: '/api/world?bot=________&radius=4&height=8' }, (res) => {
+        http.get({ host: '127.0.0.1', port, path: '/api/world?bot=Bobthechicken&radius=4&height=8' }, (res) => {
           let body = '';
           res.on('data', (chunk) => { body += chunk; });
           res.on('end', () => resolve({ status: res.statusCode, body }));

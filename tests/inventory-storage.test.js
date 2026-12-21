@@ -109,7 +109,7 @@ test('a stale nearest storage row does not hide a live farther chest', async () 
 test('a failed route to a crafting-table site never reports a placement attempt', async () => {
   const world = new MockWorld({ flat: true, seed: 91 });
   const surface = world.surfaceY(0, 0) + 1;
-  const bot = new MockBot({ name: '________', world, inventory: { oak_planks: 4 }, position: { x: 0, y: surface, z: 0 } });
+  const bot = new MockBot({ name: 'Bobthechicken', world, inventory: { oak_planks: 4 }, position: { x: 0, y: surface, z: 0 } });
   let placements = 0;
   const placeBlock = bot.placeBlock.bind(bot);
   bot.placeBlock = async (...args) => { placements++; return placeBlock(...args); };

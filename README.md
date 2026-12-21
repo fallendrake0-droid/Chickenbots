@@ -1,6 +1,6 @@
-# Chickenbots V6.4
+# Chickenbots V6.5
 
-**Current release: V6.4 — single-bot deployment, Aternos server target and a goal-stance navigation fix.**
+**Current release: V6.5 — the bot is Bobthechicken and it can run the auto trading loop: /strings, fisherman, chest, 65 s.**
 
 One autonomous Minecraft bot that survives, prepares a real site, runs materials and warehouse
 logistics, lights and secures the ground, then builds a validated schematic on a vanilla **Overworld**
@@ -11,7 +11,7 @@ is local, deterministic and configuration-driven. There is **no AI service, no A
 runtime; the optional AI hook exists as a disabled flag.
 
 ```
-roster (fixed):  ________
+roster (fixed):  Bobthechicken
 server:          BGC1-d99X.aternos.me:25565   (MC_VERSION=auto, ViaVersion/ViaBackwards friendly)
 dashboard:       http://127.0.0.1:3000      (loopback by default; preview opts into 0.0.0.0)
 ```
@@ -355,6 +355,7 @@ follow <player|bot> [distance 2-16] | follow stop
 players [list [category]|near [radius]|info <player>|history <player>|events|refresh|follow <player> [bot|all] [distance]|unfollow [player] [bot|all]|guard <player> [bot|all] [radius]|escort <player> [bot|all]|observe <player> [bot|all]|boat [status|on|off] [bot|all]|unwatch [player] [bot|all]|come <player> [bot|all]|stop [bot|all]|give <player> <item> [count] [bot|all]|drop <player> [loot|item] [count] [bot|all]|message <player> <text>|greet <player>|note <player> <text>|tag <player> <tag>|untag <player> <tag>|forget <player>|pvp [status|on|off]|mode <EXPLICIT|ARENA|DEFENSIVE>|target [add|remove|list] [player]|protect|trust|unprotect|untrust <player>|arena [list|on [radius] [name]|add <name> <x1 y1 z1 x2 y2 z2>|remove <name>|clear]]
 gear [status|optimise|durability|progression|layout] [bot]         totem [status|reserve [n]|refill]
 food [status] [bot]            potions [status] [bot]        guard x y z [bot] | guard stop
+trade [status|on|off|run] [bot|all]
 duel <player> confirm          arena on [radius] | arena off
 auto <armour|weapon|totem|food|potions|shield|heal> [on|off] [bot|all]
 team combat [status|on|off|defend|retreat|regroup|rescue|heal|attack <player>]
@@ -418,6 +419,45 @@ explicitly forces it.
 The dashboard surfaces this as a **Builder Operations** group: Builder Overview, Builder Projects,
 Site Survey, Site Preparation, Lighting, Material Planning, Storage, Team Assignments and QA &
 Security. All world-changing controls are confirmation-gated.
+
+### Auto trading
+
+One bot, one loop, no manual input:
+
+```
+trade on
+  → /strings                       ask the server for string (MC_TRADE_COMMAND)
+  → string in the inventory        verified, not assumed (MC_TRADE_STRING_WAIT_MS)
+  → nearest fisherman villager     a trade that buys string for emeralds, ≤ 24 blocks
+  → trade string → emeralds        the emerald count must rise, or the pass fails
+  → nearest chest ≤ 16 blocks      deposit verified by the chest contents
+  → wait 65 s (MC_TRADE_INTERVAL_MS), repeat until `trade off`
+```
+
+A fisherman usually asks for more string than one `/strings` grant delivers, so a
+pass repeats the command up to `MC_TRADE_MAX_STRING_COMMANDS` (4) times before it
+reports a shortfall. Nothing is counted until the world agrees, and a failed pass
+still waits the full interval and publishes a code (`NO_FISHERMAN`, `NO_TRADE`,
+`TRADE_UNVERIFIED`, `NO_CHEST`, `DEPOSIT_FAILED`, `STRINGS_NOT_DELIVERED`,
+`COMMAND_FAILED`, `BOT_NOT_READY`, `TRADE_STOPPED`, `TRADE_ERROR`, `TRADE_BUSY`).
+
+Trading is **off by default**; the operator arms it:
+
+```
+trade status [bot|all]            armed state, counts, verified trades, next pass
+trade on [bot|all]                arm; the first pass starts immediately
+trade off [bot|all]               disarm; a pass in flight stops at its next checkpoint
+trade run [bot|all]               one pass now, without arming the loop
+```
+
+The watchdog (`cancelCurrent`) disarms trading with the other controllers, so a
+recovery pass cannot race a trading pass. The dashboard has the same surface as
+the **Auto Trading** section (`#/auto-trading`) with a live countdown per bot.
+
+> Live note: the loop is verified against the same adapter contract that
+> `RealBot` implements (`openVillager()` → mineflayer trade window). The server
+> must actually grant string for `/strings` and stand a fisherman within 24
+> blocks of the bot, with a chest within 16.
 
 ### Builder
 

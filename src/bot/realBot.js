@@ -3557,6 +3557,67 @@ class RealBot extends BotAdapter {
     return { ok: true };
   }
 
+  /**
+   * Open a villager and expose its trades in the same shape MockBot uses, so
+   * the auto-trading controller runs unchanged in simulation and live.
+   *
+   * A "fisherman" is identified by its trade table (a villager that buys
+   * string for emeralds), not by profession metadata: the metadata index moves
+   * between protocol versions, the trade table does not.
+   */
+  async openVillager(entity) {
+    const check = this._assertReady();
+    if (check) return check;
+    const id = entity && typeof entity === 'object' ? entity.id : entity;
+    const raw = this.bot && this.bot.entities ? this.bot.entities[Number(id)] : null;
+    if (!raw) return { ok: false, error: `no entity with id ${id} is loaded` };
+    let window;
+    try {
+      window = await this.bot.openVillager(raw);
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
+    const trades = Array.isArray(window.trades) ? window.trades.map((trade, index) => ({
+      index,
+      input: trade.inputItem1 ? { name: trade.inputItem1.name, count: Number(trade.realPrice) || Number(trade.inputItem1.count) || 1 } : null,
+      secondInput: trade.hasItem2 && trade.inputItem2 ? { name: trade.inputItem2.name, count: Number(trade.inputItem2.count) || 1 } : null,
+      output: trade.outputItem ? { name: trade.outputItem.name, count: Number(trade.outputItem.count) || 1 } : null,
+      uses: Number(trade.nbTradeUses) || 0,
+      maxUses: Number(trade.maximumNbTradeUses) || 0,
+      get disabled() { return this.uses >= this.maxUses || trade.tradeDisabled === true; }
+    })) : [];
+    return {
+      ok: true,
+      entity: {
+        id: raw.id,
+        name: raw.name || raw.username || 'villager',
+        type: raw.type || 'villager',
+        // Profession metadata is version-specific; the trade table is the
+        // authority for whether this villager buys string.
+        profession: null,
+        position: raw.position ? this._vec(raw.position) : null
+      },
+      trades,
+      trade: async (index, count = 1) => {
+        try {
+          await window.trade(index, count);
+          return { ok: true, count };
+        } catch (err) {
+          return { ok: false, error: err && err.message ? err.message : String(err) };
+        }
+      },
+      close: async () => {
+        // A merchant window is the villager entity itself (`openEntity` returns
+        // it), so prefer whatever the client currently has open over the entity
+        // captured when the trade began.
+        const current = this.bot && this.bot.currentWindow;
+        const target = current && typeof current === 'object' && current.id !== undefined ? current : window;
+        try { await this.bot.closeWindow(target); } catch (_) { /* already closed */ }
+        return { ok: true };
+      }
+    };
+  }
+
   async openContainer(pos) {
     const check = this._assertReady();
     if (check) return check;

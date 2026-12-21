@@ -81,7 +81,7 @@ test('identity and translation matrices compose in the expected order', async ()
 test('real surface snapshot columns project into the visible frustum', async () => {
   const { mat4Identity, perspective, lookAt, multiply, project } = await loadMath();
   const world = new MockWorld({ seed: 'projection-test' });
-  const bot = new MockBot({ name: '________', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
   const snap = await worldSnapshot({ mode: 'simulation', bots: new Map([[bot.name, bot]]), runtime: { simulate: true } }, { bot: bot.name, radius: 12 });
   const target = [0, snap.center.y, 0];
   const yaw = -0.7;
@@ -180,7 +180,7 @@ test('presets, shortest-path interpolation and chunk keys are deterministic', as
 test('terrain geometry is grouped per chunk and uses only snapshot blocks', async () => {
   const geometry = await loadViewerGeometry();
   const world = new MockWorld({ seed: 'geometry-test' });
-  const bot = new MockBot({ name: '________', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
   const snap = await worldSnapshot({ mode: 'simulation', bots: new Map([[bot.name, bot]]), runtime: { simulate: true } }, { bot: bot.name, radius: 10, height: 24 });
   const built = geometry.buildTerrainGeometry(snap, geometry.paletteColors(snap.palette));
   assert.ok(built.chunks >= 1, 'a real snapshot must produce at least one chunk group');
@@ -203,7 +203,7 @@ test('terrain geometry is grouped per chunk and uses only snapshot blocks', asyn
 test('voxel geometry turns only exposed face bits into vertices', async () => {
   const geometry = await loadViewerGeometry();
   const world = new MockWorld({ seed: 'voxel-geometry' });
-  const bot = new MockBot({ name: '________', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 }, inventory: {} });
   const snap = await worldSnapshot({ mode: 'simulation', bots: new Map([[bot.name, bot]]), runtime: { simulate: true } }, { bot: bot.name, radius: 6, height: 12, mode: 'voxel' });
   assert.ok(snap.blocks.length > 0);
   const built = geometry.buildTerrainGeometry(snap, geometry.paletteColors(snap.palette));
@@ -221,7 +221,7 @@ test('voxel geometry turns only exposed face bits into vertices', async () => {
 test('negative world coordinates stay in the correct negative chunk group', async () => {
   const geometry = await loadViewerGeometry();
   const world = new MockWorld({ seed: 'negative-geometry' });
-  const bot = new MockBot({ name: '________', world, position: { x: -20, y: world.surfaceY(-20, -20) + 1, z: -20 }, inventory: {} });
+  const bot = new MockBot({ name: 'Bobthechicken', world, position: { x: -20, y: world.surfaceY(-20, -20) + 1, z: -20 }, inventory: {} });
   const snap = await worldSnapshot({ mode: 'simulation', bots: new Map([[bot.name, bot]]), runtime: { simulate: true } }, { bot: bot.name, radius: 8, height: 16 });
   const built = geometry.buildTerrainGeometry(snap, geometry.paletteColors(snap.palette));
   const keys = [...built.groups.keys()];

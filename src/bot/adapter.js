@@ -194,6 +194,12 @@ class BotAdapter {
   async pickupBoat() { return { ok: false, error: 'adapter does not support recovering boats' }; }
   async steerBoat() { return { ok: false, error: 'adapter does not support steering boats' }; }
 
+  /**
+   * Optional villager trading primitive. Resolves to a normalised trade
+   * window: `{ ok, entity, trades, trade(index, count), close() }`.
+   */
+  async openVillager() { return { ok: false, error: 'adapter does not support villager trading', code: 'TRADE_UNSUPPORTED' }; }
+
   /** Optional farming primitives; controllers degrade honestly without them. */
   async tillSoil() { return { ok: false, error: 'adapter does not support tilling soil' }; }
   async feed() { return { ok: false, error: 'adapter does not support animal feeding' }; }

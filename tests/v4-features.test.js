@@ -15,7 +15,7 @@ const { SleepController } = require('../src/actions/sleep');
 const { SchematicLibrary } = require('../src/schematics/library');
 const { SchematicBuilder } = require('../src/builder/builder');
 
-function flatBot(name = '________', inventory = {}, position = { x: 0, y: 64, z: 0 }) {
+function flatBot(name = 'Bobthechicken', inventory = {}, position = { x: 0, y: 64, z: 0 }) {
   const world = new MockWorld({ flat: true });
   const bot = new MockBot({ name, world, inventory });
   bot.position = { ...position };
@@ -34,7 +34,7 @@ async function simulation() {
 }
 
 test('fishing requires a rod and water, counts a real catch and honours stop', async () => {
-  const { bot, world } = flatBot('________', { fishing_rod: 1 });
+  const { bot, world } = flatBot('Bobthechicken', { fishing_rod: 1 });
   const ledger = new ResourceLedger();
   const memory = new TeamMemory();
   addWaterAt(world, { x: 2, y: 64, z: 0 });
@@ -60,7 +60,7 @@ test('fishing requires a rod and water, counts a real catch and honours stop', a
 });
 
 test('a fishing task cannot exceed the command cast bound', async () => {
-  const { bot } = flatBot('________', { fishing_rod: 1 });
+  const { bot } = flatBot('Bobthechicken', { fishing_rod: 1 });
   const fishing = new FishingController({ bot });
   let casts = 0;
   fishing.cast = async () => {
@@ -120,7 +120,7 @@ test('a running build can be paused, resumed and cancelled with visible state', 
   const schematic = library.build(design.id);
   const world = new MockWorld({ flat: true });
   const inventory = { ...schematic.materials };
-  const bots = ['________', '10101000', '01010100', '11001100', '00110000'].map((name) => {
+  const bots = ['Bobthechicken', '10101000', '01010100', '11001100', '00110000'].map((name) => {
     const bot = new MockBot({ name, world, inventory: { ...inventory } });
     bot.position = { x: 8, y: 70, z: 8 };
     return bot;
@@ -253,7 +253,7 @@ test('the command surface drives fishing, home, sleep automation, formations and
 test('exploration clamps an unbounded step request instead of walking forever', async () => {
   let moves = 0;
   const bot = {
-    name: '________', ready: true, position: { x: 0, y: 64, z: 0 }, inventory: {}, health: 20,
+    name: 'Bobthechicken', ready: true, position: { x: 0, y: 64, z: 0 }, inventory: {}, health: 20,
     time: { timeOfDay: 1000 },
     getBlock: () => null,
     goTo: async () => { moves++; return { ok: true }; }
