@@ -60,9 +60,23 @@ off by default and is armed with `trade on`.
   is usually larger than one command grant, so a pass repeats the command up to
   `MC_TRADE_MAX_STRING_COMMANDS` times (4) before reporting a shortfall.
 
+### Fixed
+
+- **Spawn crash on 1.21.2+ item data.** `RealBot._syncInventory()` iterated
+  `item.enchants` directly. On modern protocol versions enchantments are data
+  components (`{ 'minecraft:sharpness': 2 }`) rather than the NBT-era list of
+  `{ name, lvl }`, so the spawn inventory sync threw `object is not iterable`
+  and the process exited. Enchantments are now read through `_enchantMap()`,
+  which accepts both shapes and strips the `minecraft:` namespace, and item
+  counts are recorded before any optional metadata is read, so a hostile or
+  unknown shape can only cost metadata. `_syncInventory()` itself is now a
+  guarded wrapper over `_syncInventoryUnsafe()`: a throw inside a mineflayer
+  event handler is logged once and the last good inventory map is kept instead
+  of terminating the runtime.
+
 ### Verified
 
-`npm test` 813/813, `npm run lint` clean, `npm run validate` PASSED,
+`npm test` 816/816, `npm run lint` clean, `npm run validate` PASSED,
 `npm run deploy:check` and `npm run commands:audit` green with 50 commands and
 38 navigation pages. The live connection path was not exercised against
 `chungismp.swiftservers.org`; the loop is verified against the same adapter contract in

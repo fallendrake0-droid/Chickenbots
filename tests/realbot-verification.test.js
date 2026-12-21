@@ -53,6 +53,42 @@ function makeReal({ inventory = {}, blocks = {}, container = null } = {}) {
   return { real, fake, counts, blockMap };
 }
 
+test('inventory sync survives 1.21 component-map enchantments instead of killing the process', () => {
+  const { real, fake } = makeReal();
+  fake.inventory.items = () => ([
+    // 1.21.2+ sends enchantments as data components: an object map, not a list.
+    // Iterating it threw "object is not iterable" during the spawn inventory
+    // sync and took the process down.
+    { name: 'diamond_sword', count: 1, enchants: { 'minecraft:sharpness': 5, 'minecraft:unbreaking': 3 } },
+    // The NBT-era array shape stays supported.
+    { name: 'diamond_pickaxe', count: 1, enchants: [{ name: 'minecraft:efficiency', lvl: 4 }] },
+    // A hostile getter must cost metadata, never the count.
+    { name: 'stone', count: 12, get enchants() { throw new Error('unknown enchant encoding'); } }
+  ]);
+  assert.doesNotThrow(() => real._syncInventory());
+  assert.equal(real.countItem('diamond_sword'), 1);
+  assert.equal(real.countItem('diamond_pickaxe'), 1);
+  assert.equal(real.countItem('stone'), 12);
+  assert.deepEqual(real.itemMeta.diamond_sword.enchantments, { sharpness: 5, unbreaking: 3 });
+  assert.deepEqual(real.itemMeta.diamond_pickaxe.enchantments, { efficiency: 4 });
+  assert.deepEqual(real.itemMeta.stone.enchantments, {});
+});
+
+test('an inventory sync failure is reported once and never thrown into a mineflayer handler', () => {
+  const { real } = makeReal();
+  const warnings = [];
+  real.logger = { warn: (line) => warnings.push(line), info: () => {}, debug: () => {}, error: () => {} };
+  real._updateEquipmentFromBot = () => { throw new Error('boom'); };
+  assert.doesNotThrow(() => real._syncInventory());
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /inventory sync failed: boom/);
+  assert.doesNotThrow(() => real._syncInventory());
+  assert.equal(warnings.length, 1, 'the same failure warns once, not on every tick');
+  real._updateEquipmentFromBot = () => {};
+  assert.doesNotThrow(() => real._syncInventory());
+  assert.equal(real.countItem('stone'), 0, 'a later good sync still updates the map');
+});
+
 test('block cache uses one normalized key and never caches an unloaded block', () => {
   let reads = 0;
   const { real, fake } = makeReal();

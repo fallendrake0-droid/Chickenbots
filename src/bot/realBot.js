@@ -2575,6 +2575,40 @@ class RealBot extends BotAdapter {
   // ------------------------------------------------------------------
   // Inventory
   // ------------------------------------------------------------------
+  /**
+   * Item enchantments as `{ name: level }`.
+   *
+   * prismarine-item returns an array of `{ name, lvl }` for the NBT-era
+   * versions and a component map (`{ 'minecraft:sharpness': 2 }`) for 1.21+
+   * where enchantments are data components, not a list. The old code iterated
+   * the value directly, so the component map threw "object is not iterable"
+   * during the spawn inventory sync on 1.21.2 and took the process down with it.
+   */
+  _enchantMap(item) {
+    const raw = item ? item.enchants : null;
+    const out = {};
+    const put = (name, level) => {
+      const key = typeof name === 'string' ? name.replace(/^minecraft:/, '') : null;
+      if (!key) return;
+      const value = Number(level);
+      out[key] = Number.isFinite(value) && value > 0 ? value : (out[key] || 1);
+    };
+    if (Array.isArray(raw)) {
+      for (const entry of raw) {
+        if (!entry) continue;
+        const name = typeof entry.name === 'string' ? entry.name : entry.name && entry.name.name;
+        put(name, entry.lvl !== undefined ? entry.lvl : entry.level);
+      }
+      return out;
+    }
+    if (raw && typeof raw === 'object') {
+      for (const [name, value] of Object.entries(raw)) {
+        put(name, value && typeof value === 'object' ? (value.level !== undefined ? value.level : value.lvl) : value);
+      }
+    }
+    return out;
+  }
+
   _potionEffect(item) {
     if (!item || !/potion$/.test(String(item.name || ''))) return null;
     const nbt = item.nbt && (item.nbt.value || item.nbt);
@@ -2608,7 +2642,25 @@ class RealBot extends BotAdapter {
     return super.inventorySlots(capacity);
   }
 
+  /**
+   * Inventory sync runs inside mineflayer event handlers (spawn, window open,
+   * item updates) where a throw is uncaught and takes the whole process down.
+   * A version-specific item shape must never do that, so the snapshot is
+   * defensive: it warns once per distinct failure and keeps the last good map.
+   */
   _syncInventory() {
+    try {
+      this._syncInventoryUnsafe();
+    } catch (err) {
+      const message = (err && err.message) || String(err);
+      if (this.logger && typeof this.logger.warn === 'function' && this._inventorySyncWarning !== message) {
+        this._inventorySyncWarning = message;
+        this.logger.warn(`[${this.name}] inventory sync failed: ${message}`);
+      }
+    }
+  }
+
+  _syncInventoryUnsafe() {
     if (!this.bot || !this.bot.inventory) return;
     const counts = {};
     const meta = {};
@@ -2616,18 +2668,24 @@ class RealBot extends BotAdapter {
     const record = (item) => {
       if (!item || !item.name) return;
       let name = item.name;
-      const potion = this._potionEffect(item);
+      // Counts are the part other controllers depend on, so they are recorded
+      // even when a version-specific metadata read (potion/enchantment
+      // components) throws. Metadata is best effort, the count is not.
+      let potion = null;
+      let enchants = {};
+      try {
+        potion = this._potionEffect(item);
+        enchants = this._enchantMap(item);
+      } catch (_) {
+        potion = null;
+        enchants = {};
+      }
       if (potion) {
         const prefix = name.startsWith('splash_') ? 'splash_' : name.startsWith('lingering_') ? 'lingering_' : '';
         name = `${prefix}potion_of_${potion}`;
         this._itemAliases.set(name, item);
       }
       counts[name] = (counts[name] || 0) + (item.count || 1);
-      const enchants = {};
-      for (const entry of item.enchants || []) {
-        const effectName = typeof entry.name === 'string' ? entry.name : (entry.name && entry.name.name) || entry.name;
-        if (effectName) enchants[effectName] = entry.lvl || entry.level || 1;
-      }
       meta[name] = {
         durability: item.durabilityUsed !== undefined && item.maxDurability ? item.maxDurability - item.durabilityUsed : item.durability,
         maxDurability: item.maxDurability || undefined,
@@ -2635,7 +2693,8 @@ class RealBot extends BotAdapter {
       };
       if (potion) meta[name].effect = potion;
     };
-    for (const item of this.bot.inventory.items()) record(item);
+    const held = typeof this.bot.inventory.items === 'function' ? this.bot.inventory.items() : [];
+    for (const item of Array.isArray(held) ? held : []) record(item);
     // `inventory.items()` covers the main inventory and hotbar only. Armour
     // slots (5-8) and the offhand (45) are part of what the bot actually owns,
     // so include them or the controller would think equipped gear disappeared.

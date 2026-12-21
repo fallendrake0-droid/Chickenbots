@@ -86,9 +86,33 @@ is still supported for a multi-bot deployment by passing an explicit
 `botNames` list; command targets resolve an exact roster name first and then a
 case-insensitive match, so `trade on bobthechicken` reaches `Bobthechicken`.
 
+## Fixed after the first live join
+
+The first live connection to `chungismp.swiftservers.org` (protocol 775, 1.21.2+)
+crashed the process immediately after spawn:
+
+```
+TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+    at record (src/bot/realBot.js:2627) -> RealBot._syncInventory ->
+    mineflayer health plugin 'spawn' handler
+```
+
+Modern versions send enchantments as **data components**, i.e. an object map
+(`{ 'minecraft:sharpness': 2 }`), while the code iterated the NBT-era list of
+`{ name, lvl }`. Two changes:
+
+- `_enchantMap()` accepts both shapes (and the `minecraft:` namespace), and
+  counts are recorded before any optional metadata is read, so an unknown item
+  shape can only cost metadata, never the count.
+- `_syncInventory()` is a guarded wrapper over `_syncInventoryUnsafe()`: a throw
+  inside a mineflayer event handler is logged once and the last good inventory
+  map is kept, instead of shutting the runtime down.
+
+Both are covered by regression tests in `tests/realbot-verification.test.js`.
+
 ## Verified
 
-`npm test` 813/813 · `npm run lint` clean · `npm run validate` PASSED ·
+`npm test` 816/816 · `npm run lint` clean · `npm run validate` PASSED ·
 `npm run deploy:check` green · `npm run commands:audit` 0 failures over 50
 commands and 38 dashboard pages.
 
