@@ -161,11 +161,12 @@ const config = {
     // installed mineflayer/minecraft-protocol pair supports. 'auto' pings the
     // server and negotiates, which is the safe default.
     auth: env('MC_AUTH', 'offline'),
-    // Cosmetic join command, OPT-IN. The server already gives the bot its own
-    // skin, so nothing is sent unless MC_SKIN_ON_JOIN=true is set deliberately.
-    // When enabled, the command is sent after spawn+authentication, never
-    // before the session is actually ready.
-    skinOnJoin: envBool('MC_SKIN_ON_JOIN', false),
+    // RETIRED. The server already gives the bot its own skin, so the join
+    // command is never sent. The key stays for compatibility with code and
+    // diagnostics that read it; MC_SKIN_ON_JOIN is reported as ignored by
+    // validateConfig instead of being obeyed (a stale .env must not make the
+    // bot announce itself in chat on every reconnect).
+    skinOnJoin: false,
     skinCommand: env('MC_SKIN_COMMAND', '/skin uH3WR2v0ti0uTHJ'),
     skinDelayMs: envInt('MC_SKIN_DELAY_MS', 1500),
     // Each connection stage has its own budget. A single 45s timeout could not
@@ -802,6 +803,9 @@ function validateConfig(candidate = config, { requireCredentials = false, simula
   // default `none` keeps the live server's "no /login command" behaviour.
   if ((server.loginPassword || server.registerPassword) && (!server.authProfile || server.authProfile === 'none')) {
     warn('server.loginPassword', 'credentials are present but MC_AUTH_PROFILE=none; no /login or /register command will be sent. If this server requires plugin authentication, set MC_AUTH_PROFILE=authme, simpleauth, generic or manual (per-bot passwords belong in MC_CREDENTIALS_FILE).');
+  }
+  if (envBool('MC_SKIN_ON_JOIN', false)) {
+    warn('server.skinOnJoin', 'ignored: the join skin command is retired because the server already applies the bot skin. Remove MC_SKIN_ON_JOIN from .env; nothing is typed on join.');
   }
   if (requireCredentials && simulate) {
     warn('server.loginPassword', 'ignored: plugin authentication is off in simulation');

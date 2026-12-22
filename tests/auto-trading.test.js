@@ -280,6 +280,23 @@ test('trade scan reports what each bot can see and touches nothing', async () =>
   }
 });
 
+test('a deposit that reports success without moving an item is not banked', async () => {
+  const { bot, actions } = fixture({ withVillager: false, withChest: true });
+  bot.addItem('emerald', 2);
+  // An adapter that lies: it claims a full deposit and leaves the inventory
+  // untouched. Nothing may be added to the cycle's totals.
+  const liar = { deposit: async () => ({ ok: true, count: 2 }) };
+  const auto = new AutoTrader({ bot, inventory: liar });
+  const cycle = { steps: [], emeraldsDeposited: 0, chest: null };
+  const result = await auto._deposit(cycle);
+  assert.equal(result.ok, false, JSON.stringify(result));
+  assert.equal(result.code, 'DEPOSIT_UNVERIFIED', JSON.stringify(result));
+  assert.match(result.error, /no emerald left the inventory/);
+  assert.equal(cycle.emeraldsDeposited, 0);
+  assert.equal(cycle.chest, null);
+  assert.equal(bot.countItem('emerald'), 2, 'the emeralds are still in the inventory');
+});
+
 test('an unsupported adapter reports TRADE_UNSUPPORTED instead of pretending', async () => {
   const { bot, world } = fixture();
   const villager = world.entities.find((entity) => entity.id === 91);

@@ -77,9 +77,29 @@ off by default and is armed with `trade on`.
   `MC_TRADE_SEARCH_RADIUS` (64) is new.
 - **Auto Trading page.** New "Villagers seen" column (seen villagers / seen
   entities, nearest villager distance) and a `Scan` button per bot.
-- **The join skin is opt-in.** `MC_SKIN_ON_JOIN` now defaults to `false`: the
-  server already gives the bot its own skin, so nothing is typed on join unless
-  the operator asks for it.
+- **The join skin is retired.** Nothing is typed on join: the server already
+  gives the bot its own skin. A stale `MC_SKIN_ON_JOIN=true` is reported as an
+  ignored config warning instead of being obeyed.
+
+### Fixed (the first live trade)
+
+- **A successful trade is no longer called unverified.** `RealBot` read its
+  inventory immediately after `window.trade()` resolved, but the trade response
+  and the slot updates that carry the emeralds are different packets — so a
+  villager that accepted 16 trades looked like it had paid nothing
+  (`TRADE_UNVERIFIED`). The adapter now re-reads the counts and waits (bounded,
+  700 ms) for the inventory to change; the controller also polls briefly before
+  failing a trade, so the same lag cannot produce a false failure.
+- **Deposits count the inventory, not the request.** Emeralds are only counted
+  as banked when the inventory drop proves they left; a chest that answers
+  without moving an item is reported as `DEPOSIT_UNVERIFIED` and the emeralds
+  stay with the bot.
+- **`TRADE_EXHAUSTED`** separates "this fisherman has used all of its string
+  trades" (it restocks over time) from "this villager does not buy string".
+- `tests/auto-trading-live-path.test.js` runs the whole pass through the live
+  adapter — `RealBot.openVillager()` → trade → inventory re-read →
+  `RealBot.openContainer()` → measured deposit — against a fake client, so the
+  packet ordering that caused the live failure stays covered.
 
 ### Fixed
 
@@ -106,7 +126,7 @@ off by default and is armed with `trade on`.
 
 ### Verified
 
-`npm test` 826/826, `npm run lint` clean, `npm run validate` PASSED,
+`npm test` 830/830, `npm run lint` clean, `npm run validate` PASSED,
 `npm run deploy:check` and `npm run commands:audit` green with 50 commands and
 38 navigation pages. The live connection path was not exercised against
 `chungismp.swiftservers.org`; the loop is verified against the same adapter contract in

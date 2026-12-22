@@ -468,16 +468,21 @@ class AutoTrader {
     return null;
   }
 
-  /** The trade that buys our string and pays our currency. */
-  _matchingTrade(trades) {
+  /** Every trade that buys our string and pays our currency, usable or not. */
+  _matchingTrades(trades) {
     const rows = Array.isArray(trades) ? trades : [];
-    return rows.find((trade) => {
-      if (!trade || trade.disabled) return false;
+    return rows.filter((trade) => {
+      if (!trade) return false;
       const input = trade.input || (Array.isArray(trade.inputs) ? trade.inputs[0] : null);
       const output = trade.output || (Array.isArray(trade.outputs) ? trade.outputs[0] : null);
       if (!input || !output) return false;
       return String(input.name) === this.stringItem && String(output.name) === this.currencyItem;
-    }) || null;
+    });
+  }
+
+  /** The first usable trade that buys our string and pays our currency. */
+  _matchingTrade(trades) {
+    return this._matchingTrades(trades).find((trade) => !trade.disabled) || null;
   }
 
   async _trade(cycle) {
@@ -491,6 +496,7 @@ class AutoTrader {
       };
     }
     let lastError = null;
+    let lastCode = null;
     for (const villager of candidates.slice(0, 6)) {
       if (this.stopRequested) break;
       const label = villager.profession || villager.name || `entity ${villager.id}`;
@@ -512,6 +518,17 @@ class AutoTrader {
       try {
         const trade = this._matchingTrade(window.trades);
         if (!trade) {
+          const matches = this._matchingTrades(window.trades);
+          if (matches.length) {
+            // A villager restocks over time; an exhausted trade is not a
+            // "wrong villager", and saying so would send the operator looking
+            // for another fisherman that does not exist.
+            lastCode = 'TRADE_EXHAUSTED';
+            const used = matches.map((row) => `${Number(row.uses) || 0}/${Number(row.maxUses) || 0}`).join(', ');
+            lastError = `${label} is out of ${this.stringItem}→${this.currencyItem} trades (used ${used}); villagers restock over time`;
+            this._step(cycle, 'trade-exhausted', lastError);
+            continue;
+          }
           lastError = `${label} does not buy ${this.stringItem} for ${this.currencyItem}`;
           this._step(cycle, 'no-trade', lastError);
           continue;
@@ -545,8 +562,16 @@ class AutoTrader {
           this._step(cycle, 'trade-failed', lastError);
           continue;
         }
-        // Verify the world, not the request.
-        const gained = Math.max(0, this.emeralds() - beforeCurrency);
+        // Verify the world, not the request. The trade response and the
+        // slot updates carrying the emeralds are different packets, so the
+        // inventory can still read pre-trade for a moment after a trade the
+        // server accepted. Poll briefly before calling it a lie.
+        let gained = 0;
+        for (let attempt = 0; attempt < 10; attempt++) {
+          gained = Math.max(0, this.emeralds() - beforeCurrency);
+          if (gained >= 1) break;
+          await this.sleep(60);
+        }
         const spent = Math.max(0, beforeStrings - this.strings());
         // Count the trades the inventory proves: string actually spent, and
         // never more than the emeralds that arrived.
@@ -564,6 +589,7 @@ class AutoTrader {
           return {
             ok: false, code: 'TRADE_UNVERIFIED',
             error: `the villager accepted ${count} trade(s) but no ${this.currencyItem} reached the inventory`
+              + (spent > 0 ? ` (${spent} ${this.stringItem} was taken)` : '')
           };
         }
         return { ok: true };
@@ -572,7 +598,7 @@ class AutoTrader {
       }
     }
     return {
-      ok: false, code: 'NO_TRADE',
+      ok: false, code: lastCode || 'NO_TRADE',
       error: lastError || `no villager within ${this.villagerRadius} blocks buys ${this.stringItem} for ${this.currencyItem}`
     };
   }
@@ -602,24 +628,40 @@ class AutoTrader {
       };
     }
     let lastError = null;
+    let lastCode = null;
     for (const chest of chests.slice(0, 3)) {
       if (this.stopRequested) break;
       if (!this.inventory || typeof this.inventory.deposit !== 'function') {
         return { ok: false, code: 'DEPOSIT_UNSUPPORTED', error: 'no inventory manager is attached' };
       }
+      const before = this.emeralds();
       const result = await this.inventory.deposit(this.currencyItem, held, chest.position);
       if (!result || result.ok === false) {
         lastError = (result && result.error) || 'deposit rejected';
         this._step(cycle, 'deposit-failed', lastError);
         continue;
       }
-      const deposited = Number(result.count) || Math.max(0, held - this.emeralds());
-      cycle.emeraldsDeposited += deposited;
+      // The inventory drop is the evidence, not the reported count. A window
+      // that answers "deposited 1" without moving an item must not be banked.
+      const gone = Math.max(0, before - this.emeralds());
+      if (gone < 1) {
+        lastCode = 'DEPOSIT_UNVERIFIED';
+        lastError = `the chest at ${chest.position.x},${chest.position.y},${chest.position.z} accepted the deposit but no ${this.currencyItem} left the inventory`;
+        this._step(cycle, 'deposit-unverified', lastError);
+        continue;
+      }
+      const leftover = Math.max(0, this.emeralds());
+      cycle.emeraldsDeposited += gone;
       cycle.chest = { ...chest.position };
-      this._step(cycle, 'deposited', { count: deposited, chest: cycle.chest });
-      return { ok: true, count: deposited, chest: cycle.chest };
+      this._step(cycle, 'deposited', { count: gone, chest: cycle.chest, leftover });
+      if (leftover > 0) {
+        // A full chest takes what it can; the rest is banked at the start of
+        // the next pass (or by the next chest in this loop).
+        this._step(cycle, 'deposit-partial', leftover);
+      }
+      return { ok: true, count: gone, chest: cycle.chest, leftover };
     }
-    return { ok: false, code: 'DEPOSIT_FAILED', error: lastError || 'no deposit succeeded' };
+    return { ok: false, code: lastCode || 'DEPOSIT_FAILED', error: lastError || 'no deposit succeeded' };
   }
 }
 

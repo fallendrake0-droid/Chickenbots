@@ -686,10 +686,11 @@ class RealBot extends BotAdapter {
       spawned: this.spawned,
       authenticated: this.authenticated,
       joinSkin: {
-        enabled: Boolean(config.server.skinOnJoin && config.server.skinCommand),
-        command: config.server.skinCommand || null,
-        sent: this._joinSkinSent,
-        at: this._joinSkinAt,
+        enabled: false,
+        retired: true,
+        command: null,
+        sent: false,
+        at: null,
         result: this._joinSkinResult
       },
       ready: this.ready,
@@ -1128,31 +1129,15 @@ class RealBot extends BotAdapter {
     this._joinSkinSent = false;
     this._joinSkinAt = null;
     this._joinSkinResult = null;
-    if (!config.server.skinOnJoin || !config.server.skinCommand) return { ok: true, skipped: 'disabled' };
-    const delay = Math.max(0, Math.min(15000, Number(config.server.skinDelayMs) || 0));
-    this._joinSkinTimer = setTimeout(() => {
-      this._joinSkinTimer = null;
-      this._sendJoinSkin().catch((err) => {
-        this._joinSkinResult = { ok: false, error: err.message };
-        this.logger.warn(`[${this.name}] join skin failed: ${err.message}`);
-      });
-    }, delay);
-    if (this._joinSkinTimer.unref) this._joinSkinTimer.unref();
-    return { ok: true, scheduled: true, delayMs: delay };
+    // RETIRED. The server gives the bot its own skin, and typing /skin on join
+    // announced the bot in chat after every reconnect. Nothing is scheduled and
+    // no configuration can turn it back on; the method stays so diagnostics and
+    // callers keep a stable shape.
+    return { ok: true, skipped: 'retired' };
   }
 
   async _sendJoinSkin() {
-    const command = String(config.server.skinCommand || '').trim();
-    if (!config.server.skinOnJoin || !command) return { ok: true, skipped: 'disabled' };
-    if (this._joinSkinSent) return { ok: true, already: true, command, sentAt: this._joinSkinAt };
-    if (!this.ready) return { ok: false, code: 'NOT_READY', error: 'bot is not ready for the join skin command' };
-    const sent = await this.say(command);
-    this._joinSkinSent = Boolean(sent && sent.ok !== false);
-    this._joinSkinAt = this.now();
-    this._joinSkinResult = { ok: this._joinSkinSent, command, at: this._joinSkinAt, error: sent && sent.error };
-    if (this._joinSkinSent) this.logger.info(`[${this.name}] applied join skin with ${command}`);
-    else this.logger.warn(`[${this.name}] join skin command was not sent: ${(sent && sent.error) || 'unknown error'}`);
-    return this._joinSkinResult;
+    return { ok: true, skipped: 'retired' };
   }
 
   /**
@@ -2711,6 +2696,34 @@ class RealBot extends BotAdapter {
 
   refreshInventory() { this._syncInventory(); return { ok: true, items: Object.keys(this.inventory).length }; }
 
+  /**
+   * A cheap fingerprint of the inventory counts. World changes arrive as
+   * packets that trail the call that caused them (a trade response lands before
+   * the slot updates that carry the emeralds), so "did anything change yet" is
+   * the only safe question to ask immediately after an action.
+   */
+  _inventorySignature() {
+    try { this._syncInventory(); } catch (_) { /* keep the previous snapshot */ }
+    return Object.entries(this.inventory || {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, count]) => `${name}:${count}`)
+      .join('|');
+  }
+
+  /** Wait (bounded) until the inventory differs from `signature`. */
+  async _awaitInventorySettle(signature = null, timeoutMs = 700) {
+    const start = Date.now();
+    let current = this._inventorySignature();
+    while (Date.now() - start < timeoutMs) {
+      if (signature === null || current !== signature) {
+        return { changed: true, waitedMs: Date.now() - start, signature: current };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      current = this._inventorySignature();
+    }
+    return { changed: false, waitedMs: Date.now() - start, signature: current };
+  }
+
   getOffhand() {
     if (!this.bot || !this.bot.inventory) return null;
     const slot = this.bot.inventory.slots && this.bot.inventory.slots[45];
@@ -3658,9 +3671,15 @@ class RealBot extends BotAdapter {
       },
       trades,
       trade: async (index, count = 1) => {
+        // Read the counts before the click: the emeralds arrive in a separate
+        // set_slot packet, so a caller that measured immediately saw the
+        // pre-trade inventory and reported a successful trade as unverified.
+        // `this` is the RealBot: an arrow function keeps openVillager\'s scope.
+        const before = this._inventorySignature();
         try {
           await window.trade(index, count);
-          return { ok: true, count };
+          const settled = await this._awaitInventorySettle(before, 700);
+          return { ok: true, count, settled };
         } catch (err) {
           return { ok: false, error: err && err.message ? err.message : String(err) };
         }
@@ -4381,11 +4400,11 @@ class RealBot extends BotAdapter {
       lastSessionEndedAt: this.lastSessionEndedAt,
       lastDisconnect: this.lastDisconnect,
       joinSkin: {
-        enabled: Boolean(config.server.skinOnJoin && config.server.skinCommand),
-        command: config.server.skinCommand || null,
-        delayMs: config.server.skinDelayMs || 0,
-        sent: this._joinSkinSent,
-        at: this._joinSkinAt,
+        enabled: false,
+        retired: true,
+        command: null,
+        sent: false,
+        at: null,
         result: this._joinSkinResult
       },
       connection: this._connectionSnapshot(),

@@ -580,7 +580,7 @@ All values can be set in `.env` or the environment. Defaults matter and are pres
 | `MC_SPAWN_TIMEOUT_MS` | `45000` | spawn stage timeout |
 | `MC_KEEPALIVE_MS` | `60000` | client-side no-packet watchdog passed to Mineflayer. The library still sends the reply itself; the reconnect supervisor owns recovery |
 | `MC_STALE_AFTER_MS` | `45000` | a spawned bot with no inbound packet this long is reported as `No packets`; it stays **online** in the current snapshot but the supervisor force-closes and reconnects the zombie socket |
-| `MC_SKIN_ON_JOIN` / `MC_SKIN_COMMAND` / `MC_SKIN_DELAY_MS` | `true` / `/skin uH3WR2v0ti0uTHJ` / `1500` | send one cosmetic skin command per ready session, after spawn and password auth. Non-fatal; shown on bot profiles and Connections |
+| `MC_SKIN_ON_JOIN` / `MC_SKIN_COMMAND` / `MC_SKIN_DELAY_MS` | `false` / `/skin uH3WR2v0ti0uTHJ` / `1500` | **retired**: nothing is typed on join because the server already applies the bot skin. A stale `MC_SKIN_ON_JOIN=true` is reported as an ignored config warning |
 | `MC_REJOIN_DELAY_MS` | `5000` | hold-down before the first rejoin after a real session ends; the reconnect supervisor and throttle queue still apply |
 | `MC_SIMULATE` | `false` | run the deterministic simulator |
 | `DASHBOARD_PORT` | `3000` | dashboard port |

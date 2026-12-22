@@ -135,12 +135,31 @@ before it types, and the failure names what the bot can actually see:
 - `MC_TRADE_VILLAGER_RADIUS` defaults to 32 (was 24); `MC_TRADE_SEARCH_RADIUS`
   (64) is the wider diagnostic scan.
 - The Auto Trading page gained a **Villagers seen** column and a **Scan** button.
-- `MC_SKIN_ON_JOIN` now defaults to **false** — no `/skin` on join. The server
-  already skins the bot; set `MC_SKIN_ON_JOIN=true` to restore the old behaviour.
+- `MC_SKIN_ON_JOIN` is **retired** — nothing is typed on join. The server
+  already skins the bot; a stale `MC_SKIN_ON_JOIN=true` is logged as ignored.
+
+### The first live trade
+
+The next live pass found the villager and reported
+`TRADE_UNVERIFIED — the villager accepted 16 trade(s) but no emerald reached the
+inventory`. The trade table, the villager and the click were all fine: the bot
+read its inventory before the slot updates that carry the emeralds arrived.
+
+- `RealBot.openVillager()` now waits (bounded, 700 ms) for the inventory to
+  change after a trade, and the controller polls briefly for the emerald before
+  calling a trade unverified.
+- Emeralds are counted as banked only when the inventory drop proves they left
+  the bot. A container that answers without moving items is `DEPOSIT_UNVERIFIED`
+  and the emeralds stay in the inventory for the next pass.
+- `TRADE_EXHAUSTED` means the fisherman has used all of its string trades and
+  will restock; `NO_TRADE` still means it does not buy string at all.
+- `tests/auto-trading-live-path.test.js` drives the whole pass through the live
+  adapter (`openVillager` → trade → `openContainer` → measured deposit) with a
+  fake client, including the delayed-packet case and a chest that keeps nothing.
 
 ## Verified
 
-`npm test` 826/826 · `npm run lint` clean · `npm run validate` PASSED ·
+`npm test` 830/830 · `npm run lint` clean · `npm run validate` PASSED ·
 `npm run deploy:check` green · `npm run commands:audit` 0 failures over 50
 commands and 38 dashboard pages.
 
