@@ -90,7 +90,8 @@ test('one pass types /strings, sells to the nearest fisherman and banks the emer
   assert.equal(bot.countItem('emerald'), 0, 'the emeralds left the inventory');
 
   const steps = result.steps.map((step) => step.name);
-  assert.deepEqual(steps.slice(0, 2), ['command', 'strings']);
+  // The pass looks before it types: a scan first, then the command.
+  assert.deepEqual(steps.slice(0, 3), ['villagers', 'command', 'strings']);
   assert.ok(steps.includes('traded'));
   assert.ok(steps.includes('deposited'));
   // One /strings grant is smaller than a fisherman price, so the pass asks again.
@@ -137,18 +138,51 @@ test('the loop waits the full interval before the next pass and stops when disar
   assert.equal((await auto.runCycle()).skipped, 'disabled', 'a disarmed trader never trades');
 });
 
-test('a pass with no fisherman fails loudly and still schedules the next attempt', async () => {
+test('a pass that can see nothing reports NO_ENTITIES without typing the command', async () => {
   const { bot, actions } = fixture({ withVillager: false });
   const c = clock();
   const auto = trader(bot, actions, c);
   auto.setEnabled(true);
   const result = await auto.runCycle();
   assert.equal(result.ok, false);
-  assert.equal(result.code, 'NO_FISHERMAN');
-  assert.match(result.error, /no villager/);
+  assert.equal(result.code, 'NO_ENTITIES');
+  assert.match(result.error, /sees no entities within 64 blocks/);
+  assert.equal(result.stringsRequested, 0, 'nothing to trade with: the command is not typed');
+  assert.equal(bot.countItem('string'), 0);
   assert.equal(result.nextRunAt, result.at + result.durationMs + 65000);
   assert.equal(auto.status().stats.failed, 1);
-  assert.equal(auto.status().lastCode, 'NO_FISHERMAN');
+  assert.equal(auto.status().lastCode, 'NO_ENTITIES');
+});
+
+test('entities that are not villagers report NO_VILLAGERS and name what was seen', async () => {
+  const { world, bot, actions } = fixture({ withVillager: false });
+  world.entities.push({ id: 12, kind: 'cow', name: 'cow', type: 'cow', position: { x: 4, y: 64, z: 0 } });
+  const c = clock();
+  const auto = trader(bot, actions, c);
+  auto.setEnabled(true);
+  const result = await auto.runCycle();
+  assert.equal(result.code, 'NO_VILLAGERS');
+  assert.match(result.error, /sees 1 entities within 64 blocks/);
+  assert.match(result.error, /1x cow/);
+  assert.equal(result.stringsRequested, 0);
+});
+
+test('a villager outside the trade radius is reported with its distance', async () => {
+  // Search radius is 64, trade radius 32: this is a "walk closer or raise the
+  // radius" problem, not a "there is no villager" problem.
+  const { world, bot, actions } = fixture({ withVillager: false });
+  world.entities.push(fisherman({ position: { x: 40, y: 64, z: 0 } }));
+  const c = clock();
+  const auto = trader(bot, actions, c);
+  auto.setEnabled(true);
+  const result = await auto.runCycle();
+  assert.equal(result.code, 'NO_FISHERMAN');
+  assert.match(result.error, /nearest villager is 40 blocks away/);
+  assert.match(result.error, /32-block trade radius/);
+  assert.equal(result.scan.villagers, 1);
+  assert.equal(result.scan.nearestVillager.distance, 40);
+  assert.equal(result.stringsRequested, 0);
+  assert.equal(auto.status().scan.villagers, 1, 'the status keeps the last scan for the dashboard');
 });
 
 test('a pass with no chest keeps the emeralds and reports NO_CHEST', async () => {
@@ -163,6 +197,23 @@ test('a pass with no chest keeps the emeralds and reports NO_CHEST', async () =>
   assert.equal(result.emeraldsEarned, 1);
   assert.equal(result.emeraldsDeposited, 0);
   assert.equal(bot.countItem('emerald'), 1, 'unbanked emeralds stay in the inventory');
+});
+
+test('scan lists what the client can see, with namespaces and both villager kinds', async () => {
+  const { world, bot, actions } = fixture({ withVillager: false });
+  // 1.21+ names can arrive namespaced; the trader must normalise them.
+  world.entities.push({ id: 5, kind: 'mob', name: 'minecraft:villager', type: 'minecraft:villager', position: { x: 6, y: 64, z: 0 } });
+  world.entities.push({ id: 6, kind: 'Passive mobs', type: 'mob', name: 'wandering_trader', position: { x: 9, y: 64, z: 0 } });
+  world.entities.push({ id: 7, kind: 'mob', name: 'zombie', type: 'mob', hostile: true, position: { x: 2, y: 64, z: 0 } });
+  const c = clock();
+  const auto = trader(bot, actions, c);
+  const scan = auto.scan(32);
+  assert.equal(scan.entities, 3);
+  const names = scan.villagers.map((row) => row.name).sort();
+  assert.deepEqual(names, ['minecraft:villager', 'wandering_trader']);
+  assert.equal(scan.nearest.name, 'minecraft:villager');
+  assert.equal(Math.round(scan.nearest.distance), 6);
+  assert.equal(scan.villagers.every((row) => row.villager === true), true);
 });
 
 test('the trade command arms, reports and disarms the fleet', async () => {
@@ -204,6 +255,28 @@ test('the trade command arms, reports and disarms the fleet', async () => {
     assert.equal(typeof unknown.result.code, 'string');
   } finally {
     await runtime.shutdown('auto trading command test');
+  }
+});
+
+test('trade scan reports what each bot can see and touches nothing', async () => {
+  const { createRuntime } = require('./support/fleet');
+  const runtime = await createRuntime({ simulate: true, connect: false, dashboard: false });
+  try {
+    await runtime.init();
+    const scan = await runtime.commands.execute('trade scan', { source: 'cli' });
+    assert.equal(scan.ok, true, JSON.stringify(scan.result));
+    assert.equal(scan.result.action, 'scan');
+    assert.equal(scan.result.results.length, runtime.bots.size);
+    const row = scan.result.results[0];
+    assert.equal(row.radius, config.trading.searchRadius);
+    assert.equal(row.tradeRadius, config.trading.villagerRadius);
+    assert.equal(typeof row.entities, 'number');
+    assert.ok(Array.isArray(row.villagers));
+    // Read-only: no string was requested and no window was opened.
+    assert.equal(runtime.actions.get('Bobthechicken').trading.strings(), 0);
+    assert.equal(runtime.actions.get('Bobthechicken').trading.enabled, false);
+  } finally {
+    await runtime.shutdown('trade scan test');
   }
 });
 

@@ -355,7 +355,7 @@ follow <player|bot> [distance 2-16] | follow stop
 players [list [category]|near [radius]|info <player>|history <player>|events|refresh|follow <player> [bot|all] [distance]|unfollow [player] [bot|all]|guard <player> [bot|all] [radius]|escort <player> [bot|all]|observe <player> [bot|all]|boat [status|on|off] [bot|all]|unwatch [player] [bot|all]|come <player> [bot|all]|stop [bot|all]|give <player> <item> [count] [bot|all]|drop <player> [loot|item] [count] [bot|all]|message <player> <text>|greet <player>|note <player> <text>|tag <player> <tag>|untag <player> <tag>|forget <player>|pvp [status|on|off]|mode <EXPLICIT|ARENA|DEFENSIVE>|target [add|remove|list] [player]|protect|trust|unprotect|untrust <player>|arena [list|on [radius] [name]|add <name> <x1 y1 z1 x2 y2 z2>|remove <name>|clear]]
 gear [status|optimise|durability|progression|layout] [bot]         totem [status|reserve [n]|refill]
 food [status] [bot]            potions [status] [bot]        guard x y z [bot] | guard stop
-trade [status|on|off|run] [bot|all]
+trade [status|on|off|run|scan] [bot|all]
 duel <player> confirm          arena on [radius] | arena off
 auto <armour|weapon|totem|food|potions|shield|heal> [on|off] [bot|all]
 team combat [status|on|off|defend|retreat|regroup|rescue|heal|attack <player>]
@@ -428,18 +428,36 @@ One bot, one loop, no manual input:
 trade on
   → /strings                       ask the server for string (MC_TRADE_COMMAND)
   → string in the inventory        verified, not assumed (MC_TRADE_STRING_WAIT_MS)
-  → nearest fisherman villager     a trade that buys string for emeralds, ≤ 24 blocks
+  → looks first                    a villager within 32 blocks, or no command is typed
+  → nearest fisherman villager     a trade that buys string for emeralds, ≤ 32 blocks
   → trade string → emeralds        the emerald count must rise, or the pass fails
   → nearest chest ≤ 16 blocks      deposit verified by the chest contents
   → wait 65 s (MC_TRADE_INTERVAL_MS), repeat until `trade off`
 ```
 
+A pass **looks before it types**: if no villager is within `MC_TRADE_VILLAGER_RADIUS`
+(32) blocks, the command is not sent at all, so string never piles up with nothing
+to spend it on. The failure says what the bot actually saw, using a wider
+`MC_TRADE_SEARCH_RADIUS` (64) scan:
+
+| code | meaning |
+| --- | --- |
+| `NO_ENTITIES` | the bot tracks nothing around it — entity tracking or chunk view is off |
+| `NO_VILLAGERS` | entities are tracked, but none is a villager (the error lists what it saw) |
+| `NO_FISHERMAN` | a villager exists, but the nearest is outside the trade radius (the error gives the distance) |
+| `NO_TRADE` | villagers are in reach, but none buys string for emeralds |
+| `TRADE_UNVERIFIED` | the villager accepted the trade but no emerald reached the inventory |
+
+`trade scan [bot|all]` prints the same observation without moving, typing or opening
+a window: entity count, villager count, and the nearest villager's distance. It is
+the first thing to run when a pass says `NO_FISHERMAN`.
+
 A fisherman usually asks for more string than one `/strings` grant delivers, so a
 pass repeats the command up to `MC_TRADE_MAX_STRING_COMMANDS` (4) times before it
 reports a shortfall. Nothing is counted until the world agrees, and a failed pass
-still waits the full interval and publishes a code (`NO_FISHERMAN`, `NO_TRADE`,
-`TRADE_UNVERIFIED`, `NO_CHEST`, `DEPOSIT_FAILED`, `STRINGS_NOT_DELIVERED`,
-`COMMAND_FAILED`, `BOT_NOT_READY`, `TRADE_STOPPED`, `TRADE_ERROR`, `TRADE_BUSY`).
+still waits the full interval and publishes its code (`STRINGS_NOT_DELIVERED`,
+`NO_CHEST`, `DEPOSIT_FAILED`, `COMMAND_FAILED`, `BOT_NOT_READY`, `TRADE_STOPPED`,
+`TRADE_ERROR`, `TRADE_BUSY`, `TRADE_UNSUPPORTED`).
 
 Trading is **off by default**; the operator arms it:
 
@@ -448,6 +466,7 @@ trade status [bot|all]            armed state, counts, verified trades, next pas
 trade on [bot|all]                arm; the first pass starts immediately
 trade off [bot|all]               disarm; a pass in flight stops at its next checkpoint
 trade run [bot|all]               one pass now, without arming the loop
+trade scan [bot|all]              what the bot can see: entities, villagers, nearest distance
 ```
 
 The watchdog (`cancelCurrent`) disarms trading with the other controllers, so a

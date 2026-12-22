@@ -58,13 +58,15 @@ export const autoTradingPage = {
       .filter((value) => value !== null)
       .sort((a, b) => a - b)[0];
     const sample = list[0] || null;
+    const villagerRadius = sum(list, (row) => row.villagerRadius || 0) ? Math.max(...list.map((row) => row.villagerRadius || 0)) : 32;
+    const chestRadius = sum(list, (row) => row.chestRadius || 0) ? Math.max(...list.map((row) => row.chestRadius || 0)) : 16;
     const command = (sample && sample.command) || '/strings';
     const interval = Math.round(((sample && sample.intervalMs) || 65000) / 1000);
     return `
       <div class="page">
         ${pageHeader({
           eyebrow: 'Automation', title: 'Auto Trading',
-          description: `One loop, one bot: type ${esc(command)} for string, sell it to the nearest fisherman villager for emeralds, bank the emeralds in the nearest chest, then wait ${interval} seconds and start again. A pass only counts what the inventory and the chest actually confirm.`,
+          description: `One loop, one bot: type ${esc(command)} for string, sell it to the nearest fisherman villager within ${num(villagerRadius)} blocks for emeralds, bank them in the nearest chest within ${num(chestRadius)} blocks, then wait ${interval} seconds and start again. A pass only counts what the inventory and the chest actually confirm, and it looks before it types.`,
           actions: `<button class="button button--primary" type="button" data-command="trade on">${icon('play')} Arm all</button><button class="button" type="button" data-command="trade run">${icon('refresh')} Run one pass</button><button class="button button--danger-ghost" type="button" data-command="trade off" data-danger="true" data-confirm-title="Disarm auto trading" data-confirm-message="Stop the auto trading loop on every bot?">${icon('stop')} Disarm all</button>`
         })}
         <div class="grid grid--stats">
@@ -79,10 +81,11 @@ export const autoTradingPage = {
           <div class="card-header"><div class="card-title">${icon('boxes')} The loop</div><span class="tiny muted">${interval}s per pass</span></div>
           <div class="card-body">
             <ol class="tiny muted" style="margin:0;padding-left:18px;display:grid;gap:6px">
+              <li>The bot looks first: no villager within ${num(villagerRadius)} blocks means it does not type the command at all, and the row says what it saw instead.</li>
               <li>Type <span class="mono">${esc(command)}</span> and wait for the ${esc((sample && sample.stringItem) || 'string')} to reach the inventory.</li>
               <li>Walk to the nearest villager whose trades buy ${esc((sample && sample.stringItem) || 'string')} for ${esc((sample && sample.currencyItem) || 'emerald')}.</li>
               <li>Trade, then verify the ${esc((sample && sample.currencyItem) || 'emerald')} count rose before counting it.</li>
-              <li>Deposit the ${esc((sample && sample.currencyItem) || 'emerald')} in the nearest chest.</li>
+              <li>Deposit the ${esc((sample && sample.currencyItem) || 'emerald')} in the nearest chest within ${num(chestRadius)} blocks.</li>
               <li>Wait ${interval} seconds, then start again. A failed pass also waits ${interval} seconds and reports why.</li>
             </ol>
           </div>
@@ -90,7 +93,7 @@ export const autoTradingPage = {
         <section class="card">
           <div class="card-header"><div class="card-title">${icon('refresh')} Per-bot status</div><span class="tiny muted">${list.length} bot${list.length === 1 ? '' : 's'}</span></div>
           <div class="table-wrap"><table class="table">
-            <thead><tr><th>Bot</th><th>State</th><th>String</th><th>Emeralds</th><th>Last pass</th><th>Trades</th><th>Banked</th><th>Next pass</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Bot</th><th>State</th><th>Villagers seen</th><th>String</th><th>Emeralds</th><th>Last pass</th><th>Trades</th><th>Banked</th><th>Next pass</th><th>Actions</th></tr></thead>
             <tbody>${list.length ? list.map((row) => {
               const [label, tone] = stateTone(row);
               const last = row.lastCycle || null;
@@ -100,6 +103,7 @@ export const autoTradingPage = {
               return `<tr>
                 <td><a class="link" href="#/bots/${encodeURIComponent(row.bot)}">${esc(row.bot)}</a></td>
                 <td>${badge(label, tone)}</td>
+                <td class="tiny" title="${row.scan ? `scanned ${num(row.scan.radius)} blocks` : 'no scan yet'}">${row.scan ? `${num(row.scan.villagers)} / ${num(row.scan.entities)}` : '—'}${row.scan && row.scan.nearest ? `<div class="tiny muted">nearest ${num(row.scan.nearest.distance)} blocks</div>` : ''}</td>
                 <td class="mono">${num(row.strings)}</td>
                 <td class="mono">${num(row.emeralds)}</td>
                 <td class="tiny">${esc(lastLabel)}${last && last.error ? `<div class="tiny muted">${esc(last.error)}</div>` : ''}${!last && row.lastError ? `<div class="tiny muted">${esc(row.lastError)}</div>` : ''}</td>
@@ -108,6 +112,7 @@ export const autoTradingPage = {
                 <td class="mono">${row.enabled ? waitText(until(row)) : '—'}</td>
                 <td><div class="row gap-1">
                   ${runButton(`trade on ${row.bot}`, 'Arm', 'play')}
+                  ${runButton(`trade scan ${row.bot}`, 'Scan', 'search')}
                   ${runButton(`trade run ${row.bot}`, 'Pass', 'refresh')}
                   ${runButton(`trade off ${row.bot}`, 'Stop', 'stop', { danger: true })}
                 </div></td>

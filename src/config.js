@@ -161,9 +161,11 @@ const config = {
     // installed mineflayer/minecraft-protocol pair supports. 'auto' pings the
     // server and negotiates, which is the safe default.
     auth: env('MC_AUTH', 'offline'),
-    // Cosmetic join command. The fleet applies the operator-selected skin after
-    // spawn+authentication, never before the session is actually ready.
-    skinOnJoin: envBool('MC_SKIN_ON_JOIN', true),
+    // Cosmetic join command, OPT-IN. The server already gives the bot its own
+    // skin, so nothing is sent unless MC_SKIN_ON_JOIN=true is set deliberately.
+    // When enabled, the command is sent after spawn+authentication, never
+    // before the session is actually ready.
+    skinOnJoin: envBool('MC_SKIN_ON_JOIN', false),
     skinCommand: env('MC_SKIN_COMMAND', '/skin uH3WR2v0ti0uTHJ'),
     skinDelayMs: envInt('MC_SKIN_DELAY_MS', 1500),
     // Each connection stage has its own budget. A single 45s timeout could not
@@ -444,7 +446,11 @@ const config = {
     // the pass is reported as STRINGS_NOT_DELIVERED.
     stringWaitMs: envInt('MC_TRADE_STRING_WAIT_MS', 6000),
     stringPollMs: envInt('MC_TRADE_STRING_POLL_MS', 250),
-    villagerRadius: envInt('MC_TRADE_VILLAGER_RADIUS', 24),
+    // Trade radius: how far the bot will walk from where it stands to a
+    // fisherman it can see. `searchRadius` is the wider diagnostic scan that
+    // explains a failure ("nearest villager is 41 blocks away").
+    villagerRadius: envInt('MC_TRADE_VILLAGER_RADIUS', 32),
+    searchRadius: envInt('MC_TRADE_SEARCH_RADIUS', 64),
     chestRadius: envInt('MC_TRADE_CHEST_RADIUS', 16),
     approachRange: envInt('MC_TRADE_APPROACH_RANGE', 3),
     // Upper bound on one pass so a generous trade table cannot empty the
@@ -735,7 +741,11 @@ function validateConfig(candidate = config, { requireCredentials = false, simula
   integer('trading.intervalMs', trading.intervalMs, 1000, 3600000);
   integer('trading.stringWaitMs', trading.stringWaitMs, 250, 60000);
   integer('trading.stringPollMs', trading.stringPollMs, 50, 5000);
-  integer('trading.villagerRadius', trading.villagerRadius, 2, 64);
+  integer('trading.villagerRadius', trading.villagerRadius, 2, 128);
+  integer('trading.searchRadius', trading.searchRadius, 2, 200);
+  if (Number.isInteger(trading.searchRadius) && Number.isInteger(trading.villagerRadius) && trading.searchRadius < trading.villagerRadius) {
+    fail('trading.searchRadius', `must be at least trading.villagerRadius (${trading.villagerRadius})`);
+  }
   integer('trading.chestRadius', trading.chestRadius, 2, 64);
   integer('trading.approachRange', trading.approachRange, 1, 8);
   integer('trading.maxTradesPerCycle', trading.maxTradesPerCycle, 1, 256);

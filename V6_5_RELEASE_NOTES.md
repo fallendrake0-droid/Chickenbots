@@ -117,9 +117,30 @@ command is not a function". The helper is now `runButton()`, and
 `tests/dashboard-trading-page.test.js` renders the actual page module in Node for
 the empty, disarmed, armed and failed states.
 
+## Villager detection and the join skin
+
+The first live passes reported `NO_FISHERMAN — no villager within 24 blocks buys
+string for emerald`, which conflated three different situations. Now a pass scans
+before it types, and the failure names what the bot can actually see:
+
+| code | meaning |
+| --- | --- |
+| `NO_ENTITIES` | the client tracks nothing around it (entity tracking / chunk view) |
+| `NO_VILLAGERS` | entities tracked, none of them a villager — the error lists them |
+| `NO_FISHERMAN` | a villager exists, the nearest is outside the trade radius — the error gives the distance |
+| `NO_TRADE` | villagers in reach, none trades string → emeralds |
+
+- `trade scan [bot|all]` shows entity count, villager count and nearest villager
+  distance without moving or typing anything.
+- `MC_TRADE_VILLAGER_RADIUS` defaults to 32 (was 24); `MC_TRADE_SEARCH_RADIUS`
+  (64) is the wider diagnostic scan.
+- The Auto Trading page gained a **Villagers seen** column and a **Scan** button.
+- `MC_SKIN_ON_JOIN` now defaults to **false** — no `/skin` on join. The server
+  already skins the bot; set `MC_SKIN_ON_JOIN=true` to restore the old behaviour.
+
 ## Verified
 
-`npm test` 820/820 · `npm run lint` clean · `npm run validate` PASSED ·
+`npm test` 826/826 · `npm run lint` clean · `npm run validate` PASSED ·
 `npm run deploy:check` green · `npm run commands:audit` 0 failures over 50
 commands and 38 dashboard pages.
 

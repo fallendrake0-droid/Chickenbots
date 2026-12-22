@@ -215,8 +215,8 @@ const COMMAND_METADATA = Object.freeze({
     cancellable: true, page: 'fishing', palette: true
   },
   trade: {
-    args: [sub('action', { position: 0, values: ['status', 'on', 'off', 'run'] }), bot()],
-    subcommands: [{ name: 'status' }, { name: 'on' }, { name: 'off' }, { name: 'run' }],
+    args: [sub('action', { position: 0, values: ['status', 'on', 'off', 'run', 'scan'] }), bot()],
+    subcommands: [{ name: 'status' }, { name: 'on' }, { name: 'off' }, { name: 'run' }, { name: 'scan' }],
     variants: [
       { name: 'leader', args: [], command: 'trade status', scope: 'bot' },
       { name: 'bot', args: [bot()], command: 'trade <action> <bot>', scope: 'bot' },

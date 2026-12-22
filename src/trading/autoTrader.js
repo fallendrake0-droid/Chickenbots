@@ -53,7 +53,10 @@ class AutoTrader {
     this.intervalMs = Math.max(1000, Number(cfg.intervalMs) || 65000);
     this.stringWaitMs = Math.max(250, Number(cfg.stringWaitMs) || 6000);
     this.stringPollMs = Math.max(50, Number(cfg.stringPollMs) || 250);
-    this.villagerRadius = Math.max(2, Number(cfg.villagerRadius) || 24);
+    this.villagerRadius = Math.max(2, Number(cfg.villagerRadius) || 32);
+    // Wider than the trade radius: used only to explain a failure ("nearest
+    // villager is 41 blocks away") instead of claiming there is no villager.
+    this.searchRadius = Math.max(this.villagerRadius, Number(cfg.searchRadius) || 64);
     this.chestRadius = Math.max(2, Number(cfg.chestRadius) || 16);
     this.approachRange = Math.max(1, Number(cfg.approachRange) || 3);
     this.maxTradesPerCycle = Math.max(1, Number(cfg.maxTradesPerCycle) || 16);
@@ -149,6 +152,10 @@ class AutoTrader {
       currencyItem: this.currencyItem,
       strings: this.strings(),
       emeralds: this.emeralds(),
+      villagerRadius: this.villagerRadius,
+      chestRadius: this.chestRadius,
+      searchRadius: this.searchRadius,
+      scan: this.lastScan || null,
       nextRunAt: this.nextRunAt,
       waitMs: this.nextRunAt ? Math.max(0, this.nextRunAt - now) : 0,
       lastCycle: this.lastCycle,
@@ -191,7 +198,24 @@ class AutoTrader {
         if (!banked.ok) this._step(cycle, 'deposit-pending', banked.code || 'DEPOSIT_FAILED');
       }
       if (this.stopRequested) return this._finishCycle(cycle, { ok: false, code: 'TRADE_STOPPED', error: 'trade pass stopped' });
-      // 2. Ask for string unless a previous command already paid out.
+      // 2. Look before asking. Typing the command with nothing to trade with
+      //    only piles up string, and the scan is what makes a failure honest:
+      //    "no villager", "no entities at all" and "nearest villager is 41
+      //    blocks away" are three different problems.
+      const scan = this.scan(this.villagerRadius);
+      this.lastScan = {
+        at: this.now(),
+        radius: scan.radius,
+        entities: scan.entities,
+        villagers: scan.villagers.length,
+        nearest: scan.nearest ? { id: scan.nearest.id, distance: Math.round(scan.nearest.distance) } : null
+      };
+      this._step(cycle, 'villagers', scan.villagers.length);
+      if (!scan.villagers.length) {
+        const reason = this._diagnose(cycle);
+        if (reason) return this._finishCycle(cycle, reason);
+      }
+      // 3. Ask for string unless a previous command already paid out.
       let strings = this.strings();
       if (strings < 1) {
         const asked = await this._requestStrings(cycle);
@@ -205,10 +229,10 @@ class AutoTrader {
         }
       }
       if (this.stopRequested) return this._finishCycle(cycle, { ok: false, code: 'TRADE_STOPPED', error: 'trade pass stopped' });
-      // 3. Sell to a nearby fisherman.
+      // 4. Sell to a nearby fisherman.
       const traded = await this._trade(cycle);
       if (!traded.ok) return this._finishCycle(cycle, traded);
-      // 4. Bank the emeralds.
+      // 5. Bank the emeralds.
       const banked = await this._deposit(cycle);
       if (!banked.ok) {
         return this._finishCycle(cycle, {
@@ -333,28 +357,115 @@ class AutoTrader {
     return { ok: true, received };
   }
 
-  /** Nearest entity that could be a villager, closest first. */
-  _villagerCandidates() {
-    const list = typeof this.bot.entitiesNear === 'function'
-      ? this.bot.entitiesNear(this.villagerRadius)
-      : (Array.isArray(this.bot.entities) ? this.bot.entities : []);
+  /**
+   * Every entity the client currently tracks within `radius`, with distance.
+   *
+   * This is the only place the trader looks at the world, so a failed pass can
+   * say what the bot actually saw instead of guessing. `villager` is true for
+   * both `villager` and `wandering_trader`, with or without the
+   * `minecraft:` namespace, whichever field (`name`, `type`, `kind`) carries it.
+   */
+  scan(radius = this.searchRadius) {
+    const limit = Math.max(2, Number(radius) || this.searchRadius);
+    let list = [];
+    try {
+      list = typeof this.bot.entitiesNear === 'function' ? this.bot.entitiesNear(limit) : [];
+    } catch (_) {
+      list = [];
+    }
+    if (!Array.isArray(list)) list = [];
+    const origin = this.bot.position || { x: 0, y: 0, z: 0 };
     const seen = new Set();
-    return list
-      .filter((entity) => entity && entity.position)
-      .filter((entity) => {
-        const kind = String(entity.type || entity.name || '').toLowerCase();
-        if (VILLAGER_TYPES.has(kind)) return true;
-        // A live snapshot can report the entity kind instead of the type name.
-        return String(entity.kind || '').toLowerCase() === 'hostile' ? false : VILLAGER_TYPES.has(String(entity.name || '').toLowerCase());
-      })
-      .filter((entity) => {
-        const key = entity.id === undefined ? `${entity.position.x},${entity.position.y},${entity.position.z}` : `id:${entity.id}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      })
-      .map((entity) => ({ ...entity, distance: distance(this.bot.position || entity.position, entity.position) }))
-      .sort((a, b) => a.distance - b.distance);
+    const entities = [];
+    for (const entity of list) {
+      if (!entity || !entity.position) continue;
+      const key = entity.id === undefined
+        ? `${entity.position.x},${entity.position.y},${entity.position.z}`
+        : `id:${entity.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entities.push({
+        ...entity,
+        distance: distance(origin, entity.position),
+        villager: this._isVillager(entity)
+      });
+    }
+    entities.sort((a, b) => a.distance - b.distance);
+    const villagers = entities.filter((entity) => entity.villager);
+    const types = {};
+    for (const entity of entities) {
+      const name = String(entity.name || entity.type || 'unknown');
+      types[name] = (types[name] || 0) + 1;
+    }
+    return {
+      radius: limit,
+      entities: entities.length,
+      villagers,
+      nearest: villagers[0] || null,
+      types
+    };
+  }
+
+  _isVillager(entity) {
+    const normalize = (value) => String(value || '').toLowerCase().replace(/^minecraft:/, '').trim();
+    for (const field of ['name', 'type', 'kind']) {
+      if (VILLAGER_TYPES.has(normalize(entity[field]))) return true;
+    }
+    return false;
+  }
+
+  /** Villagers inside the trade radius, closest first. */
+  _villagerCandidates() {
+    return this.scan(this.villagerRadius).villagers;
+  }
+
+  /**
+   * Why a pass cannot trade, from what the client can actually see. Never says
+   * "no villager" when the truth is "the bot sees no entities at all".
+   */
+  _diagnose(cycle) {
+    const wide = this.scan(this.searchRadius);
+    const near = wide.villagers.filter((villager) => villager.distance <= this.villagerRadius);
+    const detail = {
+      radius: this.villagerRadius,
+      searched: wide.radius,
+      entities: wide.entities,
+      villagers: wide.villagers.length,
+      nearestVillager: wide.nearest ? { id: wide.nearest.id, distance: Math.round(wide.nearest.distance) } : null,
+      types: wide.types
+    };
+    cycle.scan = detail;
+    // The dashboard shows what the wider search saw, not just the trade radius:
+    // that is what makes "nearest villager is 41 blocks away" visible.
+    this.lastScan = {
+      at: this.now(),
+      radius: wide.radius,
+      entities: wide.entities,
+      villagers: wide.villagers.length,
+      nearest: detail.nearestVillager
+    };
+    this._step(cycle, 'scan', detail);
+    if (!wide.entities) {
+      return {
+        ok: false, code: 'NO_ENTITIES', scan: detail,
+        error: `the bot sees no entities within ${wide.radius} blocks, so it cannot look for a fisherman (entity tracking or chunk view may be off)`
+      };
+    }
+    if (!wide.villagers.length) {
+      const summary = Object.entries(wide.types).map(([name, count]) => `${count}x ${name}`).join(', ');
+      return {
+        ok: false, code: 'NO_VILLAGERS', scan: detail,
+        error: `the bot sees ${wide.entities} entities within ${wide.radius} blocks (${summary}) but no villager`
+      };
+    }
+    if (!near.length) {
+      const away = Math.round(wide.nearest.distance);
+      return {
+        ok: false, code: 'NO_FISHERMAN', scan: detail,
+        error: `the nearest villager is ${away} blocks away, outside the ${this.villagerRadius}-block trade radius (raise MC_TRADE_VILLAGER_RADIUS)`
+      };
+    }
+    return null;
   }
 
   /** The trade that buys our string and pays our currency. */
@@ -374,7 +485,7 @@ class AutoTrader {
     const candidates = this._villagerCandidates();
     this._step(cycle, 'villagers', candidates.length);
     if (!candidates.length) {
-      return {
+      return this._diagnose(cycle) || {
         ok: false, code: 'NO_FISHERMAN',
         error: `no villager within ${this.villagerRadius} blocks buys ${this.stringItem} for ${this.currencyItem}`
       };

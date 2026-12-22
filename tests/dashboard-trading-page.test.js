@@ -49,6 +49,10 @@ function row(overrides = {}) {
     currencyItem: 'emerald',
     strings: 0,
     emeralds: 0,
+    villagerRadius: 32,
+    chestRadius: 16,
+    searchRadius: 64,
+    scan: null,
     nextRunAt: null,
     waitMs: 0,
     lastCycle: null,
@@ -67,6 +71,7 @@ test('the Auto Trading page renders while the controller has not reported yet', 
   assert.match(html, /\/strings/, 'the loop description names the real command');
   assert.match(html, /65 seconds|65s/, 'the 65 second wait is stated');
   assert.match(html, /Disarmed — nothing trades/);
+  assert.match(html, /Villagers seen/, 'the page shows what the bot can see');
 });
 
 test('a disarmed bot renders its per-bot controls and the loop steps', async () => {
@@ -74,10 +79,11 @@ test('a disarmed bot renders its per-bot controls and the loop steps', async () 
   assert.match(html, /DISARMED/);
   assert.match(html, /data-command="trade on Bobthechicken"/);
   assert.match(html, /data-command="trade run Bobthechicken"/);
+  assert.match(html, /data-command="trade scan Bobthechicken"/);
   assert.match(html, /data-command="trade off Bobthechicken"/);
   assert.match(html, /Bobthechicken/);
   // The five documented loop steps, in order.
-  const steps = ['Type', 'nearest villager', 'verify the', 'Deposit the', 'Wait 65 seconds'];
+  const steps = ['looks first', 'Type', 'nearest villager', 'verify the', 'Deposit the', 'Wait 65 seconds'];
   let cursor = -1;
   for (const step of steps) {
     const at = html.indexOf(step);
@@ -108,6 +114,21 @@ test('an armed bot with a verified pass renders its counts and countdown', async
   assert.match(html, /<td class="mono">42s<\/td>/);
   assert.match(html, /<td class="mono">3<\/td>/, 'the verified trade count from the last pass is shown');
   assert.match(html, /<td class="mono">3<\/td>[\s\S]*<td class="mono">3<\/td>/, 'trades and banked emeralds are both shown');
+});
+
+test('the scan column names how many villagers the bot saw and how far the nearest one is', async () => {
+  const { html } = await renderTradingPage({
+    trading: [row({
+      enabled: true,
+      state: 'cooldown',
+      nextRunAt: Date.now() + 65000,
+      scan: { at: Date.now(), radius: 64, entities: 7, villagers: 1, nearest: { id: 91, distance: 41 } },
+      lastCycle: { ok: false, code: 'NO_FISHERMAN', error: 'the nearest villager is 41 blocks away, outside the 32-block trade radius (raise MC_TRADE_VILLAGER_RADIUS)', trades: 0, emeraldsEarned: 0, emeraldsDeposited: 0 }
+    })]
+  });
+  assert.match(html, /1 \/ 7/, 'villagers seen / entities seen');
+  assert.match(html, /nearest 41 blocks/);
+  assert.match(html, /raise MC_TRADE_VILLAGER_RADIUS/);
 });
 
 test('a failed pass renders its code and reason instead of a blank cell', async () => {

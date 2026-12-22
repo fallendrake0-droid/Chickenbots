@@ -67,7 +67,7 @@ function pickBot(services, name = null) {
   return bot;
 }
 
-const TRADE_ACTIONS = new Set(['status', 'on', 'off', 'run']);
+const TRADE_ACTIONS = new Set(['status', 'on', 'off', 'run', 'scan']);
 
 const UNSAFE_PARAM_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
@@ -1456,7 +1456,7 @@ function registerAll(services, registry) {
   registry.register({
     name: 'trade', category: 'trading',
     summary: `Ask the server for string (${config.trading.command}), sell it to a nearby fisherman for emeralds, bank them, repeat every ${Math.round(config.trading.intervalMs / 1000)}s`,
-    usage: 'trade status [bot|all] | trade on [bot|all] | trade off [bot|all] | trade run [bot|all]',
+    usage: 'trade status [bot|all] | trade on [bot|all] | trade off [bot|all] | trade run [bot|all] | trade scan [bot|all]',
     execute: async (args) => {
       // `trade` / `trade status` / `trade on` / `trade off` / `trade run`, with an
       // optional bot or fleet token after the action. A bare bot name
@@ -1484,6 +1484,40 @@ function registerAll(services, registry) {
           command: config.trading.command,
           enabled,
           bots: rows.length,
+          results: rows
+        };
+      }
+      if (action === 'scan') {
+        // Read-only: what does the client actually track around each bot? This
+        // is the answer to "why does it say there is no fisherman".
+        for (const actions of targets) {
+          if (!actions.trading || typeof actions.trading.scan !== 'function') {
+            rows.push({ bot: actions.bot.name, ok: false, code: 'TRADE_UNSUPPORTED', error: 'auto trading is not wired for this bot' });
+            continue;
+          }
+          const scan = actions.trading.scan();
+          rows.push({
+            bot: actions.bot.name,
+            ok: true,
+            radius: scan.radius,
+            tradeRadius: actions.trading.villagerRadius,
+            entities: scan.entities,
+            types: scan.types,
+            villagers: scan.villagers.map((villager) => ({
+              id: villager.id,
+              name: villager.name,
+              distance: Math.round(villager.distance),
+              position: villager.position
+            })),
+            nearestVillager: scan.nearest ? { id: scan.nearest.id, distance: Math.round(scan.nearest.distance) } : null
+          });
+        }
+        return {
+          ok: rows.every((row) => row.ok !== false),
+          action: 'scan',
+          bots: rows.length,
+          entities: rows.reduce((total, row) => total + (row.entities || 0), 0),
+          villagers: rows.reduce((total, row) => total + ((row.villagers && row.villagers.length) || 0), 0),
           results: rows
         };
       }

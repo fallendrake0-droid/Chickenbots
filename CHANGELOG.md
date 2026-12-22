@@ -60,6 +60,27 @@ off by default and is armed with `trade on`.
   is usually larger than one command grant, so a pass repeats the command up to
   `MC_TRADE_MAX_STRING_COMMANDS` times (4) before reporting a shortfall.
 
+### Changed (villager detection and the join skin)
+
+- **Trading looks before it types.** A pass now scans the world first; with no
+  villager inside `MC_TRADE_VILLAGER_RADIUS` the command is not sent, so string
+  no longer piles up with nothing to spend it on.
+- **Honest failure codes.** `NO_ENTITIES` (the bot tracks nothing around it),
+  `NO_VILLAGERS` (entities but no villager; the error lists what it saw) and
+  `NO_FISHERMAN` (a villager exists but the nearest is out of range; the error
+  gives the distance) replace the single misleading "no villager within 24
+  blocks" message. A wider `MC_TRADE_SEARCH_RADIUS` (64) scan produces the
+  diagnosis.
+- **`trade scan [bot|all]`** reports entity count, villager count and the nearest
+  villager's distance without moving, typing or opening a window.
+- **Radii.** `MC_TRADE_VILLAGER_RADIUS` now defaults to 32 (was 24);
+  `MC_TRADE_SEARCH_RADIUS` (64) is new.
+- **Auto Trading page.** New "Villagers seen" column (seen villagers / seen
+  entities, nearest villager distance) and a `Scan` button per bot.
+- **The join skin is opt-in.** `MC_SKIN_ON_JOIN` now defaults to `false`: the
+  server already gives the bot its own skin, so nothing is typed on join unless
+  the operator asks for it.
+
 ### Fixed
 
 - **Spawn crash on 1.21.2+ item data.** `RealBot._syncInventory()` iterated
@@ -85,7 +106,7 @@ off by default and is armed with `trade on`.
 
 ### Verified
 
-`npm test` 820/820, `npm run lint` clean, `npm run validate` PASSED,
+`npm test` 826/826, `npm run lint` clean, `npm run validate` PASSED,
 `npm run deploy:check` and `npm run commands:audit` green with 50 commands and
 38 navigation pages. The live connection path was not exercised against
 `chungismp.swiftservers.org`; the loop is verified against the same adapter contract in
