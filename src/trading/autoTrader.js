@@ -335,7 +335,8 @@ class AutoTrader {
     }
     this._changed();
     if (this.enabled && this.logger && result.ok === true) {
-      this.logger.info(`[${this.bot.name}] auto trading: ${result.trades} trade(s), ${result.emeraldsEarned} ${this.currencyItem} earned, ${result.emeraldsDeposited} banked; next pass in ${(this.intervalMs / 1000).toFixed(0)}s`);
+      const waitMs = transient ? this.retryMs : this.intervalMs;
+      this.logger.info(`[${this.bot.name}] auto trading: ${result.trades} trade(s), ${result.emeraldsEarned} ${this.currencyItem} earned, ${result.emeraldsDeposited} banked; next pass in ${(waitMs / 1000).toFixed(0)}s`);
     }
     return result;
   }
@@ -683,8 +684,12 @@ class AutoTrader {
       if (!this.inventory || typeof this.inventory.deposit !== 'function') {
         return { ok: false, code: 'DEPOSIT_UNSUPPORTED', error: 'no inventory manager is attached' };
       }
+      // A previous chest may have taken only part of the stack (a full chest
+      // fills up mid-transfer); never ask the next chest for emeralds the bot
+      // no longer holds.
       const before = this.emeralds();
-      const result = await this.inventory.deposit(this.currencyItem, held, chest.position);
+      if (before < 1) break;
+      const result = await this.inventory.deposit(this.currencyItem, before, chest.position);
       if (!result || result.ok === false) {
         lastError = (result && result.error) || 'deposit rejected';
         this._step(cycle, 'deposit-failed', lastError);

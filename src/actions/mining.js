@@ -1375,6 +1375,20 @@ class MiningController {
     const scanBudget = Math.min(MINING_SCAN_BUDGET_MS, Math.max(1, deadline - Date.now()));
     let scan = await this.findOresAsync({ radius, limit: Math.max(limit * 3, limit), only, budgetMs: scanBudget, resumeScan: true });
     let found = scan.candidates;
+    // A budget-truncated scan proves nothing: it stopped before reaching part of
+    // the cube. The cursor is resumable, so continue (bounded) before concluding
+    // there is no ore. Falling straight through to a blind shaft made the fleet
+    // mine nothing under load even though ore was right next to the bot.
+    for (let more = 0; more < 3 && !found.length && scan.truncated && !scan.cancelled && !this.stopRequested; more++) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      scan = await this.findOresAsync({
+        radius, limit: Math.max(limit * 3, limit), only,
+        budgetMs: Math.min(MINING_SCAN_BUDGET_MS, Math.max(1, remaining)), resumeScan: true
+      });
+      found = scan.candidates;
+      if (!scan.truncated || scan.cancelled) break;
+    }
     if (!only && found.length) {
       // `mine` with no target still honours the pickaxe requirement of the
       // hardest ore it can see, instead of touching each ore only to fail.

@@ -253,6 +253,14 @@ function createDashboard(services, { port = config.dashboard.port, host = config
   const eventClients = new Set();
   let eventTimer = null;
   let lastWorldPulseRevision = null;
+  // Any API hit (dashboard page, CLI through the HTTP control plane, tests)
+  // means somebody reads the status cache; the runtime uses this to avoid
+  // spending live CPU on scans nobody will look at.
+  let lastApiActivityAt = 0;
+  app.use((req, res, next) => {
+    if (req.path === '/api' || req.path.startsWith('/api/')) lastApiActivityAt = Date.now();
+    next();
+  });
   const startEventTimer = () => {
     if (eventTimer) return;
     // Two seconds keeps the browser close to the real connection state without
@@ -1039,6 +1047,10 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     server,
     snapshot,
     invalidate,
+    /** Browsers currently streaming state (0 = nobody is watching). */
+    eventClientCount() { return eventClients.size; },
+    /** When the API last served a request; 0 means never. */
+    lastApiAt() { return lastApiActivityAt; },
     start() {
       return new Promise((resolve, reject) => {
         if (bindProblem) return reject(new Error(bindProblem));

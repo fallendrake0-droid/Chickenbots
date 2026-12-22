@@ -78,6 +78,50 @@ test('an unsafe spawn keeps the bot in recovery and records the reason', () => {
   assert.ok(hazardous.reasons.includes('lava at spawn'));
 });
 
+test('a hostile that is merely visible does not make the spawn unsafe', () => {
+  const c = clock();
+  const recovery = new RecoveryManager({ botName: '01010100', now: c.now });
+  // The live log: "unsafe spawn: creeper 13.4m away" put the bot into a 30s
+  // recovery (and away from trading) although nothing could reach it.
+  const distant = recovery.assessSpawn({
+    position: { x: 0, y: 64, z: 0 }, health: 20, food: 20,
+    threats: [{ name: 'creeper', distance: 13.4, hostile: true }]
+  });
+  assert.equal(distant.safe, true, JSON.stringify(distant.reasons));
+  assert.equal(distant.threats, 1, 'the hostile is still recorded');
+  assert.equal(distant.threatsInRange, 0);
+  assert.equal(distant.distantThreats, 1);
+  assert.equal(distant.nearest.distance, 13.4);
+
+  // Close enough to hit the bot: still an emergency.
+  const close = recovery.assessSpawn({
+    position: { x: 0, y: 64, z: 0 }, health: 20, food: 20,
+    threats: [{ name: 'creeper', distance: 4, hostile: true }]
+  });
+  assert.equal(close.safe, false);
+  assert.match(close.reasons.join(' '), /creeper 4\.0m away/);
+
+  // Three hostiles inside the danger radius are a pack, not scenery.
+  const pack = recovery.assessSpawn({
+    position: { x: 0, y: 64, z: 0 }, health: 20, food: 20,
+    threats: [
+      { name: 'zombie', distance: 7, hostile: true },
+      { name: 'zombie', distance: 7.5, hostile: true },
+      { name: 'skeleton', distance: 8, hostile: true }
+    ]
+  });
+  assert.equal(pack.safe, false);
+  assert.match(pack.reasons.join(' '), /3 hostiles within 8m/);
+
+  // An unknown distance cannot be proven safe.
+  const unknown = recovery.assessSpawn({
+    position: { x: 0, y: 64, z: 0 }, health: 20, food: 20,
+    threats: [{ name: 'zombie', distance: null, hostile: true }]
+  });
+  assert.equal(unknown.safe, false);
+  assert.match(unknown.reasons.join(' '), /unknown distance/);
+});
+
 test('critical health enters recovery without inventing a death', () => {
   const c = clock();
   const recovery = new RecoveryManager({ botName: '11001100', now: c.now });

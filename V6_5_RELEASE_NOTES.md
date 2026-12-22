@@ -153,6 +153,24 @@ read its inventory before the slot updates that carry the emeralds arrived.
   and the emeralds stay in the inventory for the next pass.
 - `TRADE_EXHAUSTED` means the fisherman has used all of its string trades and
   will restock; `NO_TRADE` still means it does not buy string at all.
+### What ended the recovery loop
+
+`unsafe spawn: creeper 13.4m away` put the bot into recovery for 30 s at a time
+on every spawn. Any hostile anywhere inside the 16 m threat scan counted as an
+emergency, which on a live server means "always". A spawn is now unsafe only
+when something can actually reach the bot:
+
+- a hostile within `MC_SPAWN_DANGER_RADIUS` (8 m), or one at an unknown distance,
+- three hostiles inside that radius,
+- critical health or food, or a real hazard (lava, suffocation).
+
+Everything further away is recorded and scored, not treated as an emergency.
+Related fixes from the same sweep: unknown distances are no longer read as 0 m
+(`Number(null) === 0`), `trade <typo>` reports an unknown action instead of an
+unknown bot, the status cache is only refreshed live when somebody is watching,
+and a partially filled chest no longer makes the next deposit ask for emeralds
+the bot no longer holds.
+
 ### Recovery and stalls are not trading failures
 
 Live pass 3 found the fisherman and then reported
@@ -174,7 +192,7 @@ string".
 
 ## Verified
 
-`npm test` 833/833 · `npm run lint` clean · `npm run validate` PASSED ·
+`npm test` 838/838 · `npm run lint` clean · `npm run validate` PASSED ·
 `npm run deploy:check` green · `npm run commands:audit` 0 failures over 50
 commands and 38 dashboard pages.
 

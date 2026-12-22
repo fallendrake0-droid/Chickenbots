@@ -35,6 +35,9 @@ const DEFAULTS = Object.freeze({
   recoverHoldMs: 90000,
   safeHoldMs: 60000,
   criticalHealth: 8,
+  // A hostile further away than this cannot reach the bot before it acts, so it
+  // is recorded (and scored) but does not declare the spawn unsafe.
+  spawnDangerRadius: 8,
   historyLimit: 40
 });
 
@@ -42,8 +45,15 @@ function iso(ms) {
   return new Date(ms).toISOString();
 }
 
-/** A distance is either a real finite number or unknown; never NaN. */
+/**
+ * A distance is either a real finite number or unknown; never NaN.
+ *
+ * `Number(null)` and `Number('')` are 0, so the old version turned "the client
+ * did not report a distance" into "the hostile is on top of you": it scored the
+ * worst proximity and printed `zombie 0.0m away`.
+ */
 function finiteDistance(value) {
+  if (value === null || value === undefined || value === '') return null;
   const n = Number(value);
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
@@ -61,6 +71,7 @@ class RecoveryManager {
     recoverHoldMs = DEFAULTS.recoverHoldMs,
     safeHoldMs = DEFAULTS.safeHoldMs,
     criticalHealth = DEFAULTS.criticalHealth,
+    spawnDangerRadius = DEFAULTS.spawnDangerRadius,
     historyLimit = DEFAULTS.historyLimit
   } = {}) {
     if (!botName) throw new Error('RecoveryManager requires a bot name');
@@ -75,6 +86,7 @@ class RecoveryManager {
     this.recoverHoldMs = recoverHoldMs;
     this.safeHoldMs = safeHoldMs;
     this.criticalHealth = criticalHealth;
+    this.spawnDangerRadius = Math.max(2, Number(spawnDangerRadius) || DEFAULTS.spawnDangerRadius);
     this.historyLimit = historyLimit;
     this.state = RECOVERY_STATES.ACTIVE;
     this.stateSince = now();
@@ -191,23 +203,35 @@ class RecoveryManager {
       .sort((a, b) => (a.distance === null ? Number.POSITIVE_INFINITY : a.distance) - (b.distance === null ? Number.POSITIVE_INFINITY : b.distance))[0] || null;
     const nearestDistance = nearest ? nearest.distance : null;
     const reasons = [];
-    if (nearest) {
-      reasons.push(nearestDistance === null
-        ? `${nearest.name || nearest.type || 'hostile'} at unknown distance`
-        : `${nearest.name || nearest.type || 'hostile'} ${nearestDistance.toFixed(1)}m away`);
+    // Only a hostile close enough to reach the bot makes the spawn unsafe.
+    // A creeper 13m away on a public server is scenery: treating it as an
+    // emergency held the bot in recovery (and away from every task) forever.
+    const dangerous = hostiles.filter((threat) => threat.distance === null || threat.distance <= this.spawnDangerRadius);
+    const nearestDanger = dangerous
+      .slice()
+      .sort((a, b) => (a.distance === null ? Number.POSITIVE_INFINITY : a.distance) - (b.distance === null ? Number.POSITIVE_INFINITY : b.distance))[0] || null;
+    if (nearestDanger) {
+      reasons.push(nearestDanger.distance === null
+        ? `${nearestDanger.name || nearestDanger.type || 'hostile'} at unknown distance`
+        : `${nearestDanger.name || nearestDanger.type || 'hostile'} ${nearestDanger.distance.toFixed(1)}m away`);
     }
-    if (hostiles.length >= 3) reasons.push(`${hostiles.length} hostiles nearby`);
+    if (dangerous.length >= 3) reasons.push(`${dangerous.length} hostiles within ${this.spawnDangerRadius}m`);
     if (Number(health) <= this.criticalHealth) reasons.push(`health ${health}`);
     if (Number(food) <= 6) reasons.push(`food ${food}`);
     for (const hazard of hazards || []) if (!reasons.includes(hazard)) reasons.push(hazard);
     const safe = reasons.length === 0;
     const proximity = nearestDistance === null ? 0 : Math.max(0, 20 - nearestDistance);
+    const distant = hostiles.length - dangerous.length;
     const assessment = {
       at: this.now(),
       position: position ? { ...position } : null,
       safe,
       score: Math.max(0, 100 - hostiles.length * 20 - proximity - (Number(health) <= this.criticalHealth ? 30 : 0)),
       threats: hostiles.length,
+      // Hostiles outside the danger radius are evidence, not an emergency.
+      threatsInRange: dangerous.length,
+      distantThreats: Math.max(0, distant),
+      dangerRadius: this.spawnDangerRadius,
       nearest: nearest ? { name: nearest.name || nearest.type || 'unknown', distance: nearestDistance } : null,
       health,
       food,

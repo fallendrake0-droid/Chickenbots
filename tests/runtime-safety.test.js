@@ -474,6 +474,33 @@ test('status cache refreshes yield between bots instead of blocking one turn', (
   assert.equal(runtime._statusRefreshBusy, false, 'the busy flag is released after the last bot');
 });
 
+test('with nobody watching, the status cache is only kept warm', async () => {
+  const make = (dashboard) => {
+    const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
+    const calls = [];
+    runtime.actions = {
+      list: () => [{ bot: { name: 'Bobthechicken', connected: true, spawned: true }, refreshStatus: () => calls.push('x') }]
+    };
+    runtime.dashboard = dashboard;
+    runtime._statusRefreshBusy = false;
+    let scheduled = 0;
+    for (let i = 0; i < 9; i++) {
+      runtime._statusRefreshBusy = false;
+      runtime._scheduleStatusRefreshes({ schedule: () => { scheduled += 1; } });
+    }
+    return { calls, scheduled };
+  };
+
+  const idle = make({ eventClientCount: () => 0, lastApiAt: () => 0 });
+  // Keep warm, not live: one tick in three refreshes a single controller, which
+  // keeps a full sweep inside the 30 s freshness window at a third of the work.
+  assert.equal(idle.scheduled, 3, `idle ticks scheduled ${idle.scheduled} refreshes`);
+  const watching = make({ eventClientCount: () => 1, lastApiAt: () => 0 });
+  assert.equal(watching.scheduled, 9, 'a viewer gets a refresh every tick');
+  const recentApi = make({ eventClientCount: () => 0, lastApiAt: () => Date.now() });
+  assert.equal(recentApi.scheduled, 9, 'a recent API call counts as demand (CLI)');
+});
+
 test('disconnecting a bot releases its resource and bed leases', async () => {
   const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
   const released = [];

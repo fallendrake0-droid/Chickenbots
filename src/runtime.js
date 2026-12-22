@@ -871,9 +871,38 @@ class TeamRuntime {
     this.lastSyncMs = this.monoNow() - snapshotStarted;
   }
 
+  /**
+   * Is anybody going to read the controller status cache?
+   *
+   * The cache exists for the dashboard, the CLI and `/api/state`. Refreshing it
+   * every 750 ms tick with nobody connected costs up to a second of synchronous
+   * work per controller on the live box, and those bursts starve the client
+   * ticker hard enough to trigger the stall guard (which pauses movement and
+   * therefore trading). With no viewer the cache is only kept warm.
+   */
+  _statusCacheDemand() {
+    const dashboard = this.dashboard;
+    if (!dashboard || typeof dashboard.eventClientCount !== 'function') return true;
+    try {
+      if (dashboard.eventClientCount() > 0) return true;
+      const lastApi = typeof dashboard.lastApiAt === 'function' ? Number(dashboard.lastApiAt()) || 0 : 0;
+      return Date.now() - lastApi < 30000;
+    } catch (_) {
+      return true;
+    }
+  }
+
   _scheduleStatusRefreshes({ schedule = setImmediate } = {}) {
     if (this._statusRefreshBusy) return;
     if (!this.actions || typeof this.actions.list !== 'function') return;
+    if (!this._statusCacheDemand()) {
+      // One controller every third tick keeps a full sweep inside the 30 s
+      // "fresh" window while cutting idle refresh work by two thirds.
+      this._statusIdleSkips = (this._statusIdleSkips || 0) + 1;
+      if (this._statusIdleSkips % 3 !== 0) return;
+    } else {
+      this._statusIdleSkips = 0;
+    }
     const list = this.actions.list().filter((actions) => actions.bot && actions.bot.connected && actions.bot.spawned);
     if (!list.length) return;
     this._statusRefreshBusy = true;
@@ -1177,13 +1206,15 @@ class TeamRuntime {
   /** Keep each safety stage's real duration, not just one aggregate total. */
   _recordSafetyStages(name, result, started) {
     if (!result || !result.stages) return;
-    const elapsed = this.monoNow() - started;
-    const totalMs = result.totalMs === undefined ? elapsed : result.totalMs;
+    // Milliseconds in a log line: sub-microsecond float noise ("1478.320993ms")
+    // made the timings hard to compare between lines.
+    const elapsed = Math.round(this.monoNow() - started);
+    const totalMs = result.totalMs === undefined ? elapsed : Math.round(result.totalMs);
     this.safetyStages.set(name, { at: Date.now(), totalMs, stages: { ...result.stages } });
     const budget = Math.max(1000, Number(config.survival.emergencyBudgetMs) || 6000);
     const parts = Object.entries(result.stages)
       .filter(([, ms]) => ms >= 250)
-      .map(([stage, ms]) => `${stage} ${ms}ms`);
+      .map(([stage, ms]) => `${stage} ${Math.round(ms)}ms`);
     const overdue = elapsed >= budget + 250;
     const now = Date.now();
     const last = this._lastSafetyStageWarnAt.get(name) || 0;

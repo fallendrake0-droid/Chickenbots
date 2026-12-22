@@ -54,7 +54,7 @@ class BotActions {
     this.excavationManager = excavationManager;
     this.logger = logger || new Logger({ level: config.logging.level });
     this.home = home || { x: 0, y: 64, z: 0 };
-    this.recovery = new RecoveryManager({ botName: bot.name, logger: this.logger });
+    this.recovery = new RecoveryManager({ botName: bot.name, logger: this.logger, spawnDangerRadius: config.survival.spawnDangerRadius });
     this._deathHandled = false;
     this._lastRecoveryStepAt = 0;
     this._spawnAssessed = false;

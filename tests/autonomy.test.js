@@ -40,11 +40,26 @@ test('a fresh runtime starts idle with an empty task board', async () => {
   }
 });
 
+/** Poll instead of sleeping a fixed time: under full-suite load the simulator
+ * needs longer than 16 s wall clock to finish its first task, and the old fixed
+ * sleep turned that into a spurious failure. */
+async function waitFor(predicate, { timeoutMs = 45000, stepMs = 250 } = {}) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, stepMs));
+  }
+  return predicate();
+}
+
 test('the base plan stays active instead of failing on reachable work', async () => {
   const rt = await runtime({ autoPlan: true });
   rt.start();
   try {
-    await new Promise((resolve) => setTimeout(resolve, 16000));
+    const settled = await waitFor(() => rt.board.listTasks().some((task) => task.status === 'COMPLETED'));
+    assert.ok(settled, `no task completed; board: ${JSON.stringify(rt.board.listTasks().map((t) => `${t.type}:${t.status}`))}`);
+    // Let the coordinator record the completion before asserting the plan state.
+    await new Promise((resolve) => setTimeout(resolve, 500));
     const objectives = rt.board.listObjectives();
     assert.equal(objectives.length, 1);
     assert.equal(objectives[0].status, 'ACTIVE');

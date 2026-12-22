@@ -81,6 +81,36 @@ off by default and is armed with `trade on`.
   gives the bot its own skin. A stale `MC_SKIN_ON_JOIN=true` is reported as an
   ignored config warning instead of being obeyed.
 
+### Fixed (third live run)
+
+- **A hostile in sight is no longer an emergency.** `RecoveryManager` treated
+  *any* hostile inside the 16-block threat scan as an unsafe spawn, so a creeper
+  13.4 m away put the bot into a 30 s recovery (and away from all work) on a
+  busy public server. Only a hostile within `MC_SPAWN_DANGER_RADIUS` (8 m), a
+  pack of three inside that radius, critical health/food or a real hazard now
+  makes the spawn unsafe; distant hostiles are recorded and scored.
+- **Unknown distances are unknown.** `Number(null)` is `0`, so a threat the
+  client reported without a distance was scored as "on top of you" and logged
+  as `zombie 0.0m away`. It is now recorded as an unknown distance (still
+  unsafe, because it cannot be proven safe).
+- **`trade bunk` said "unknown bot bunk".** A mistyped action is now reported as
+  an unknown action, listing `status, on, off, run, scan`.
+- **Idle status refreshes cost nothing.** With no dashboard viewer and no API
+  call in the last 30 s, the controller status cache is refreshed one tick in
+  three (still inside the 30 s freshness window) instead of every 750 ms tick.
+  On the live box a single controller refresh took up to 1.05 s, and those
+  bursts stalled the client ticker enough to pause movement — which is what
+  trading kept tripping over.
+- **Deposits re-read the balance.** A partially filled chest no longer makes the
+  next chest deposit a count the bot no longer holds, and the pass log no longer
+  claims a 65 s wait when it is retrying in 10 s.
+- **A truncated ore scan is resumed, not abandoned.** Under load the 250 ms
+  scan budget can expire before the cursor reaches the ore, and the fleet then
+  sank a blind shaft and mined nothing (a real cross-suite failure). `mineNearby`
+  now resumes the saved cursor up to three times before falling back, so a slow
+  machine does not change the answer.
+- Safety-stage timings are logged as whole milliseconds.
+
 ### Fixed (the first live trade)
 
 - **A successful trade is no longer called unverified.** `RealBot` read its
@@ -132,7 +162,7 @@ off by default and is armed with `trade on`.
 
 ### Verified
 
-`npm test` 833/833, `npm run lint` clean, `npm run validate` PASSED,
+`npm test` 838/838, `npm run lint` clean, `npm run validate` PASSED,
 `npm run deploy:check` and `npm run commands:audit` green with 50 commands and
 38 navigation pages. The live connection path was not exercised against
 `chungismp.swiftservers.org`; the loop is verified against the same adapter contract in

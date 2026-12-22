@@ -507,3 +507,47 @@ test('the compatibility scan clamps a zero budget instead of reading the whole c
 test('the scan budget constants use a real slice bound rather than a timeout increase', () => {
   assert.ok(MINING_SCAN_SLICE_MS > 0 && MINING_SCAN_SLICE_MS <= 10);
 });
+
+test('mineNearby resumes a budget-truncated scan before sinking a blind shaft', async () => {
+  const { bot } = controlledBot({ ores: [{ x: 2, y: 64, z: 0, name: 'iron_ore' }] });
+  const mining = new MiningController({ bot });
+  let calls = 0;
+  // The first scan is cut short by its budget before it reaches the ore; the
+  // resumed scan (same cursor) finds it.
+  mining.findOresAsync = async () => {
+    calls += 1;
+    if (calls === 1) {
+      return { ok: true, candidates: [], truncated: true, cancelled: false, generation: null, dimension: null };
+    }
+    return {
+      ok: true, truncated: false, cancelled: false, generation: null, dimension: null,
+      candidates: [{ x: 2, y: 64, z: 0, name: 'iron_ore' }]
+    };
+  };
+  mining.mineOre = async () => ({ ok: true, drop: 'raw_iron' });
+  mining.ensurePickaxeFor = async () => ({ ok: true, required: 2, have: 4, skipped: true });
+  mining._returnToZoneIfNeeded = async () => ({ ok: true });
+  bot.collectDrops = async () => {};
+
+  const result = await mining.mineNearby({ radius: 8, limit: 1, only: 'iron_ore' });
+  assert.ok(calls >= 2, `the truncated scan was not resumed (${calls} scans)`);
+  assert.equal(result.mined, 1);
+  assert.equal(result.code, undefined, 'a resumed scan must not report SCAN_TRUNCATED');
+});
+
+test('a genuinely empty world still stops resuming and reports the truncation', async () => {
+  const { bot } = controlledBot({ ores: [] });
+  const mining = new MiningController({ bot });
+  let calls = 0;
+  mining.findOresAsync = async () => {
+    calls += 1;
+    return { ok: true, candidates: [], truncated: true, cancelled: false, generation: null, dimension: null };
+  };
+  mining.mineOre = async () => ({ ok: true });
+  mining.ensurePickaxeFor = async () => ({ ok: true, required: 0, skipped: true });
+  mining._returnToZoneIfNeeded = async () => ({ ok: true });
+  bot.collectDrops = async () => {};
+  const result = await mining.mineNearby({ radius: 8, limit: 1, only: 'iron_ore' });
+  assert.equal(calls, 4, `resumes are bounded (${calls} scans)`);
+  assert.equal(result.code, 'SCAN_TRUNCATED');
+});

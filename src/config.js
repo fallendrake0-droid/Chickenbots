@@ -415,6 +415,11 @@ const config = {
     // zombie pack. During this window any hostile within 16m triggers an
     // escape rather than a task.
     spawnGuardMs: envInt('SPAWN_GUARD_MS', 8000),
+    // ...but only a hostile that could actually reach the bot makes the spawn
+    // unsafe. Treating everything inside the 16m threat scan as an emergency
+    // put the bot into a 30s recovery on a live public server (a creeper 13.4m
+    // away was enough), which blocked all work, trading included.
+    spawnDangerRadius: envInt('MC_SPAWN_DANGER_RADIUS', 8),
     // A safety pass may move/fight, but it must return control to the scheduler
     // quickly. This is a hard target propagated into combat/path calls, not a
     // report-only timeout.
@@ -731,6 +736,7 @@ function validateConfig(candidate = config, { requireCredentials = false, simula
   integer('autonomy.stallGuardMs', autonomy.stallGuardMs, 500, 120000);
   integer('autonomy.stallResumeMs', autonomy.stallResumeMs, 0, 30000);
   integer('survival.spawnGuardMs', survival.spawnGuardMs, 0, 120000);
+  integer('survival.spawnDangerRadius', survival.spawnDangerRadius, 2, 24);
   const trading = candidate.trading || {};
   if (typeof trading.enabled !== 'boolean') fail('trading.enabled', 'must be a boolean');
   for (const key of ['command', 'stringItem', 'currencyItem']) {

@@ -1465,6 +1465,16 @@ function registerAll(services, registry) {
       const hasAction = TRADE_ACTIONS.has(first);
       const action = hasAction ? first : 'status';
       const targetToken = hasAction ? args[1] : args[0];
+      // A bare token is read as a bot name (`trade Bobthechicken` = status for
+      // that bot). A typo in the action used to be reported as "unknown bot
+      // bunk", which sent the operator looking for a bot instead of a command.
+      if (!hasAction && targetToken !== undefined && !isFleetTarget(String(targetToken).toLowerCase())) {
+        let known = null;
+        try { known = pickBot(services, targetToken); } catch (_) { known = null; }
+        if (!known) {
+          throw new CommandError(`unknown trade action '${first}'; expected one of ${[...TRADE_ACTIONS].join(', ')} (or a bot name)`);
+        }
+      }
       const fleet = !targetToken || isFleetTarget(String(targetToken).toLowerCase());
       const targets = fleet ? allActions(services) : [actionsFor(services, pickBot(services, targetToken).name)];
       const rows = [];

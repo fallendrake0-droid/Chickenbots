@@ -236,6 +236,14 @@ test('the trade command arms, reports and disarms the fleet', async () => {
     assert.equal(controller.enabled, true);
     assert.equal(runtime.actions.get('Bobthechicken').status().trading.enabled, true, 'the per-bot status exposes trading');
 
+    const typo = await runtime.commands.execute('trade bunk', { source: 'cli' });
+    assert.equal(typo.ok, false);
+    assert.match(typo.result.error, /unknown trade action 'bunk'/, 'a bad action must not be reported as an unknown bot');
+    assert.match(typo.result.error, /status, on, off, run, scan/);
+    const bareBot = await runtime.commands.execute('trade Bobthechicken', { source: 'cli' });
+    assert.equal(bareBot.ok, true);
+    assert.equal(bareBot.result.action, 'status', 'a bare bot name is a status query');
+
     const off = await runtime.commands.execute('trade off', { source: 'cli' });
     assert.equal(off.ok, true);
     assert.equal(off.result.enabled, 0);
@@ -300,6 +308,34 @@ test('a recovering bot defers the pass instead of reporting a trade failure', as
   assert.match(result.error, /recovery is RECOVERING/);
   assert.equal(result.retry, true);
   assert.equal(result.stringsRequested, 0, 'nothing is typed while the bot is recovering');
+});
+
+test('the operator loop trades and banks through the command surface', async () => {
+  const { createRuntime } = require('./support/fleet');
+  const runtime = await createRuntime({ simulate: true, connect: false, dashboard: false });
+  try {
+    await runtime.init();
+    const bot = runtime.bots.get('Bobthechicken');
+    const feet = { x: Math.floor(bot.position.x), y: Math.floor(bot.position.y), z: Math.floor(bot.position.z) };
+    runtime.world.setBlock({ x: feet.x + 2, y: feet.y, z: feet.z }, 'chest');
+    runtime.world.entities.push({
+      id: 91, kind: 'villager', name: 'villager', type: 'villager', profession: 'fisherman',
+      position: { x: feet.x - 2, y: feet.y, z: feet.z },
+      trades: [{ input: { name: 'string', count: 20 }, output: { name: 'emerald', count: 1 }, uses: 0, maxUses: 16 }]
+    });
+
+    const run = await runtime.commands.execute('trade run', { source: 'cli' });
+    assert.equal(run.ok, true, JSON.stringify(run.result));
+    const pass = run.result.results[0];
+    assert.equal(pass.code, 'TRADED', JSON.stringify(pass));
+    assert.ok(pass.trades >= 1, 'a trade was counted');
+    assert.ok(pass.emeraldsEarned >= 1, 'emeralds were earned');
+    assert.equal(pass.emeraldsDeposited, pass.emeraldsEarned, 'every emerald reached the chest');
+    assert.ok(pass.chest, 'the chest position is reported');
+    assert.equal(bot.countItem('emerald'), 0, 'nothing is left in the inventory');
+  } finally {
+    await runtime.shutdown('trade run integration');
+  }
 });
 
 test('trade scan reports what each bot can see and touches nothing', async () => {
