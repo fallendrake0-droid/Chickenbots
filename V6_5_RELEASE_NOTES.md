@@ -153,13 +153,28 @@ read its inventory before the slot updates that carry the emeralds arrived.
   and the emeralds stay in the inventory for the next pass.
 - `TRADE_EXHAUSTED` means the fisherman has used all of its string trades and
   will restock; `NO_TRADE` still means it does not buy string at all.
+### Recovery and stalls are not trading failures
+
+Live pass 3 found the fisherman and then reported
+`NO_TRADE — movement paused while resynchronising after a client stall`: the bot
+had spawned next to a creeper, emergency recovery owned it for a minute, and the
+1.5 s movement pause after a client stall was treated as "no villager sells
+string".
+
+- The pass defers with `BOT_RECOVERING` while emergency recovery owns the bot.
+- A stall-paused walk is retried up to three times; a walk that still fails
+  reports `MOVE_PAUSED` (transient) or `TRADE_UNREACHABLE` with the movement
+  error, never `NO_TRADE`.
+- Transient failures (`MOVE_PAUSED`, `BOT_RECOVERING`, `TRADE_UNREACHABLE`,
+  `BOT_NOT_READY`) retry after 10 s instead of the full 65 s; the Auto Trading
+  page shows `Retrying after <code>`.
 - `tests/auto-trading-live-path.test.js` drives the whole pass through the live
   adapter (`openVillager` → trade → `openContainer` → measured deposit) with a
   fake client, including the delayed-packet case and a chest that keeps nothing.
 
 ## Verified
 
-`npm test` 830/830 · `npm run lint` clean · `npm run validate` PASSED ·
+`npm test` 833/833 · `npm run lint` clean · `npm run validate` PASSED ·
 `npm run deploy:check` green · `npm run commands:audit` 0 failures over 50
 commands and 38 dashboard pages.
 

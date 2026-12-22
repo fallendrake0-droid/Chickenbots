@@ -446,7 +446,17 @@ to spend it on. The failure says what the bot actually saw, using a wider
 | `NO_VILLAGERS` | entities are tracked, but none is a villager (the error lists what it saw) |
 | `NO_FISHERMAN` | a villager exists, but the nearest is outside the trade radius (the error gives the distance) |
 | `NO_TRADE` | villagers are in reach, but none buys string for emeralds |
+| `TRADE_EXHAUSTED` | the fisherman's string trades are used up; it restocks over time |
 | `TRADE_UNVERIFIED` | the villager accepted the trade but no emerald reached the inventory |
+| `MOVE_PAUSED` | a client stall paused movement; the pass retries in ~10 s |
+| `TRADE_UNREACHABLE` | the villager is in range but the walk failed (the error names the reason) |
+| `BOT_RECOVERING` | emergency survival owns the bot; the pass retries in ~10 s |
+| `DEPOSIT_UNVERIFIED` | the chest answered but no emerald left the inventory, so nothing is counted as banked |
+
+Transient codes (`MOVE_PAUSED`, `BOT_RECOVERING`, `TRADE_UNREACHABLE`, `BOT_NOT_READY`)
+retry on a short backoff (`MC_TRADE_RETRY_MS`, 10 s) instead of waiting the full
+interval: a 1.5 s stall or a 60 s emergency recovery must not cost a minute of
+trading. World problems (`NO_FISHERMAN`, `NO_CHEST`, …) wait the full interval.
 
 `trade scan [bot|all]` prints the same observation without moving, typing or opening
 a window: entity count, villager count, and the nearest villager's distance. It is

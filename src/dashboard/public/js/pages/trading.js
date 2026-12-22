@@ -61,6 +61,10 @@ export const autoTradingPage = {
     const villagerRadius = sum(list, (row) => row.villagerRadius || 0) ? Math.max(...list.map((row) => row.villagerRadius || 0)) : 32;
     const chestRadius = sum(list, (row) => row.chestRadius || 0) ? Math.max(...list.map((row) => row.chestRadius || 0)) : 16;
     const command = (sample && sample.command) || '/strings';
+    // A transient failure (recovery running, a stall that paused movement)
+    // retries on a short backoff; the page says so instead of just counting down
+    // the 65 s interval.
+    const retryCode = sample && sample.lastCycle && sample.lastCycle.retry ? sample.lastCycle.code : null;
     const interval = Math.round(((sample && sample.intervalMs) || 65000) / 1000);
     return `
       <div class="page">
@@ -75,7 +79,7 @@ export const autoTradingPage = {
           ${statCard({ label: 'Emeralds held', value: num(emeralds), iconName: 'database', tone: emeralds ? 'warning' : 'success', context: emeralds ? 'Waiting for a chest' : 'Nothing pending' })}
           ${statCard({ label: 'Trades', value: num(trades), iconName: 'refresh', tone: trades ? 'info' : 'neutral', context: 'Verified villager trades' })}
           ${statCard({ label: 'Earned / banked', value: `${num(earned)}<small> / ${num(banked)}</small>`, iconName: 'award', tone: banked ? 'success' : 'neutral', context: 'Emeralds earned · deposited in a chest' })}
-          ${statCard({ label: 'Next pass', value: armed ? waitText(nextRun) : '—', iconName: 'clock', tone: armed ? 'info' : 'neutral', context: `Fixed ${interval}s wait between passes` })}
+          ${statCard({ label: 'Next pass', value: armed ? waitText(nextRun) : '—', iconName: 'clock', tone: armed ? (retryCode ? 'warning' : 'info') : 'neutral', context: retryCode ? `Retrying after ${esc(retryCode)}` : `Fixed ${interval}s wait between passes` })}
         </div>
         <section class="card">
           <div class="card-header"><div class="card-title">${icon('boxes')} The loop</div><span class="tiny muted">${interval}s per pass</span></div>

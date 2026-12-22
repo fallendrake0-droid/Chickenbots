@@ -258,6 +258,50 @@ test('the trade command arms, reports and disarms the fleet', async () => {
   }
 });
 
+test('a stall-paused walk is retried instead of failing the pass', async () => {
+  const { bot, actions } = fixture();
+  const realGoTo = bot.goTo.bind(bot);
+  let attempts = 0;
+  bot.goTo = async (pos, opts) => {
+    attempts += 1;
+    if (attempts <= 2) return { ok: false, stalled: true, error: 'movement paused while resynchronising after a client stall' };
+    return realGoTo(pos, opts);
+  };
+  const auto = new AutoTrader({ bot, inventory: actions.inventory, sleep: async () => {} });
+  auto.setEnabled(true);
+  const result = await auto.runCycle({ force: true });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.code, 'TRADED', JSON.stringify(result));
+  assert.equal(result.steps.filter((step) => step.name === 'approach-retry').length, 2, 'the walk was retried twice');
+  assert.ok(attempts >= 3, `the villager was approached again (${attempts} goTo calls)`);
+});
+
+test('a walk that never recovers reports MOVE_PAUSED and retries soon', async () => {
+  const { bot, actions } = fixture();
+  bot.goTo = async () => ({ ok: false, stalled: true, error: 'movement paused while resynchronising after a client stall' });
+  const auto = new AutoTrader({ bot, inventory: actions.inventory, sleep: async () => {} });
+  auto.setEnabled(true);
+  const result = await auto.runCycle({ force: true });
+  assert.equal(result.ok, false, JSON.stringify(result));
+  assert.equal(result.code, 'MOVE_PAUSED', JSON.stringify(result));
+  assert.match(result.error, /could not reach/);
+  assert.equal(result.retry, true);
+  assert.ok(result.nextRunAt - auto.now() <= auto.retryMs + 5, 'a transient failure retries on the short backoff');
+  assert.equal(result.trades, 0);
+});
+
+test('a recovering bot defers the pass instead of reporting a trade failure', async () => {
+  const { bot, actions } = fixture();
+  const auto = new AutoTrader({ bot, inventory: actions.inventory, sleep: async () => {}, recovery: { state: 'RECOVERING' } });
+  auto.setEnabled(true);
+  const result = await auto.runCycle({ force: true });
+  assert.equal(result.ok, false, JSON.stringify(result));
+  assert.equal(result.code, 'BOT_RECOVERING', JSON.stringify(result));
+  assert.match(result.error, /recovery is RECOVERING/);
+  assert.equal(result.retry, true);
+  assert.equal(result.stringsRequested, 0, 'nothing is typed while the bot is recovering');
+});
+
 test('trade scan reports what each bot can see and touches nothing', async () => {
   const { createRuntime } = require('./support/fleet');
   const runtime = await createRuntime({ simulate: true, connect: false, dashboard: false });

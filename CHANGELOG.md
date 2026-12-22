@@ -96,6 +96,12 @@ off by default and is armed with `trade on`.
   stay with the bot.
 - **`TRADE_EXHAUSTED`** separates "this fisherman has used all of its string
   trades" (it restocks over time) from "this villager does not buy string".
+- **Trading waits for emergency recovery.** A pass used to path to the villager
+  while the bot was fleeing a creeper and reported the movement refusal as
+  `NO_TRADE — movement paused while resynchronising after a client stall`. The
+  pass now defers with `BOT_RECOVERING`, retries a stall-paused walk (up to 3
+  attempts), and reports `MOVE_PAUSED` / `TRADE_UNREACHABLE` with the real
+  reason. Transient codes retry on a 10 s backoff instead of the full 65 s.
 - `tests/auto-trading-live-path.test.js` runs the whole pass through the live
   adapter — `RealBot.openVillager()` → trade → inventory re-read →
   `RealBot.openContainer()` → measured deposit — against a fake client, so the
@@ -126,7 +132,7 @@ off by default and is armed with `trade on`.
 
 ### Verified
 
-`npm test` 830/830, `npm run lint` clean, `npm run validate` PASSED,
+`npm test` 833/833, `npm run lint` clean, `npm run validate` PASSED,
 `npm run deploy:check` and `npm run commands:audit` green with 50 commands and
 38 navigation pages. The live connection path was not exercised against
 `chungismp.swiftservers.org`; the loop is verified against the same adapter contract in

@@ -10,6 +10,22 @@ const VILLAGER_TYPES = new Set(['villager', 'wandering_trader']);
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
 /**
+ * Failures that say "not now", not "not possible": emergency recovery, a client
+ * stall that paused movement, a walk that was interrupted, a dead socket. These
+ * retry on a short backoff instead of the full 65 s interval.
+ */
+const TRANSIENT_CODES = new Set(['BOT_RECOVERING', 'BOT_NOT_READY', 'TRADE_UNREACHABLE', 'MOVE_PAUSED']);
+
+/** A movement failure caused by a stall/resync pause rather than the world. */
+function isTransientMove(move) {
+  if (!move) return false;
+  if (move.stalled === true) return true;
+  if (move.code && TRANSIENT_CODES.has(move.code)) return true;
+  const text = String(move.error || '');
+  return /stall|resync|paused movement|movement paused|superseded|not ready|tick loop/i.test(text);
+}
+
+/**
  * Auto trading loop.
  *
  * One pass is:
@@ -37,6 +53,7 @@ class AutoTrader {
     logger = null,
     now = () => Date.now(),
     sleep = defaultSleep,
+    recovery = null,
     settings = {}
   } = {}) {
     if (!bot) throw new Error('AutoTrader requires a bot');
@@ -51,6 +68,11 @@ class AutoTrader {
     this.stringItem = String(cfg.stringItem || 'string');
     this.currencyItem = String(cfg.currencyItem || 'emerald');
     this.intervalMs = Math.max(1000, Number(cfg.intervalMs) || 65000);
+    // A pass that failed for a transient reason (the bot was recovering, a
+    // client stall paused movement, the walk was interrupted) must not sit out
+    // the full interval: retry soon instead of waiting 65 s for a 1.5 s pause.
+    this.retryMs = Math.max(2000, Math.min(this.intervalMs, Number(cfg.retryMs) || 10000));
+    this.recovery = recovery;
     this.stringWaitMs = Math.max(250, Number(cfg.stringWaitMs) || 6000);
     this.stringPollMs = Math.max(50, Number(cfg.stringPollMs) || 250);
     this.villagerRadius = Math.max(2, Number(cfg.villagerRadius) || 32);
@@ -155,6 +177,8 @@ class AutoTrader {
       villagerRadius: this.villagerRadius,
       chestRadius: this.chestRadius,
       searchRadius: this.searchRadius,
+      retryMs: this.retryMs,
+      recovery: (this.recovery && this.recovery.state) || null,
       scan: this.lastScan || null,
       nextRunAt: this.nextRunAt,
       waitMs: this.nextRunAt ? Math.max(0, this.nextRunAt - now) : 0,
@@ -189,6 +213,16 @@ class AutoTrader {
         return this._finishCycle(cycle, {
           ok: false, code: 'BOT_NOT_READY',
           error: this.bot.ready === false ? 'bot is not ready' : 'bot is dead'
+        });
+      }
+      // Emergency survival owns the bot while it is recovering: a path to the
+      // villager would be refused or, worse, would fight the retreat. Defer the
+      // pass and try again shortly instead of reporting a trading failure.
+      const recoveryState = this.recovery && this.recovery.state;
+      if (recoveryState && recoveryState !== 'ACTIVE') {
+        return this._finishCycle(cycle, {
+          ok: false, code: 'BOT_RECOVERING',
+          error: `emergency recovery is ${recoveryState}; trading waits for it to finish`
         });
       }
       // 1. Anything left from an earlier pass is banked first; a crash between
@@ -252,8 +286,10 @@ class AutoTrader {
 
   _finishCycle(cycle, outcome) {
     const finishedAt = this.now();
+    const transient = TRANSIENT_CODES.has(outcome.code);
     const result = {
       ...outcome,
+      retry: transient || undefined,
       bot: this.bot.name,
       at: cycle.at,
       durationMs: Math.max(0, finishedAt - cycle.at),
@@ -265,7 +301,7 @@ class AutoTrader {
       emeraldsDeposited: cycle.emeraldsDeposited,
       villager: cycle.villager,
       chest: cycle.chest,
-      nextRunAt: this.enabled ? finishedAt + this.intervalMs : null
+      nextRunAt: this.enabled ? finishedAt + (transient ? this.retryMs : this.intervalMs) : null
     };
     this.running = false;
     this.stopRequested = false;
@@ -275,7 +311,8 @@ class AutoTrader {
       code: result.code || null, error: result.error || null,
       stringsReceived: result.stringsReceived, trades: result.trades,
       emeraldsEarned: result.emeraldsEarned, emeraldsDeposited: result.emeraldsDeposited,
-      durationMs: result.durationMs, villager: result.villager, chest: result.chest
+      durationMs: result.durationMs, villager: result.villager, chest: result.chest,
+      retry: Boolean(result.retry)
     };
     if (result.ok === true) {
       this.stats.completed++;
@@ -501,9 +538,21 @@ class AutoTrader {
       if (this.stopRequested) break;
       const label = villager.profession || villager.name || `entity ${villager.id}`;
       if (typeof this.bot.goTo === 'function' && villager.position) {
-        const move = await this.bot.goTo(villager.position, { range: this.approachRange, timeoutMs: 15000, priority: 'task', owner: 'auto-trading' });
+        let move = null;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          move = await this.bot.goTo(villager.position, { range: this.approachRange, timeoutMs: 15000, priority: 'task', owner: 'auto-trading' });
+          if (!move || move.ok !== false) break;
+          if (this.stopRequested || !isTransientMove(move)) break;
+          // A client stall pauses movement for ~1.5 s; walking away from that
+          // would report "no trade" for a villager standing three blocks away.
+          this._step(cycle, 'approach-retry', { attempt, error: move.error || null });
+          await this.sleep(700 * attempt);
+        }
         if (move && move.ok === false) {
-          lastError = move.error || 'could not reach the villager';
+          // "Not now" (a stall pause) retries on the short backoff; "not
+          // reachable" is a world problem and waits the full interval.
+          lastCode = isTransientMove(move) ? 'MOVE_PAUSED' : 'TRADE_UNREACHABLE';
+          lastError = `could not reach the ${label} at ${Math.round(villager.position.x)},${Math.round(villager.position.y)},${Math.round(villager.position.z)}: ${move.error || 'movement failed'}`;
           this._step(cycle, 'approach-failed', lastError);
           continue;
         }

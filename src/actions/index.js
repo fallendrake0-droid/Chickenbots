@@ -83,7 +83,7 @@ class BotActions {
     this.exploration = new ExplorationController({ bot, memory, home: this.home, logger: this.logger, teamIndex: index });
     this.inventory = new InventoryManager({ bot, ledger, memory, logger: this.logger, home: this.home });
     // Auto trading reuses the inventory manager's leased, verified deposits.
-    this.trading = new AutoTrader({ bot, inventory: this.inventory, memory, logger: this.logger });
+    this.trading = new AutoTrader({ bot, inventory: this.inventory, memory, logger: this.logger, recovery: this.recovery });
     // Keep the cached status in step with the loop: trading changes on every
     // pass, while the round-robin only revisits this controller every 13 ticks.
     this.trading.onChange = () => this.refreshStatus({ name: 'trading' });
