@@ -11,6 +11,16 @@ const {
 const { inWorkZone, clampToWorkZone, outsideWorkZone, workZone } = require('../world/workZone');
 const { oreKey } = require('./reservations');
 
+/** Items gained between two aggregate inventory maps. */
+function inventoryGain(before = {}, after = {}) {
+  const gained = {};
+  for (const [name, count] of Object.entries(after || {})) {
+    const delta = Number(count) - Number(before[name] || 0);
+    if (delta > 0) gained[name] = delta;
+  }
+  return gained;
+}
+
 const PICKAXE_FOR_TIER = { 1: 'wooden_pickaxe', 2: 'stone_pickaxe', 3: 'iron_pickaxe', 4: 'diamond_pickaxe' };
 const PICKAXE_RECIPES = {
   wooden_pickaxe: { planks: 3, stick: 2 },
@@ -20,6 +30,11 @@ const PICKAXE_RECIPES = {
 };
 
 const HAZARDS = new Set(['lava', 'flowing_lava', 'water', 'flowing_water', 'bedrock', 'spawner']);
+
+// Mining approaches may tunnel, but only through plain rock and soil. Chests,
+// beds, doors, crops, player builds and ores are never on this list.
+const { DEFAULT_DIG_WHITELIST } = require('../navigation/movements');
+const APPROACH_DIG = Object.freeze({ allowDig: true, digWhitelist: DEFAULT_DIG_WHITELIST.slice() });
 
 const NEIGHBOUR_OFFSETS = [
   [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]
@@ -431,7 +446,7 @@ class MiningController {
     this.inventory = null;
     this.woodcutting = null;
     this.stats = {
-      oresMined: 0, blocksDug: 0, hazardsAvoided: 0, torchesPlaced: 0, tunnels: 0,
+      oresMined: 0, blocksDug: 0, hazardsAvoided: 0, torchesPlaced: 0, tunnels: 0, junkDropped: 0, inventoryFullStops: 0,
       toolBootstraps: 0, toolTier: 0,
       // Cooperative-scan telemetry. Bounded counters only; never a history.
       scanSlices: 0, scanYields: 0, scanBlockReads: 0, scanMaxSliceMs: 0,
@@ -783,6 +798,39 @@ class MiningController {
     return { safe: hazards.length === 0, hazards };
   }
 
+  /**
+   * Free slots, after throwing away junk the fleet never needs. Returns
+   * `{ok:false}` when the bot is still full, so mining can ask for a deposit
+   * instead of dropping ore on the ground to despawn.
+   */
+  async _ensureInventorySpace() {
+    const free = () => {
+      if (typeof this.bot.inventorySlots === 'function') {
+        const usage = this.bot.inventorySlots();
+        if (usage && Number.isFinite(Number(usage.free))) return Number(usage.free);
+      }
+      if (typeof this.bot.isInventoryFull === 'function') return this.bot.isInventoryFull() ? 0 : 36;
+      return 36;
+    };
+    // One free slot is enough for one ore: its drop is a single stack. Only a
+    // genuinely full inventory stops the dig.
+    let available = free();
+    if (available >= 1) return { ok: true, free: available };
+    if (typeof this.bot.dropJunk === 'function') {
+      try {
+        const dropped = await this.bot.dropJunk();
+        if (dropped && Array.isArray(dropped.dropped) && dropped.dropped.length) {
+          this.stats.junkDropped = (this.stats.junkDropped || 0) + dropped.dropped.length;
+        }
+      } catch (_) { /* junk cleanup is best effort */ }
+    }
+    if (typeof this.bot.organise === 'function') {
+      try { await this.bot.organise(); } catch (_) { /* best effort */ }
+    }
+    available = free();
+    return { ok: available >= 1, free: available };
+  }
+
   _toolOk(oreName) {
     const required = requiredPickaxeTier(oreName);
     const tool = this.bot.bestToolFor ? this.bot.bestToolFor('pickaxe') : null;
@@ -1032,6 +1080,16 @@ class MiningController {
     if (!current || current.name !== block.name) {
       return { ok: false, code: 'STALE_TARGET', error: 'block changed while checking hazards' };
     }
+    // A full inventory is why ore drops end up on the ground and despawn. Check
+    // it before every ore, free what may be freed, and refuse the dig rather
+    // than counting items the fleet does not have.
+    const space = await this._ensureInventorySpace();
+    if (!space.ok) {
+      return {
+        ok: false, code: 'INVENTORY_FULL', error: 'inventory is full; deposit before mining',
+        ore: block.name, position: { ...pos }, free: space.free
+      };
+    }
     const tool = this._toolOk(block.name);
     if (!tool.ok) {
       return {
@@ -1059,7 +1117,7 @@ class MiningController {
         return { ok: false, code: 'STALE_TARGET', error: 'world or connection changed before this ore', ore: block.name, position: { ...pos } };
       }
       if (distance(this.bot.position, pos) > 4.4) {
-        const move = await this.bot.goTo(pos, { range: 3, timeoutMs: remaining(12000) });
+        const move = await this.bot.goTo(pos, { range: 3, timeoutMs: remaining(12000), ...APPROACH_DIG });
         if (move && move.ok === false) return { ok: false, error: move.error, ore: block.name };
         // goTo() can outlive a reconnect or a dimension change. Never dig a
         // block from the new world using coordinates discovered in the old one.
@@ -1075,14 +1133,23 @@ class MiningController {
       if (!current || current.name !== block.name) {
         return { ok: false, code: 'STALE_TARGET', error: 'ore changed before it could be mined', ore: block.name, position: { ...pos } };
       }
+      const beforeInventory = { ...(this.bot.inventory || {}) };
       const dig = await this._digVerified(pos, block.name, remaining(20000));
       if (!dig.ok) return { ...dig, ore: block.name };
       this.stats.blocksDug++;
       this.stats.oresMined++;
       const drop = ORE_DROPS[block.name];
-      this.mined[drop] = (this.mined[drop] || 0) + 1;
       // A fleet run collects once at the end; a single dig still collects now.
-      if (collect && typeof this.bot.collectDrops === 'function') await this.bot.collectDrops(6);
+      if (collect && typeof this.bot.collectDrops === 'function') await this.bot.collectDrops(6, { target: pos });
+      // Truthful yield: lapis gives 4-9, redstone 4-5, copper 2-5, fortune
+      // multiplies and silk touch gives the block. Count what the inventory
+      // actually gained, never "one per ore".
+      const gained = collect
+        ? inventoryGain(beforeInventory, this.bot.inventory || {})
+        : { ...(dig.drops || {}) };
+      const counted = Object.entries(gained).filter(([, count]) => Number(count) > 0);
+      for (const [name, count] of counted) this.mined[name] = (this.mined[name] || 0) + Number(count);
+      const gainedTotal = counted.reduce((sum, [, count]) => sum + Number(count), 0);
       if (this.memory) {
         this.memory.observe({
           type: 'ORE_DEPOSIT', resource: block.name, position: { ...pos }, reportedBy: this.bot.name,
@@ -1091,10 +1158,20 @@ class MiningController {
       }
       if (this.ledger) {
         this.ledger.updateBotInventory(this.bot.name, this.bot.inventory);
-        const reserve = this.ledger.reserve(drop, 1, { purpose: 'mining', owner: this.bot.name });
-        if (reserve.ok) this.ledger.commit(reserve.reservation.id, 1);
+        const reserves = counted.length ? counted : [[drop, 1]];
+        for (const [name, count] of reserves) {
+          const reserve = this.ledger.reserve(name, Number(count), { purpose: 'mining', owner: this.bot.name });
+          if (reserve.ok) this.ledger.commit(reserve.reservation.id, Number(count));
+        }
       }
-      return { ok: true, ore: block.name, drop, position: { ...pos } };
+      return {
+        ok: true, ore: block.name, drop,
+        // `collect:false` (a fleet sweep collects once at the end) has no
+        // inventory delta yet; one ore is still at least one drop.
+        count: gainedTotal || counted.length || (drop ? 1 : 0),
+        gained: counted.length ? Object.fromEntries(counted) : (drop ? { [drop]: 1 } : {}),
+        position: { ...pos }
+      };
     } finally {
       if (lease && lease.ok) this.reservations.release(key, this.bot.name);
     }
@@ -1192,7 +1269,7 @@ class MiningController {
         });
       if (distance(this.bot.position, target) > 4.4) {
         const moveTimeout = Math.max(800, Math.min(12000, deadline - Date.now()));
-        const move = await this.bot.goTo(stance || target, { range: 1, timeoutMs: moveTimeout });
+        const move = await this.bot.goTo(stance || target, { range: 1, timeoutMs: moveTimeout, ...APPROACH_DIG });
         if (move && move.ok === false) {
           results.push({ ok: false, error: move.error });
           continue;
@@ -1244,7 +1321,7 @@ class MiningController {
         const block = this.bot.getBlock(below);
         const head = this.bot.getBlock({ x: below.x, y: below.y + 1, z: below.z });
         if ((!block || block.name === 'air') && (!head || head.name === 'air')) {
-          const move = await this.bot.goTo(below, { range: 0, timeoutMs: Math.max(800, Math.min(12000, deadline - Date.now())) });
+          const move = await this.bot.goTo(below, { range: 0, timeoutMs: Math.max(800, Math.min(12000, deadline - Date.now())), ...APPROACH_DIG });
           if (!move || move.ok === false) break;
           if (!this._stillCurrent(scan.generation, scan.dimension)) {
             results.push({ ok: false, code: 'STALE_TARGET', error: 'world or connection changed while entering the shaft' });
@@ -1263,7 +1340,7 @@ class MiningController {
         const isWanted = stair.block === blockName || (blockName === 'stone' && stair.block === 'deepslate');
         if (isWanted) mined++;
         results.push({ ok: true, block: stair.block, position: below, shaft: true, climbable: true });
-        const move = await this.bot.goTo(below, { range: 0, timeoutMs: Math.max(800, Math.min(12000, deadline - Date.now())) });
+        const move = await this.bot.goTo(below, { range: 0, timeoutMs: Math.max(800, Math.min(12000, deadline - Date.now())), ...APPROACH_DIG });
         if (!move || move.ok === false) break;
         if (!this._stillCurrent(scan.generation, scan.dimension)) {
           results.push({ ok: false, code: 'STALE_TARGET', error: 'world or connection changed while descending the shaft' });
@@ -1427,17 +1504,24 @@ class MiningController {
       });
       results.push(result);
       if (result.code === 'ORE_RESERVED' || result.code === 'OUTSIDE_WORK_ZONE') continue;
+      // A full inventory stops the sweep. Continuing would drop ore on the
+      // ground and count resources the fleet does not have.
+      if (result.code === 'INVENTORY_FULL') { this.stats.inventoryFullStops += 1; break; }
       if (result.code === 'CANCELLED' || result.code === 'NOT_READY') break;
       if (this.bot.health <= config.mining.retreatHealth) break;
     }
     const mined = results.filter((r) => r.ok).length;
+    const depositNeeded = results.some((r) => r.code === 'INVENTORY_FULL');
     // One pickup sweep for the run instead of a pathfind/scan per ore.
     if (mined > 0 && typeof this.bot.collectDrops === 'function') {
       await this.bot.collectDrops(8).catch(() => null);
     }
     const elapsedMs = Date.now() - startedAt;
-    const breakdown = results.filter((row) => row.ok && row.drop).reduce((out, row) => {
-      out[row.drop] = (out[row.drop] || 0) + 1;
+    // Real counts, not one per ore: lapis 4-9, redstone 4-5, copper 2-5, and
+    // Fortune multiplies. Mineflayer's inventory delta is the authority.
+    const breakdown = results.filter((row) => row.ok).reduce((out, row) => {
+      const gained = row.gained && Object.keys(row.gained).length ? row.gained : { [row.drop]: 1 };
+      for (const [name, count] of Object.entries(gained)) out[name] = (out[name] || 0) + Number(count);
       return out;
     }, {});
     if (mined > 0) {
@@ -1449,6 +1533,8 @@ class MiningController {
       breakdown,
       skipped: results.filter((r) => !r.ok).length,
       reserved,
+      code: depositNeeded ? 'INVENTORY_FULL' : undefined,
+      needsDeposit: depositNeeded,
       results,
       elapsedMs,
       zone: this.zone(),
@@ -1502,7 +1588,7 @@ class MiningController {
       const block = this.bot.getBlock(below);
       const head = this.bot.getBlock({ x: below.x, y: below.y + 1, z: below.z });
         if ((!block || block.name === 'air') && (!head || head.name === 'air')) {
-          const move = await this.bot.goTo(below, { range: 0, timeoutMs: Math.max(800, Math.min(12000, deadline - Date.now())) });
+          const move = await this.bot.goTo(below, { range: 0, timeoutMs: Math.max(800, Math.min(12000, deadline - Date.now())), ...APPROACH_DIG });
           if (!move || move.ok === false) break;
           if (!this._stillCurrent(generation, dimension)) {
             results.push({ ok: false, code: 'STALE_TARGET', error: 'world or connection changed while entering the shaft' });
@@ -1524,7 +1610,7 @@ class MiningController {
       } else {
         results.push({ ok: true, block: stair.block, shaft: true, climbable: true });
       }
-      const move = await this.bot.goTo(below, { range: 0, timeoutMs: Math.max(800, Math.min(12000, deadline - Date.now())) });
+      const move = await this.bot.goTo(below, { range: 0, timeoutMs: Math.max(800, Math.min(12000, deadline - Date.now())), ...APPROACH_DIG });
       if (!move || move.ok === false) break;
       if (!this._stillCurrent(generation, dimension)) {
         results.push({ ok: false, code: 'STALE_TARGET', error: 'world or connection changed while descending the shaft' });
@@ -1599,7 +1685,7 @@ class MiningController {
         // already reach the cell from the tunnel, dig it from here; only travel
         // when it is genuinely far away.
         if (distance(this.bot.position, pos) > 4.4) {
-          const move = await this.bot.goTo(pos, { range: 2, timeoutMs: remaining(12000) });
+          const move = await this.bot.goTo(pos, { range: 2, timeoutMs: remaining(12000), ...APPROACH_DIG });
           if (move && move.ok === false) { stopped = { reason: move.error, position: pos }; break; }
           if (!this._stillCurrent(generation, dimension)) {
             stopped = { code: 'STALE_TARGET', reason: 'world or connection changed while moving in the branch', position: pos };

@@ -28,6 +28,25 @@ const HOSTILE = new Set([
 
 const FLUID_BLOCKS = new Set(['water', 'lava', 'flowing_water', 'flowing_lava']);
 const EMPTY_BLOCKS = new Set(['air', 'cave_air', 'void_air']);
+// Blocks that fall when the block below them is removed. Digging one opens a
+// column: the cell refills from above and the caller must keep going.
+const GRAVITY_BLOCKS = new Set([
+  'gravel', 'sand', 'red_sand', 'suspicious_sand', 'suspicious_gravel',
+  'anvil', 'chipped_anvil', 'damaged_anvil', 'pointed_dripstone'
+]);
+const GRAVITY_SUFFIX = /_concrete_powder$/;
+const SHOVEL_BLOCKS = new Set([
+  'dirt', 'grass_block', 'coarse_dirt', 'rooted_dirt', 'podzol', 'mycelium', 'farmland',
+  'dirt_path', 'soul_sand', 'soul_soil', 'sand', 'red_sand', 'gravel', 'clay', 'mud',
+  'snow', 'snow_layer', 'moss_block', 'sculk', 'sculk_vein', 'clay_ball'
+]);
+const NO_TOOL_BLOCKS = /(_leaves$|^.*_wool$|^cobweb$|^vine$|^glow_lichen$|_sapling$|_propagule$|^short_grass$|^tall_grass$|^fern$|^large_fern$|_kelp$|_seagrass$|^lily_pad$)/;
+// Standing in these to pick up a drop is never worth it.
+const UNEASY_BLOCKS = new Set(['lava', 'flowing_lava', 'fire', 'soul_fire', 'magma_block', 'campfire', 'sweet_berry_bush', 'cactus', 'powder_snow']);
+
+function isGravityBlock(name) {
+  return GRAVITY_BLOCKS.has(name) || GRAVITY_SUFFIX.test(name);
+}
 
 // One movement owner per bot lives in navigation/arbiter.js. This module only
 // forwards named priorities; it must not keep a second priority table.
@@ -3534,26 +3553,66 @@ class RealBot extends BotAdapter {
   async consume(itemName = null) {
     const check = this._assertReady();
     if (check) return check;
+    // One bite at a time: safety pre-emption and a command can both ask at
+    // once, and two overlapping bot.consume() calls reject each other.
+    if (this._eating) return { ok: false, code: 'EATING', error: 'already eating' };
     let foodName = itemName;
     if (!foodName) {
+      // Golden apples are an emergency heal, never a snack: allowSpecial stays
+      // off here and only emergencyHeal passes an explicit name.
       const choice = this.bestFoodItem({ critical: this.food <= 6 });
       if (!choice) return { ok: false, error: 'no food' };
       foodName = choice.name;
     }
-    const item = this._findItem(foodName);
+    let item = this._findItem(foodName);
     if (!item) return { ok: false, error: `no ${foodName} in inventory` };
-    if (this.bot.food >= 20 && !FOODS[foodName]?.special && !/potion|milk_bucket/.test(foodName)) return { ok: false, error: 'not hungry' };
+    const special = Boolean(FOODS[foodName]?.special) || /potion|milk_bucket/.test(foodName);
+    if (Number(this.bot.food) >= 20 && !special) return { ok: false, error: 'not hungry' };
+    if (this.bot.usingHeldItem) return { ok: false, code: 'ITEM_IN_USE', error: 'another item is already in use' };
+
+    this._eating = true;
+    // Pause the walk for the bite. A running pathfinder re-equips tools and
+    // cancels the eat halfway through.
+    const pathfinder = this.bot.pathfinder;
+    const pausedGoal = pathfinder && typeof pathfinder.setGoal === 'function'
+      ? (pathfinder.goal || this.bot.pathfinder.goal || null)
+      : null;
+    const motionToken = this._motion ? this._motion.token : null;
     try {
-      await this.bot.equip(item, 'hand');
-      await this.bot.consume();
-    } catch (err) {
-      return { ok: false, error: err.message };
+      if (pausedGoal) {
+        try { pathfinder.setGoal(null); } catch (_) { /* optional */ }
+      }
+      try {
+        await this._withTimeout(this.bot.equip(item, 'hand'), 2000, 'equipping food timed out');
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+      // Re-check before the bite: another caller may have eaten meanwhile, and
+      // the server is authoritative about hunger.
+      if (Number(this.bot.food) >= 20 && !special) return { ok: false, error: 'not hungry' };
+      const held = this._findItem(foodName) || item;
+      if (!held) return { ok: false, error: `no ${foodName} in inventory` };
+      try {
+        await this._withTimeout(this.bot.consume(), 5000, 'eating timed out', () => {
+          try { this.bot.deactivateItem(); } catch (_) { /* optional */ }
+        });
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+      this.stats.eaten++;
+      this.health = this.bot.health;
+      this.food = this.bot.food;
+      this._syncInventory();
+      return { ok: true, item: foodName, food: this.food };
+    } finally {
+      this._eating = false;
+      // Resume only when this call still owns the movement slot; a superseded
+      // walk must not have its goal restored behind the winner's back.
+      if (pausedGoal && this.bot.pathfinder && typeof this.bot.pathfinder.setGoal === 'function'
+        && (!this._motion || this._motion.token === motionToken)) {
+        try { this.bot.pathfinder.setGoal(pausedGoal); } catch (_) { /* optional */ }
+      }
     }
-    this.stats.eaten++;
-    this.health = this.bot.health;
-    this.food = this.bot.food;
-    this._syncInventory();
-    return { ok: true, item: foodName, food: this.food };
   }
 
   /** Current respawn anchor as reported by the server. */
@@ -3897,33 +3956,70 @@ class RealBot extends BotAdapter {
     return { ok: true, moved, skipped, protected: ['combat gear', 'totems', 'food', 'valuables'] };
   }
 
-  async collectDrops(radius = 12) {
+  /**
+   * Pick up drops around the bot.
+   *
+   * Ordered and bounded: nearest first, re-selected after each pickup (an
+   * entity that a teammate already took is gone), filtered to drops that
+   * belong to the dig when a `target` is given, and stopped by one shared
+   * deadline. Walking to every item entity in the radius used to take up to
+   * a minute, including items on lava and other players' trash.
+   */
+  async collectDrops(radius = 12, { target = null, deadlineMs = 8000 } = {}) {
     const check = this._assertReady();
     if (check) return check;
     // Item entities spawn on the server tick after the block breaks. Give that
     // tick a chance to arrive before scanning, or a real harvest looks empty.
     await sleep(120);
+    const deadlineAt = Date.now() + Math.max(500, Number(deadlineMs) || 8000);
+    const origin = target && finitePosition(target) ? target : null;
+    const safe = (entity) => {
+      const pos = entity.position;
+      if (![pos.x, pos.y, pos.z].every((value) => Number.isFinite(Number(value)))) return false;
+      if (distance(pos, this.position) > radius) return false;
+      // Never walk into lava, fire or a deep fall for a drop.
+      const feet = this._blockAt(pos);
+      const below = this._blockAt({ x: pos.x, y: pos.y - 1, z: pos.z });
+      for (const block of [feet, below]) {
+        if (!block) continue;
+        if (UNEASY_BLOCKS.has(block.name)) return false;
+      }
+      if (Number(pos.y) < Number(this.position.y) - 6) return false;
+      return true;
+    };
+    const candidates = () => Object.values(this.bot.entities || {})
+      .filter((entity) => entity && entity.name === 'item' && entity.position && safe(entity))
+      .filter((entity) => {
+        if (!origin) return true;
+        // A dig's drops land on or next to the broken block. A teammate's drop
+        // eight blocks away is not ours to chase.
+        return distance(entity.position, origin) <= 3.5;
+      })
+      .sort((a, b) => distance(a.position, this.position) - distance(b.position, this.position));
     this._syncInventory();
     const beforeInventory = { ...this.inventory };
-    const items = Object.values(this.bot.entities || {}).filter((e) => {
-      if (!e || e.name !== 'item' || !e.position) return false;
-      return [e.position.x, e.position.y, e.position.z].every((value) => Number.isFinite(Number(value)))
-        && distance(e.position, this.position) <= radius;
-    });
     const approached = [];
-    for (const entity of items) {
+    const seen = new Set();
+    while (Date.now() < deadlineAt) {
+      const next = candidates().find((entity) => !seen.has(entity.id));
+      if (!next) break;
+      seen.add(next.id);
+      // Re-check that the entity still exists: it may have been picked up by a
+      // teammate while we were walking to the previous one.
+      if (!this.bot.entities || !this.bot.entities[next.id]) continue;
       // A crop drop lands on the block the bot just broke. Asking the
       // pathfinder to walk one block to an item already inside pickup range
       // added a full navigation attempt per harvested crop.
-      const near = distance(entity.position, this.position) <= 0.75;
+      const near = distance(next.position, this.position) <= 0.75;
       let reached = true;
       let error = null;
       if (!near) {
-        const move = await this.goTo(entity.position, { range: 1, timeoutMs: 6000 });
+        const budget = Math.max(500, Math.min(6000, deadlineAt - Date.now()));
+        const move = await this.goTo(next.position, { range: 1, timeoutMs: budget });
         reached = move.ok !== false;
         error = move.error;
       }
-      approached.push({ id: entity.id, ok: reached, error });
+      approached.push({ id: next.id, ok: reached, error });
       // Reaching the item is not the same as owning it. Wait briefly for the
       // pickup packet so the inventory delta below is meaningful.
       if (reached) await sleep(near ? 40 : 80);
@@ -3934,13 +4030,14 @@ class RealBot extends BotAdapter {
     // A path success used to be counted as a pickup. Report only items that
     // actually entered the inventory; if item entities were present but
     // nothing was gained, say so instead of claiming success.
-    const noPickup = items.length > 0 && collected === 0;
+    const noPickup = approached.length > 0 && collected === 0;
     return {
       ok: !noPickup,
       collected,
       items: gained,
       approached: approached.filter((entry) => entry.ok).length,
-      candidates: items.length,
+      candidates: approached.length,
+      timedOut: Date.now() >= deadlineAt,
       error: noPickup ? 'no dropped item entered the inventory' : undefined
     };
   }
