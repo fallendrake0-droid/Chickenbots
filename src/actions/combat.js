@@ -744,6 +744,14 @@ class CombatController {
           this.target = target;
         }
       }
+      // A lit fuse is not a distance problem: leave now, whatever the range.
+      const fuse = typeof this.bot.fuseTicks === 'function' ? Number(this.bot.fuseTicks(target)) || 0 : 0;
+      if (fuse > 0) {
+        await this.retreat(target, { reason: 'creeper fuse lit', deadlineAt });
+        this.stats.hazardsAvoided = (this.stats.hazardsAvoided || 0) + 1;
+        results.push({ action: 'retreat', reason: 'creeper fuse lit', fuse });
+        break;
+      }
       const explosiveClose = Boolean(target.profile && target.profile.explosive && target.distance <= (target.profile.retreatBefore || 4));
       if (explosiveClose && this.bot.health <= 10) {
         await this.retreat(target, { reason: 'explosive proximity and low health', deadlineAt });

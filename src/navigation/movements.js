@@ -47,6 +47,9 @@ function resolvePolicy(settings = null, options = {}) {
     liquidCost: allowWater ? (Number(options.liquidCost) || 6) : 1e6,
     maxDrop, // kept for compatibility with callers reading the raw config value
     maxDropDown,
+    // Walking over farmland turns it to dirt. Bots route around a field unless
+    // a caller explicitly needs to stand on it.
+    avoidFarmland: options.avoidFarmland === undefined ? true : options.avoidFarmland !== false,
     digWhitelist: allowDig
       ? (Array.isArray(options.digWhitelist) && options.digWhitelist.length ? options.digWhitelist.slice() : DEFAULT_DIG_WHITELIST.slice())
       : [],
@@ -100,6 +103,10 @@ function configureMovements(movements, {
     for (const name of HAZARD_IDS) {
       const blockId = id(name);
       if (blockId !== null) avoid.add(blockId);
+    }
+    if (policy.avoidFarmland) {
+      const farmland = id('farmland');
+      if (farmland !== null) avoid.add(farmland);
     }
     if (movements.blocksToAvoid && typeof movements.blocksToAvoid.add === 'function') {
       for (const blockId of avoid) movements.blocksToAvoid.add(blockId);
@@ -166,6 +173,7 @@ function movementPolicy(settings = null, options = {}) {
     maxDropDown: policy.maxDropDown,
     openDoors: policy.openDoors,
     liquidCost: policy.liquidCost,
+    avoidFarmland: policy.avoidFarmland,
     digWhitelist: policy.digWhitelist,
     mode: policy.mode,
     avoids: HAZARD_IDS.slice(),

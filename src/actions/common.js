@@ -255,11 +255,20 @@ function teamNames(team) {
   return new Set((team && team.names) || config.team.names);
 }
 
+/**
+ * Is this entity one of ours?
+ *
+ * `username` is checked first: for a player entity `type` is the literal
+ * string 'player', so a type-first comparison can only ever match a bot that
+ * is *called* "player". Name/type stay as fallbacks for mock adapters and for
+ * mob-shaped entities.
+ */
 function isTeammate(entity, team) {
   if (!entity) return false;
-  if (entity.type && teamNames(team).has(entity.type)) return true;
-  if (entity.name && teamNames(team).has(entity.name)) return true;
-  if (entity.username && teamNames(team).has(entity.username)) return true;
+  const names = teamNames(team);
+  if (entity.username && names.has(entity.username)) return true;
+  if (entity.name && names.has(entity.name)) return true;
+  if (entity.type && entity.type !== 'player' && names.has(entity.type)) return true;
   return false;
 }
 

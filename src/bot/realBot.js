@@ -3798,6 +3798,7 @@ class RealBot extends BotAdapter {
         await new Promise((resolve) => setTimeout(resolve, 100));
         await this._aimAt(target);
       }
+      await this._waitForSwing();
       await this.bot.attack(target);
     }
     this.stats.attacked++;
@@ -3810,12 +3811,66 @@ class RealBot extends BotAdapter {
     return { ok: true, target: entity.name || entity.username, weapon: held, damage, health: observed, killed: killed || undefined };
   }
 
+  /**
+   * 1.9+ attack recharge.
+   *
+   * A swing before the attack meter is full deals reduced damage (as low as
+   * 20% right after an attack) and no knockback. Vanilla recovers the meter in
+   * `20 / attack_speed` ticks; a sword is 1.6 (12.5 ticks, 625ms), an axe 0.8
+   * to 1.0, a trident 1.1. Read it from the entity attributes and wait out the
+   * remainder of the previous swing.
+   */
+  _swingCooldownMs() {
+    let speed = 4;
+    const attributes = this.bot && this.bot.entity && this.bot.entity.attributes;
+    const attribute = attributes && (attributes['generic.attack_speed'] || attributes['attack_speed']);
+    if (attribute && Number(attribute.value) > 0) speed = Number(attribute.value);
+    else {
+      const held = (this.bot && this.bot.heldItem && this.bot.heldItem.name) || '';
+      if (/_sword$/.test(held)) speed = 1.6;
+      else if (/_axe$/.test(held)) speed = 1;
+      else if (/^trident$/.test(held)) speed = 1.1;
+    }
+    return Math.max(50, Math.round((20 / Math.max(0.1, speed)) * 50));
+  }
+
+  /** Wait until the attack meter is charged (a no-op for the first swing). */
+  async _waitForSwing() {
+    const cooldown = this._swingCooldownMs();
+    const last = Number(this._lastSwingAt) || 0;
+    const wait = cooldown - (this.now() - last);
+    if (wait > 0) await sleep(wait);
+    this._lastSwingAt = this.now();
+    return { cooldownMs: cooldown, waitedMs: Math.max(0, wait) };
+  }
+
   /** Aim at an observed entity; for projectiles lead its measured velocity. */
   async _aimAt(target, { lead = 0 } = {}) {
     const point = target.position.clone();
     if (lead > 0 && target.velocity && typeof target.velocity.clone === 'function') point.add(target.velocity.clone().scale(lead));
-    point.y += target.height || 1.5;
+    // Aim at the upper body (85% of the hitbox), not the top of the head: a
+    // hitbox-top aim overshoots a moving mob and misses at close range.
+    point.y += (Number(target.height) || 1.8) * 0.85;
     return this.bot.lookAt(point, true);
+  }
+
+  /**
+   * Ticks left on a creeper's fuse, 0 when it is not lit.
+   *
+   * Mineflayer exposes the raw metadata array. For a creeper, index 16 is the
+   * fuse state (1 = ignited) and 17 the countdown; the exact index moved
+   * between versions, so every numeric slot is inspected and the largest
+   * plausible fuse value is reported.
+   */
+  fuseTicks(entity) {
+    const target = entity && entity.metadata ? entity.metadata : null;
+    if (!target) return 0;
+    const values = Array.isArray(target) ? target : Object.values(target);
+    let fuse = 0;
+    for (const value of values) {
+      if (typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 30) fuse = Math.max(fuse, value);
+    }
+    return fuse;
   }
 
   async consume(itemName = null) {
@@ -4056,6 +4111,15 @@ class RealBot extends BotAdapter {
     }
     const self = this;
     let closed = false;
+    // The server can close the window at any time (another player, a plugin,
+    // a chunk unload). Without this listener the wrapper kept reporting an
+    // open container and every later withdraw silently did nothing.
+    const onWindowClose = (window) => {
+      if (window && window !== self.bot.currentWindow) return;
+      closed = true;
+      try { self.bot.removeListener('windowClose', onWindowClose); } catch (_) { /* optional */ }
+    };
+    if (typeof this.bot.on === 'function') this.bot.on('windowClose', onWindowClose);
     const readItems = () => {
       const out = {};
       try {
@@ -4071,7 +4135,7 @@ class RealBot extends BotAdapter {
       get closed() { return closed; },
       items: snapshot,
       withdraw: async (itemName, count = 1) => {
-        if (closed) return { ok: false, error: 'container is closed' };
+        if (closed) return { ok: false, code: 'WINDOW_CLOSED', error: 'container is closed' };
         const before = self.countItem(itemName);
         let error = null;
         try {
@@ -4103,7 +4167,7 @@ class RealBot extends BotAdapter {
         return { ok: true, item: itemName, count: gained, requested, partial: gained < requested, error: error || undefined };
       },
       deposit: async (itemName, count = 1) => {
-        if (closed) return { ok: false, error: 'container is closed' };
+        if (closed) return { ok: false, code: 'WINDOW_CLOSED', error: 'container is closed' };
         const before = self.countItem(itemName);
         let error = null;
         try {
@@ -4133,6 +4197,9 @@ class RealBot extends BotAdapter {
         return { ok: true, item: itemName, count: removed, requested, partial: removed < requested, error: error || undefined };
       },
       close: async () => {
+        if (typeof self.bot.removeListener === 'function') {
+          try { self.bot.removeListener('windowClose', onWindowClose); } catch (_) { /* optional */ }
+        }
         if (!closed) {
           lastItems = readItems();
           closed = true;
