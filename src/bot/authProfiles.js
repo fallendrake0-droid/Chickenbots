@@ -187,9 +187,29 @@ function resolveAuthProfile(id = 'none', overrides = {}) {
   return merged;
 }
 
+// Player-authored chat is never evidence about authentication. The shapes
+// below are how every supported chat format renders a player line, a whisper or
+// a reply; a server plugin that formats its own messages this way would have to
+// use plain system text instead.
+const PLAYER_CHAT_SHAPES = Object.freeze([
+  /^<[^>]+>\s/,          // <name> message
+  /^\[[^\]]+\]\s*</,    // [rank] <name> message
+  /^\S+ whispers to you:/i,
+  /^\[\S+ -> me\]/      // [name -> me] message
+]);
+
+function isPlayerChatLine(text) {
+  const value = String(text == null ? '' : text).trim();
+  if (!value) return false;
+  return PLAYER_CHAT_SHAPES.some((shape) => shape.test(value));
+}
+
 function classifyAuthText(text, profile = PROFILE_DEFINITIONS.none) {
   const clean = normalizeText(text);
   if (!clean) return { kind: 'empty', text: '' };
+  if (isPlayerChatLine(clean)) {
+    return { kind: 'unknown', prompt: false, success: false, failure: false, notRegistered: false, alreadyRegistered: false, text: clean, playerChat: true };
+  }
   const prompt = profile.promptRe && profile.promptRe.test(clean);
   const failure = profile.failureRe && profile.failureRe.test(clean);
   const registered = ALREADY_REGISTERED_RE.test(clean);
@@ -212,7 +232,9 @@ function buildAuthCommand(template, password) {
   if (!source) throw new Error('authentication command template is empty');
   if (!/\{password\}/.test(source)) throw new Error('authentication command template must contain {password}');
   if (typeof password !== 'string' || password.length === 0) throw new Error('authentication password is missing');
-  return source.replace(/\{password\}/g, password);
+  // A function replacer: a string replacement would expand `$&`, `$'` and `$n`
+  // inside the password, silently corrupting it before it is sent.
+  return source.replace(/\{password\}/g, () => password);
 }
 
 function redactAuthCommand(command, password) {
@@ -248,6 +270,7 @@ module.exports = {
   normalizeText,
   resolveAuthProfile,
   classifyAuthText,
+  isPlayerChatLine,
   buildAuthCommand,
   redactAuthCommand,
   validateAuthProfile

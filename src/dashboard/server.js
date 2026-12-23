@@ -14,8 +14,12 @@ const { worldSnapshot, worldPulse } = require('./worldView');
 const { buildInfo, buildUptimeMs } = require('./buildInfo');
 const { buildManifest, availabilityFacts, commandEnvelope } = require('../commands/manifest');
 const { createJobStore } = require('../commands/jobs');
+const { isLoopbackHost, isAllowedHost } = require('../util/net');
+const { sanitizeFilename } = require('../util/safePath');
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
+const SESSION_TTL_MS = 6 * 60 * 60 * 1000;
+const SESSION_RENEW_BEFORE_MS = 60 * 60 * 1000;
 const SHELL_ROUTES = Object.freeze(new Set([
   'overview', 'world', 'activity', 'notifications', 'commands',
   'bots', 'navigation', 'players', 'team', 'profiles', 'connections',
@@ -48,7 +52,7 @@ function attachmentFilename(value, extension = '') {
  */
 function dashboardBindProblem({ host, token, allowInsecure } = {}) {
   if (token) return null;
-  if (LOOPBACK_HOSTS.has(String(host || '').toLowerCase())) return null;
+  if (isLoopbackHost(host)) return null;
   if (allowInsecure === true) return null;
   return `refusing to expose the unauthenticated control plane on ${host}; bind 127.0.0.1, set DASHBOARD_TOKEN, or set DASHBOARD_ALLOW_INSECURE=true for a trusted local preview`;
 }
@@ -67,20 +71,41 @@ function createDashboard(services, { port = config.dashboard.port, host = config
   const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   const versioned = (url) => `/${url.replace(/^\.?\//, '')}?v=${build.frontendHash}`;
   app.disable('x-powered-by');
-  app.set('trust proxy', false);
+  // Behind the documented preview proxy the socket peer is always the proxy, so
+  // every browser shared one rate-limit bucket. Only trust it when configured.
+  app.set('trust proxy', config.dashboard.trustProxy ? 'loopback' : false);
 
   // Optional control-plane password. Basic auth is used because browsers show
   // a native prompt and EventSource/fetch reuse the cached credentials. An
   // empty token is allowed for the loopback demo, but startup warns loudly
   // when the dashboard is bound beyond loopback.
   const accessToken = String(config.dashboard.token || '');
-  const sessionCookie = accessToken ? crypto.createHash('sha256').update(`chickenbots:${accessToken}`).digest('hex') : '';
   const secureEqual = (a, b) => {
     const left = Buffer.from(String(a));
     const right = Buffer.from(String(b));
     return left.length === right.length && crypto.timingSafeEqual(left, right);
   };
-  const suppliedToken = (req) => {
+  // Sessions are HMAC-signed and per-process. The old cookie was
+  // sha256('chickenbots:'+token): identical across restarts, never revocable,
+  // and accepted anywhere the token was, which made it a permanent password.
+  const sessionKey = accessToken ? crypto.randomBytes(32) : null;
+  const signSession = (id, exp) => crypto.createHmac('sha256', sessionKey).update(`${id}.${exp}`).digest('base64url');
+  const issueSession = () => {
+    const id = crypto.randomBytes(16).toString('hex');
+    const exp = Date.now() + SESSION_TTL_MS;
+    return { value: `${id}.${exp}.${signSession(id, exp)}`, exp };
+  };
+  const verifySession = (value) => {
+    if (!sessionKey) return null;
+    const parts = String(value || '').split('.');
+    if (parts.length !== 3) return null;
+    const [id, expRaw, signature] = parts;
+    const exp = Number(expRaw);
+    if (!/^[0-9a-f]{32}$/.test(id) || !Number.isFinite(exp) || exp <= Date.now()) return null;
+    if (!secureEqual(signature, signSession(id, exp))) return null;
+    return { id, exp };
+  };
+  const headerToken = (req) => {
     const header = String(req.headers.authorization || '');
     const basic = header.match(/^Basic\s+(.+)$/i);
     if (basic) {
@@ -91,11 +116,24 @@ function createDashboard(services, { port = config.dashboard.port, host = config
       } catch (_) { return ''; }
     }
     const bearer = header.match(/^Bearer\s+(.+)$/i);
-    if (bearer) return bearer[1];
-    const cookies = String(req.headers.cookie || '');
-    const match = cookies.match(/(?:^|;\s*)cb_dash=([^;]+)/);
+    return bearer ? bearer[1] : '';
+  };
+  const cookieValue = (req) => {
+    const match = String(req.headers.cookie || '').match(/(?:^|;\s*)cb_dash=([^;]+)/);
     return match ? match[1] : '';
   };
+  const cookieIsSecure = (req) => Boolean(req.secure)
+    || (config.dashboard.trustProxy && String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https');
+
+  // BUG-01: the Host header decides whether this request is for us at all. A
+  // name that resolves to 127.0.0.1 (DNS rebinding) would otherwise pass the
+  // same-origin check by matching its own Host.
+  let listeningPort = null;
+  const allowedHosts = Array.isArray(config.dashboard.allowedHosts) ? config.dashboard.allowedHosts : [];
+  const forwardedHost = (req) => (config.dashboard.trustProxy
+    ? String(req.headers['x-forwarded-host'] || '').split(',')[0].trim()
+    : '');
+
   app.use((req, res, next) => {
     res.setHeader('X-Chickenbots-Build', build.buildId);
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -112,14 +150,34 @@ function createDashboard(services, { port = config.dashboard.port, host = config
       "base-uri 'none'",
       "form-action 'self'"
     ].join('; '));
+    next();
+  });
+  app.use((req, res, next) => {
+    // /healthz is a liveness probe for bind checks; it reveals nothing and must
+    // answer even when the preview proxy forwards its own host name.
+    if (req.path === '/healthz') return next();
+    const candidate = forwardedHost(req) || String(req.headers.host || '');
+    if (isAllowedHost(candidate, { allowed: allowedHosts, port: listeningPort })) return next();
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(421).json({
+      ok: false, code: 'HOST_REFUSED', host: candidate || null,
+      error: `Host '${candidate || '(missing)'}' is not allowed; set DASHBOARD_ALLOWED_HOSTS to accept it`
+    });
+  });
+  app.use((req, res, next) => {
     if (req.path === '/healthz' || !accessToken) return next();
-    const supplied = suppliedToken(req);
-    if (secureEqual(supplied, accessToken) || secureEqual(supplied, sessionCookie)) {
-      // Remember the authenticated session so EventSource and static asset
-      // requests do not depend on every browser re-sending Basic credentials.
-      res.setHeader('Set-Cookie', `cb_dash=${sessionCookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400`);
+    if (secureEqual(headerToken(req), accessToken)) {
+      // Remember the authenticated browser so EventSource and static assets do
+      // not depend on re-sending Basic credentials. The cookie is only set when
+      // missing or near expiry, so Max-Age cannot slide forever.
+      const existing = verifySession(cookieValue(req));
+      if (!existing || existing.exp - Date.now() < SESSION_RENEW_BEFORE_MS) {
+        const session = issueSession();
+        res.setHeader('Set-Cookie', `cb_dash=${session.value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${cookieIsSecure(req) ? '; Secure' : ''}`);
+      }
       return next();
     }
+    if (verifySession(cookieValue(req))) return next();
     res.setHeader('WWW-Authenticate', 'Basic realm="Chickenbots control plane", charset="UTF-8"');
     return res.status(401).json({ ok: false, error: 'dashboard authentication required' });
   });
@@ -127,7 +185,13 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
-  app.use(express.json({ limit: '2mb' }));
+  // The schematic upload accepts raw bytes for every content type, including
+  // application/json (native schematics). Letting the JSON parser claim it meant
+  // req.body was an object and the upload was rejected as "empty".
+  app.use(express.json({
+    limit: '2mb',
+    type: (req) => req.path !== '/api/schematics/upload' && Boolean(req.is('application/json'))
+  }));
   // Live telemetry must never be served from a browser or proxy cache: a
   // cached /api/settings response is enough to show a retired roster.
   app.use('/api', (req, res, next) => {
@@ -250,9 +314,11 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     snapshotCache = { at: Date.now(), value };
     return snapshotCache.value;
   };
-  const eventClients = new Set();
+  // Map, not Set: the world revision that each browser has already been sent is
+  // per client. A single global cursor meant a new client's connect consumed the
+  // revision for everyone else, so their terrain view silently stopped updating.
+  const eventClients = new Map();
   let eventTimer = null;
-  let lastWorldPulseRevision = null;
   // Any API hit (dashboard page, CLI through the HTTP control plane, tests)
   // means somebody reads the status cache; the runtime uses this to avoid
   // spending live CPU on scans nobody will look at.
@@ -270,20 +336,19 @@ function createDashboard(services, { port = config.dashboard.port, host = config
       if (!eventClients.size) return;
       let payload;
       let worldPayload = null;
+      let worldRevision = null;
       try {
         payload = `event: state\ndata: ${JSON.stringify(snapshot())}\n\n`;
         const pulse = worldPulse(services);
-        if (pulse.revision !== lastWorldPulseRevision) {
-          lastWorldPulseRevision = pulse.revision;
-          worldPayload = `event: world\ndata: ${JSON.stringify(pulse)}\n\n`;
-        }
+        worldRevision = pulse.revision;
+        worldPayload = `event: world\ndata: ${JSON.stringify(pulse)}\n\n`;
       } catch (err) {
         // A status-assembly bug must not take down the process or leave the
         // browser showing the previous (possibly all-online) frame.
         services.logger?.error(`dashboard snapshot failed: ${err.message}`);
         payload = `event: error\ndata: ${JSON.stringify({ at: new Date().toISOString(), error: 'state snapshot failed' })}\n\n`;
       }
-      for (const client of [...eventClients]) {
+      for (const [client, state] of [...eventClients]) {
         try {
           // Drop a client that cannot keep up instead of growing the socket
           // buffer without bound.
@@ -293,7 +358,10 @@ function createDashboard(services, { port = config.dashboard.port, host = config
             continue;
           }
           client.write(payload);
-          if (worldPayload) client.write(worldPayload);
+          if (worldPayload && state.revision !== worldRevision) {
+            state.revision = worldRevision;
+            client.write(worldPayload);
+          }
         } catch (_) { eventClients.delete(client); }
       }
     }, 2000);
@@ -342,19 +410,35 @@ function createDashboard(services, { port = config.dashboard.port, host = config
   const sameOrigin = (req, res, next) => {
     const origin = req.headers.origin;
     if (origin) {
-      // Preview proxies may rewrite Host; trust their forwarded host while
-      // still requiring the browser's Origin to match the serving host.
-      const forwarded = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
-      try {
-        if (new URL(origin).host !== (forwarded || req.headers.host)) {
-          return res.status(403).json({ ok: false, error: 'cross-origin request refused' });
-        }
-      } catch (_) {
-        return res.status(403).json({ ok: false, error: 'invalid origin' });
+      // Compare against the allow-list, not against the request's own Host: a
+      // rebinding page sends an Origin that matches its forged Host.
+      let host = '';
+      try { host = new URL(origin).host; } catch (_) {
+        return res.status(403).json({ ok: false, code: 'ORIGIN_REFUSED', error: 'invalid origin' });
+      }
+      if (!isAllowedHost(host, { allowed: allowedHosts, port: listeningPort })) {
+        return res.status(403).json({ ok: false, code: 'ORIGIN_REFUSED', error: 'cross-origin request refused' });
       }
     }
     return next();
   };
+  // Defence in depth against simple-request CSRF: a mutating call with a body
+  // must be JSON. The schematic upload is exempt because it accepts raw bytes
+  // (its native JSON uploads are handled by the raw parser below).
+  const requireJsonBody = (req, res, next) => {
+    if (req.path === '/api/schematics/upload') return next();
+    const length = Number(req.headers['content-length'] || 0);
+    const hasBody = (Number.isFinite(length) && length > 0) || req.headers['transfer-encoding'] !== undefined;
+    if (!hasBody || req.is('application/json')) return next();
+    return res.status(415).json({ ok: false, code: 'UNSUPPORTED_MEDIA_TYPE', error: 'send the request body as application/json' });
+  };
+
+  // Apply the body-type rule to every mutating route centrally, so a new POST
+  // cannot be added without it.
+  app.use((req, res, next) => {
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
+    return requireJsonBody(req, res, next);
+  });
 
   app.get('/healthz', (req, res) => {
     res.json({ ok: true, uptimeMs: buildUptimeMs(build), mode: services.mode || 'live', build });
@@ -411,7 +495,15 @@ function createDashboard(services, { port = config.dashboard.port, host = config
           credentialFileError: config.server.credentialsError || null
         },
         dashboard: { host: config.dashboard.host, port: config.dashboard.port, allowInsecure: config.dashboard.allowInsecure === true },
-        security: { tokenRequired: Boolean(accessToken), passwordConfigured: Boolean(config.server.loginPassword || config.server.registerPassword || Object.keys(config.server.credentials || {}).length), allowInsecure: config.dashboard.allowInsecure === true },
+        security: {
+          tokenRequired: Boolean(accessToken),
+          passwordConfigured: Boolean(config.server.loginPassword || config.server.registerPassword || Object.keys(config.server.credentials || {}).length),
+          allowInsecure: config.dashboard.allowInsecure === true,
+          allowedHosts: [...allowedHosts],
+          trustProxy: config.dashboard.trustProxy === true,
+          maxSse: config.dashboard.maxSse,
+          hostGuard: true
+        },
         roster: services.runtime && Array.isArray(services.runtime.roster) ? [...services.runtime.roster] : config.team.names,
         pve: config.autonomy.pve,
         pvp: config.autonomy.pvp,
@@ -638,8 +730,12 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     if (!services.commands) return res.status(503).json({ ok: false, error: 'commands unavailable' });
     const body = req.body || {};
     const { line, confirm } = body;
-    const operator = body.operator || 'dashboard';
-    const source = ['dashboard', 'chat', 'terminal', 'cli'].includes(body.source) ? body.source : 'dashboard';
+    // HTTP is the dashboard source, full stop: a browser must not be able to
+    // write 'terminal' or 'cli' into the audit trail. The operator is a display
+    // label, so it is cleaned and namespaced rather than trusted.
+    const source = 'dashboard';
+    const label = String(body.operator || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64);
+    const operator = label ? `dashboard:${label}` : 'dashboard';
     // A browser that loaded an older manifest is refused instead of running
     // today's grammar with yesterday's arguments. The response carries the new
     // version so the client can rebuild its controls immediately.
@@ -812,12 +908,18 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     const store = customStore();
     if (!store) return res.status(503).json({ ok: false, error: 'custom schematic catalogue unavailable' });
     if (!req.body || !req.body.length) return res.status(400).json({ ok: false, error: 'empty upload' });
-    const filename = String(req.query.filename || req.get('x-filename') || '').trim();
+    const requested = String(req.query.filename || req.get('x-filename') || '').trim();
+    // A filename is a label, never a path. Anything that changes under
+    // sanitising is rejected instead of quietly stored and re-read later.
+    const filename = requested ? sanitizeFilename(requested) : '';
+    if (requested && filename !== requested) {
+      return res.status(400).json({ ok: false, code: 'BAD_FILENAME', error: 'filename must be a plain file name (no directories or control characters)' });
+    }
     const name = req.query.name ? String(req.query.name) : null;
     const licence = req.query.licence ? String(req.query.licence) : 'UNKNOWN';
     const source = req.query.source ? String(req.query.source) : 'upload';
     try {
-      const result = store.importFile(req.body, { filename, name, licence, source, tags: ['uploaded'], force: req.query.force === 'true' });
+      const result = store.importFile(req.body, { filename, name, licence, source, tags: ['uploaded'], force: req.query.force === 'true', persistFile: true });
       invalidate();
       if (!result.ok) return res.status(result.duplicate ? 409 : 422).json({ ok: false, error: result.error || result.reason, duplicate: Boolean(result.duplicate), existing: result.existing || null });
       return res.json({ ok: true, entry: result.entry, warnings: result.warnings || [] });
@@ -957,13 +1059,14 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     }
   });
 
-  app.get('/api/events', (req, res) => {
+  app.get('/api/events', worldRateLimit, (req, res) => {
     // Bound the number of live streams; each one holds a socket and a timer
-    // reference for as long as the browser keeps it open.
-    while (eventClients.size >= 50) {
-      const oldest = eventClients.values().next().value;
-      eventClients.delete(oldest);
-      try { oldest.end(); } catch (_) { /* already gone */ }
+    // reference for as long as the browser keeps it open. Above the cap the
+    // client is told to come back instead of silently evicting somebody else.
+    const maxClients = Math.max(1, Number(config.dashboard.maxSse) || 16);
+    if (eventClients.size >= maxClients) {
+      res.setHeader('Retry-After', '5');
+      return res.status(503).json({ ok: false, code: 'SSE_LIMIT', error: `too many live streams (max ${maxClients}); retry shortly` });
     }
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
@@ -979,14 +1082,15 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     } catch (err) {
       res.write(`event: error\ndata: ${JSON.stringify({ error: 'state snapshot failed' })}\n\n`);
     }
+    const clientState = { revision: null };
     try {
       const pulse = worldPulse(services);
-      lastWorldPulseRevision = pulse.revision;
+      clientState.revision = pulse.revision;
       res.write(`event: world\ndata: ${JSON.stringify(pulse)}\n\n`);
     } catch (err) {
       res.write(`event: error\ndata: ${JSON.stringify({ error: 'world pulse failed' })}\n\n`);
     }
-    eventClients.add(res);
+    eventClients.set(res, clientState);
     startEventTimer();
     req.on('close', () => {
       eventClients.delete(res);
@@ -1054,9 +1158,18 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     start() {
       return new Promise((resolve, reject) => {
         if (bindProblem) return reject(new Error(bindProblem));
-        server.once('error', reject);
+        const onStartError = (err) => reject(err);
+        server.once('error', onStartError);
         server.listen(port, host, () => {
+          // The one-shot listener must go: leaving it attached swallowed the
+          // first post-listen error into an already-resolved promise, and the
+          // second one crashed the process with no listener at all.
+          server.removeListener('error', onStartError);
+          server.on('error', (err) => {
+            services.logger?.error(`dashboard server error: ${err && err.message ? err.message : err}`);
+          });
           const address = server.address();
+          if (address && typeof address === 'object') listeningPort = address.port;
           resolve({ ok: true, host: address.address, port: address.port, url: `http://${host}:${address.port}`, build });
         });
       });

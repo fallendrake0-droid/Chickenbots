@@ -2248,30 +2248,32 @@ function registerSchematics(registry, services) {
         const schematic = library().build(design.id);
         const dir = config.paths.exports;
         fs.mkdirSync(dir, { recursive: true });
+        const write = (file, buffer, extra = {}) => {
+          // The same id exported twice replaces the earlier file. Say so, so a
+          // script can tell a fresh export from an overwrite.
+          const overwritten = fs.existsSync(file);
+          fs.writeFileSync(file, buffer);
+          return { ok: true, file, bytes: buffer.length, overwritten, design: design.id, ...extra };
+        };
         const modern = { litematic: 'litematic', nbt: 'vanilla-structure', structure: 'vanilla-structure', schem: 'sponge-schem', sponge: 'sponge-schem' }[format];
         if (modern) {
           const exported = exportSchematic(schematic, modern);
-          const file = path.join(dir, `${design.id}${exported.extension}`);
-          fs.writeFileSync(file, exported.buffer);
-          return { ok: true, file, bytes: exported.buffer.length, format: modern, design: design.id, warnings: exported.warnings || [] };
+          return write(path.join(dir, `${design.id}${exported.extension}`), exported.buffer, { format: modern, warnings: exported.warnings || [] });
         }
-        if (format === 'schem' || format === 'sponge') {
-          const file = path.join(dir, `${design.id}.schem`);
-          fs.writeFileSync(file, toSpongeSchematic(schematic));
-          return { ok: true, file, bytes: fs.statSync(file).size, format: 'sponge-schem-v2', design: design.id };
+        // Sponge v2 is a separate, explicitly requested format. The old branch
+        // tested for schem/sponge, which the `modern` map had already claimed,
+        // so v2 could never be written.
+        if (format === 'sponge2' || format === 'schem2' || format === 'sponge-v2') {
+          return write(path.join(dir, `${design.id}-v2.schem`), toSpongeSchematic(schematic), { format: 'sponge-schem-v2' });
         }
         if (format === 'legacy' || format === 'schematic') {
-          const file = path.join(dir, `${design.id}.schematic`);
           const result = toLegacySchematic(schematic);
-          fs.writeFileSync(file, result.buffer);
-          return { ok: true, file, bytes: fs.statSync(file).size, format: 'mcedit-schematic', substituted: result.substituted };
+          return write(path.join(dir, `${design.id}.schematic`), result.buffer, { format: 'mcedit-schematic', substituted: result.substituted });
         }
         if (format === 'json') {
-          const file = path.join(dir, `${design.id}.json`);
-          fs.writeFileSync(file, JSON.stringify(toJSON(schematic)));
-          return { ok: true, file, bytes: fs.statSync(file).size, format: 'json' };
+          return write(path.join(dir, `${design.id}.json`), Buffer.from(JSON.stringify(toJSON(schematic))), { format: 'json' });
         }
-        return { ok: false, error: `unknown export format '${format}'` };
+        return { ok: false, error: `unknown export format '${format}' (try schem, sponge2, litematic, legacy, json)` };
       }
       if (sub === 'import') {
         if (!args[1]) return { ok: false, error: 'import requires a .schem/.litematic/.schematic/.nbt/.json file' };
@@ -2314,8 +2316,9 @@ function registerSchematics(registry, services) {
           // directory: path.basename plus an allow-list of filename characters.
           const exportName = path.basename(String(args[2] || 'schematic')).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 96) || 'schematic';
           const file = path.join(config.paths.exports, `${exportName}${result.extension}`);
+          const overwritten = fs.existsSync(file);
           fs.writeFileSync(file, result.buffer);
-          return { ok: true, file, bytes: result.buffer.length, format: args[3] || 'sponge-schem' };
+          return { ok: true, file, bytes: result.buffer.length, overwritten, format: args[3] || 'sponge-schem' };
         }
         return { ok: false, error: `unknown custom action '${action}'` };
       }

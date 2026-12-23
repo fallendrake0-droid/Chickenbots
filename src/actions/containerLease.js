@@ -21,7 +21,7 @@ class ContainerLease {
     this.maxWaiters = Math.max(1, Math.min(128, Number(maxWaiters) || MAX_WAITERS));
     this.held = new Map();
     this.seq = 0;
-    this.stats = { acquired: 0, released: 0, handedOff: 0, timedOut: 0, expired: 0, full: 0, refusedRelease: 0 };
+    this.stats = { acquired: 0, released: 0, handedOff: 0, timedOut: 0, expired: 0, renewed: 0, full: 0, refusedRelease: 0, refusedRenew: 0 };
   }
 
   keyFor(position) {
@@ -113,6 +113,39 @@ class ContainerLease {
       }, Math.max(100, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
       entry.waiters.push(waiter);
     });
+  }
+
+  /**
+   * Extend a lease that is still held. A transfer can legitimately outlive the
+   * TTL on a slow server (walk to the chest, open, move several stacks), and
+   * handing the container to a waiter mid-transfer is exactly the race the
+   * lease exists to prevent. The holder calls this from its keep-alive while
+   * the window is open.
+   */
+  renew(position, owner = null, token = null) {
+    const key = this.keyFor(position);
+    if (!key) return { ok: false, error: 'invalid container position' };
+    const entry = this.held.get(key);
+    if (!entry) return { ok: false, code: 'LEASE_LOST', error: `container ${key} is no longer leased` };
+    if (owner && entry.owner !== owner) {
+      this.stats.refusedRenew += 1;
+      return { ok: false, code: 'LEASE_OWNER_MISMATCH', error: `container ${key} is held by ${entry.owner}`, owner: entry.owner };
+    }
+    if (token && entry.token && token !== entry.token) {
+      this.stats.refusedRenew += 1;
+      return { ok: false, code: 'LEASE_OWNER_MISMATCH', error: `container ${key} lease changed owner`, owner: entry.owner };
+    }
+    if (entry.expiresAt <= this.now()) {
+      // Already expired: expire first so the caller learns it lost the lease
+      // instead of silently reviving a container somebody else may now hold.
+      this.stats.expired += 1;
+      this._handoff(key, entry);
+      return { ok: false, code: 'LEASE_EXPIRED', error: `container ${key} lease expired` };
+    }
+    entry.expiresAt = this.now() + this.ttlMs;
+    this._armTimer(key, entry);
+    this.stats.renewed += 1;
+    return { ok: true, key, owner: entry.owner, token: entry.token, expiresAt: entry.expiresAt };
   }
 
   release(position, owner = null, token = null) {

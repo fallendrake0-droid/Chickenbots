@@ -319,9 +319,19 @@ class InventoryManager {
       timeoutMs: this.containerLeaseTimeoutMs
     });
     if (!lease.ok) return { ok: false, code: lease.code || 'CONTAINER_BUSY', error: lease.error || 'container is busy', position: { ...position } };
+    // Keep the lease alive for as long as the transfer really takes. Without
+    // this, a walk plus a multi-stack move over 30s handed the chest to a
+    // waiter while this bot was still writing to it.
+    const ttlMs = Number(this.containerLeases.ttlMs) || 30000;
+    const heartbeat = setInterval(() => {
+      const renewed = this.containerLeases.renew(position, this.bot.name, lease.token);
+      if (!renewed.ok) clearInterval(heartbeat);
+    }, Math.max(500, Math.floor(ttlMs / 3)));
+    if (typeof heartbeat.unref === 'function') heartbeat.unref();
     try {
       return await action();
     } finally {
+      clearInterval(heartbeat);
       this.containerLeases.release(position, this.bot.name, lease.token);
     }
   }

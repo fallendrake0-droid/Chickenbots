@@ -20,8 +20,10 @@ function knownSecrets() {
       perBot.push(credential.password, credential.registerPassword);
     }
   }
+  // Every configured value, however short. A three-character password is
+  // legal on a cracked/AuthMe server and used to be logged verbatim.
   return [config.server.loginPassword, config.server.registerPassword, config.dashboard.token, ...perBot]
-    .filter((value) => typeof value === 'string' && value.length >= 4);
+    .filter((value) => typeof value === 'string' && value.length >= 1);
 }
 
 function escapeRegExp(value) {
@@ -37,7 +39,11 @@ function redactString(input) {
   text = text.replace(/(Authorization\s*:\s*(?:Basic|Bearer)\s+)(\S+)/gi, '$1[redacted]');
   text = text.replace(/(MC_(?:LOGIN|REGISTER)_PASSWORD\s*=\s*)([^\s]+)/gi, '$1[redacted]');
   for (const secret of knownSecrets()) {
-    text = text.replace(new RegExp(escapeRegExp(secret), 'g'), '[redacted]');
+    // Short values are matched on word boundaries only: redacting every "abc"
+    // substring would shred unrelated log text, while a password echo is a
+    // standalone token.
+    const pattern = secret.length >= 4 ? escapeRegExp(secret) : `(?<!\\w)${escapeRegExp(secret)}(?!\\w)`;
+    text = text.replace(new RegExp(pattern, 'g'), '[redacted]');
   }
   return text;
 }

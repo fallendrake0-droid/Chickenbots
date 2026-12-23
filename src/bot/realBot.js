@@ -1703,7 +1703,7 @@ class RealBot extends BotAdapter {
       this._failLoginWaiters(this.lastError || `connection closed (${reason || 'end'})`);
       this._failSpawnWaiters(this.lastError || `connection closed (${reason || 'end'})`);
     });
-    bot.on('message', (message) => {
+    bot.on('message', (message, position) => {
       if (this.bot !== bot) return;
       let text = '';
       try {
@@ -1712,7 +1712,9 @@ class RealBot extends BotAdapter {
         this.logger.debug(`[${this.name}] TRACE chat message could not be formatted: ${err.message}`);
         return;
       }
-      this._ingestChatText(text, 'message');
+      // position is mineflayer's own classification: 'chat' is another player
+      // speaking, 'system'/'game_info' come from the server.
+      this._ingestChatText(text, 'message', { position: position == null ? null : String(position) });
     });
   }
 
@@ -1752,10 +1754,22 @@ class RealBot extends BotAdapter {
     return this._ChatMessage;
   }
 
-  _ingestChatText(text, source = 'message') {
+  /**
+   * True only for lines the server produced. Player chat, whispers and
+   * profileless chat are shown and logged, but never parsed for authentication:
+   * otherwise any player could fake a login prompt or a login confirmation.
+   */
+  _isServerChatSource(source, position = null) {
+    if (source === 'profileless_chat' || source === 'player_chat' || source === 'chat') return false;
+    if (position === 'chat' || position === 'player_chat') return false;
+    return true;
+  }
+
+  _ingestChatText(text, source = 'message', meta = {}) {
     const raw = String(text == null ? '' : text);
     const plain = raw.replace(/\u00a7./g, '').trim();
     if (!plain) return false;
+    const serverOrigin = this._isServerChatSource(source, meta && meta.position != null ? meta.position : null);
     const at = Date.now();
     if (this._lastChatIngest && this._lastChatIngest.text === plain && at - this._lastChatIngest.at < 25) return false;
     this._lastChatIngest = { text: plain, at };
@@ -1765,7 +1779,9 @@ class RealBot extends BotAdapter {
     // profile waits for a genuine prompt before it sends a credential. With no
     // profile (the default) the prompt only raises a visible manual-auth state;
     // no password command is ever sent.
-    const authText = classifyAuthText(plain, this.authProfile);
+    const authText = serverOrigin
+      ? classifyAuthText(plain, this.authProfile)
+      : { kind: 'unknown', prompt: false, success: false, failure: false, text: plain, playerChat: true };
     if (authText.prompt) {
       const first = !this.authPromptSeen;
       this.authPromptSeen = true;
@@ -1802,7 +1818,7 @@ class RealBot extends BotAdapter {
     this._chatLog.push({ at, text: safe });
     if (this._chatLog.length > 200) this._chatLog.shift();
     for (const listener of [...this._chatListeners]) {
-      try { listener(raw); } catch (err) {
+      try { listener(raw, { source, serverOrigin, at }); } catch (err) {
         this.logger.debug(`[${this.name}] TRACE chat listener failed: ${err.message}`);
       }
     }
@@ -2089,7 +2105,11 @@ class RealBot extends BotAdapter {
         this._authWaiters.delete(finish);
         resolve(value);
       };
-      const off = this.onChat((text) => {
+      const off = this.onChat((text, meta) => {
+        // Only the server can confirm or reject a login attempt. Listeners
+        // called directly (tests, operator tools) keep the old behaviour; the
+        // protocol path marks player chat explicitly.
+        if (meta && meta.serverOrigin === false) return;
         const clean = String(text || '').replace(/\u00a7./g, '').trim();
         if (!clean) return;
         // The server may echo the submitted command; never carry a raw
