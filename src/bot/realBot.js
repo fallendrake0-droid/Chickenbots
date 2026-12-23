@@ -3200,7 +3200,7 @@ class RealBot extends BotAdapter {
         return { ok: false, cancelled: true, superseded: true, error: 'movement request was superseded' };
       }
     }
-    const { pathfinder, Movements, goals } = require('mineflayer-pathfinder');
+    const { pathfinder, goals } = require('mineflayer-pathfinder');
     if (!this.bot.pathfinder) this.bot.loadPlugin(pathfinder);
     // Operator moves get a bigger A* slice and wall budget than autonomous
     // tasks. The old shared 2.5s/10ms budget made a 100-block goto time out in
@@ -3415,6 +3415,9 @@ class RealBot extends BotAdapter {
     if (result.ok === false && !timedOut && !stoppedForStuck) {
       try { this.bot.pathfinder.stop(); } catch (_) { /* pathfinder may not be running */ }
     }
+    if (timedOut && result && typeof result === 'object' && timedOutPhase && !result.timedOutPhase) {
+      result = { ...result, timedOutPhase };
+    }
     if ((timedOut || stoppedForStuck) && this._motion && this._motion.token === context.token) {
       // stop() aborts the A*/follow loop but leaves the goal installed and the
       // sprint/jump keys down. The next request then starts from a bot that
@@ -3525,8 +3528,12 @@ class RealBot extends BotAdapter {
     for (let round = 0; round < rounds; round++) {
       const current = round === 0 ? block : this._blockAt(pos);
       if (!current) return { ok: false, error: 'chunk unloaded before removal could be confirmed', block: block.name };
-      if (EMPTY_BLOCKS.has(current.name)) break;
-      if (round > 0 && !isGravityBlock(current.name)) break;
+      if (EMPTY_BLOCKS.has(current.name) || (round > 0 && !isGravityBlock(current.name))) {
+        // The cell is now empty (or filled with something that will not fall
+        // any further): the column is gone, whatever the last wait saw.
+        settledAt = null;
+        break;
+      }
       const dug = await this._digOnce(pos, current, { timeoutMs });
       if (!dug.ok) {
         if (round === 0) return dug;
