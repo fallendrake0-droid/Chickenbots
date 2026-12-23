@@ -1824,8 +1824,24 @@ class TeamRuntime {
         sleep(2000)
       ]).catch(() => {});
     }
+    // The connection loop owns a socket: wait for the attempt in flight (bounded)
+    // instead of letting it open a connection while the dashboard and the bots
+    // are being torn down.
+    if (this.connectLoop) {
+      const loop = this.connectLoop;
+      this.connectLoop = null;
+      await Promise.race([loop.catch(() => null), sleep(1000)]);
+    }
     try { this.eventLoopDelay?.disable(); } catch (_) { /* unavailable */ }
     try { if (this.coordinator) this.coordinator.disable(); } catch (_) { /* ignore */ }
+    // A schematic watcher holds an fs handle and a rescan timer, both of which
+    // keep a shut-down process alive.
+    try {
+      // Read the field, not the getter: `customStore` lazily opens (and scans)
+      // a store that was never used, which is the opposite of shutdown.
+      const custom = this.library && this.library.custom;
+      if (custom && typeof custom.stopWatching === 'function') custom.stopWatching();
+    } catch (_) { /* no custom store was opened */ }
     if (this.dashboard) {
       try { await this.dashboard.stop(); } catch (_) { /* server already closed */ }
     }
@@ -1841,6 +1857,11 @@ class TeamRuntime {
         results.push({ bot: bot.name, ok: false, error: err.message });
       }
     }
+    // Persist the construction ledger one last time: a project advanced inside
+    // the final tick would otherwise lose that step on exit.
+    try {
+      if (this.construction && typeof this.construction._save === 'function') this.construction._save();
+    } catch (_) { /* persistence is best effort during shutdown */ }
     this.reconnectTasks.clear();
     this.logger.info(`runtime stopped: ${reason}`);
     return { ok: true, reason, disconnected: results };

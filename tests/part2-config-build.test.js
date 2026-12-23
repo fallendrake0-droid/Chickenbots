@@ -91,3 +91,31 @@ test('CHICKENBOTS_BUILD_SHA identifies a packaged build (BUG-34)', () => {
   assert.equal(withEnv('CHICKENBOTS_BUILD_SHA', '1234abc', () => gitRevision(root)), '1234abc');
   assert.equal(withEnv('CHICKENBOTS_BUILD_SHA', 'not-a-sha', () => withEnv('GIT_COMMIT', 'abcdef1', () => gitRevision(root))), 'abcdef1');
 });
+
+test('shutdown waits for the connection loop and closes watchers (BUG-56)', async () => {
+  const { createRuntime } = require('../src/runtime');
+  const { CustomSchematicStore } = require('../src/building/customLibrary');
+  const runtime = await createRuntime({ simulate: true, dashboard: false });
+  try {
+    // A connection attempt in flight must be awaited (bounded), not abandoned.
+    let settled = 0;
+    runtime.connectLoop = new Promise((resolve) => setTimeout(() => { settled += 1; resolve('connected'); }, 20));
+    // A watcher that would keep the process alive.
+    const dir = tmpdir('cb-custom-');
+    const store = new CustomSchematicStore({ dir, watch: true });
+    const closed = [];
+    store.watcher = { close: () => closed.push('closed') };
+    runtime.library.custom = store;
+    let saved = 0;
+    const originalSave = runtime.construction._save.bind(runtime.construction);
+    runtime.construction._save = () => { saved += 1; return originalSave(); };
+
+    await runtime.shutdown('test');
+    assert.equal(settled, 1, 'the connect loop finished before shutdown returned');
+    assert.deepEqual(closed, ['closed'], 'the schematic watcher is closed');
+    assert.equal(store.watcher, null);
+    assert.equal(saved, 1, 'the construction ledger is written once more');
+  } finally {
+    await runtime.shutdown('test cleanup');
+  }
+});
