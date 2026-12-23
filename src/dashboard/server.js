@@ -444,6 +444,37 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     res.json({ ok: true, uptimeMs: buildUptimeMs(build), mode: services.mode || 'live', build });
   });
 
+  /**
+   * Images the dashboard may render as <img>.
+   *
+   * `scripts/fetch-assets.js` writes public/img/manifest.json; entries are
+   * filtered to files that exist right now, so a gitignored Mojang texture
+   * (never fetched) is not advertised and the UI keeps its inline SVG.
+   */
+  app.get('/api/assets', (req, res) => {
+    try {
+      const manifestPath = path.join(__dirname, 'public', 'img', 'manifest.json');
+      let assets = [];
+      if (fs.existsSync(manifestPath)) {
+        const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        assets = (Array.isArray(parsed.assets) ? parsed.assets : []).filter((asset) => {
+          if (!asset || typeof asset.path !== 'string' || !asset.path.startsWith('/img/')) return false;
+          try {
+            return fs.existsSync(path.join(__dirname, 'public', asset.path.slice('/'.length)));
+          } catch (_) {
+            return false;
+          }
+        }).map((asset) => ({
+          name: asset.name, path: asset.path, kind: asset.kind || null,
+          licence: asset.licence || null, sha256: asset.sha256 || null
+        }));
+      }
+      res.json({ ok: true, assets });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
   app.get('/api/build', (req, res) => {
     res.json({ ok: true, build: { ...build, uptimeMs: buildUptimeMs(build), mode: services.mode || 'live' } });
   });

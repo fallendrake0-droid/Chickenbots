@@ -1,4 +1,5 @@
 import { icon } from './icons.js';
+import { loadAssets } from './assets.js';
 import { esc, timeAgo, humanize } from './utils.js';
 import { openModal, isModalOpen, confirmDialog, toast, resultMessage, setButtonLoading } from './ui.js';
 import {
@@ -1014,6 +1015,10 @@ function start() {
   init().then(() => {
     render({ force: true, routeChange: true });
     refreshCommands();
+    // Downloaded icons arrive after the first paint; re-render once so the
+    // sidebar and page headers pick them up (a missing asset keeps the inline
+    // SVG, so this is purely additive).
+    loadAssets().then(() => render({ force: true }));
   }).catch((err) => {
     console.error(err);
     render({ force: true, routeChange: true });

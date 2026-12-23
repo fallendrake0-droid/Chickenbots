@@ -13,3 +13,9 @@ coverage/
 *.pem
 *.key
 *.p12
+
+# Minecraft textures are (c) Mojang and not redistributable. Fetch them locally
+# with `node scripts/fetch-assets.js`; the dashboard falls back to inline icons.
+src/dashboard/public/img/items/
+src/dashboard/public/img/blocks/
+src/dashboard/public/img/entity/

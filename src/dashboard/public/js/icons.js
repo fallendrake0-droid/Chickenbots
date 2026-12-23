@@ -1,3 +1,5 @@
+import { assetFor } from './assets.js';
+
 const paths = {
   activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
   alert: '<path d="m10.3 3.7-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3l-8-14a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
@@ -102,6 +104,13 @@ const paths = {
 };
 
 export function icon(name, className = '') {
+  // A downloaded asset wins when the manifest says the server can serve it;
+  // everything else keeps the inline SVG, so a fresh clone (or a dashboard that
+  // never ran scripts/fetch-assets.js) still looks right.
+  const asset = assetFor(name);
+  if (asset) {
+    return `<span class="icon ${className}" aria-hidden="true"><img src="${asset}" alt="" width="24" height="24" loading="lazy" decoding="async"></span>`;
+  }
   const body = paths[name] || paths.info;
   return `<span class="icon ${className}" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">${body}</svg></span>`;
 }
