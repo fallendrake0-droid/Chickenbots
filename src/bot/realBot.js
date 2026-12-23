@@ -566,19 +566,31 @@ class RealBot extends BotAdapter {
    * set, so the post-physics entity is the only safe anchor. Session code calls
    * this only from the current client's packet handler.
    */
-  /** Settle or fail a mineflayer promise; a hung placement must not own a slot. */
-  async _withTimeout(promise, timeoutMs, message) {
+  /**
+   * Settle or fail a mineflayer promise; a hung placement must not own a slot.
+   * `onTimeout` cancels the underlying action (stopDigging, deactivateItem…):
+   * racing a promise does not stop the server-side action, so without it the
+   * bot keeps swinging at a block after the caller has given up.
+   */
+  async _withTimeout(promise, timeoutMs, message, onTimeout = null) {
     let timer = null;
+    let timedOut = false;
     try {
       return await Promise.race([
         promise,
         new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error(message || 'operation timed out')), Math.max(250, Number(timeoutMs) || 5000));
+          timer = setTimeout(() => {
+            timedOut = true;
+            reject(new Error(message || 'operation timed out'));
+          }, Math.max(250, Number(timeoutMs) || 5000));
           if (timer.unref) timer.unref();
         })
       ]);
     } finally {
       if (timer) clearTimeout(timer);
+      if (timedOut && typeof onTimeout === 'function') {
+        try { onTimeout(); } catch (_) { /* best effort */ }
+      }
     }
   }
 
@@ -2887,11 +2899,23 @@ class RealBot extends BotAdapter {
     if (!block) return { ok: false, error: 'soil position is unloaded' };
     if (block.name === 'farmland') return { ok: true, already: true, position: { ...pos } };
     if (!TILLABLE.has(block.name)) return { ok: false, error: `${block.name} cannot be tilled` };
-    const equip = await this.equipBestTool('hoe');
-    if (!equip.ok) return equip;
+    // Walk first, equip second. Equipping before a 12 s walk let movement or
+    // safety code take the hoe out of the hand again before the click.
     if (distance(this.position, pos) > 5) {
       const move = await this.goTo(pos, { range: 4, timeoutMs: 12000 });
       if (move.ok === false) return { ok: false, error: move.error || 'cannot reach soil' };
+    }
+    const equip = await this.equipBestTool('hoe');
+    if (!equip.ok) return equip;
+    const held = this.bot.heldItem;
+    if (!held || !/_hoe$/.test(String(held.name))) {
+      // Re-assert the tool immediately before the click; a stale equip is a
+      // wasted walk and a no-op activate.
+      const again = await this.equipBestTool('hoe');
+      if (!again.ok) return again;
+      if (!this.bot.heldItem || !/_hoe$/.test(String(this.bot.heldItem.name))) {
+        return { ok: false, code: 'TOOL_REQUIRED', error: 'the hoe is not in hand after equipping it' };
+      }
     }
     if (typeof this.bot.activateBlock !== 'function') return { ok: false, error: 'mineflayer does not expose activateBlock' };
     try {

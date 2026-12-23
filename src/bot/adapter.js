@@ -210,8 +210,8 @@ class BotAdapter {
     return bestTool(this.inventory, table);
   }
 
-  bestFoodItem({ critical = false } = {}) {
-    return bestFood(this.inventory, { critical, health: this.health });
+  bestFoodItem({ critical = false, allowSpecial = false } = {}) {
+    return bestFood(this.inventory, { critical, health: this.health, food: this.food, allowSpecial });
   }
 
   armorPoints() { return armorPoints(this.inventory); }

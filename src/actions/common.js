@@ -243,7 +243,9 @@ function foodItems(bot) {
 function needsFood(bot, thresholds = config.survival) {
   if (bot.food <= thresholds.lowFood) return 'critical';
   if (bot.food <= thresholds.eatAtFood) return 'hungry';
-  if (bot.health <= thresholds.eatAtHealth && bot.food < 20) return 'healing';
+  // Natural regeneration needs food >= 18, not 20. Requiring 20 made a bot at
+  // 19 trigger 'healing' on every safety pass and eat one bite after another.
+  if (bot.health <= thresholds.eatAtHealth && bot.food < 18) return 'healing';
   return null;
 }
 

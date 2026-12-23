@@ -122,11 +122,13 @@ class SurvivalController {
       this.lastAction = 'no-food';
       return { action: 'eat', ok: false, error: 'no food in inventory' };
     }
-    // Golden apples are emergency healing, not regular rations.
+    // Golden apples are emergency healing, not regular rations. There is no
+    // fallback to the full inventory: that fallback is exactly how a golden
+    // apple became an ordinary snack at food 10.
     const pantry = { ...bot.inventory };
     delete pantry.golden_apple;
     delete pantry.enchanted_golden_apple;
-    const choice = bestFood(pantry, { critical, health: bot.health }) || bestFood(bot.inventory, { critical, health: bot.health });
+    const choice = bestFood(pantry, { critical, health: bot.health, food: bot.food });
     if (!choice) return { action: 'eat', ok: false, error: 'no suitable food' };
     const result = await bot.consume(choice.name);
     if (result.ok) {

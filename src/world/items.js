@@ -148,22 +148,47 @@ function bestTool(inventory, table) {
   return best;
 }
 
-/** Pick the best food for the current situation. Poisonous/risky food is only
- * chosen when there is no safe option and hunger is critical. */
-function bestFood(inventory, { critical = false, health = 20 } = {}) {
-  let best = null;
+/**
+ * Pick the best food for the current situation.
+ *
+ * - Risky food (rotten flesh, raw chicken, spider eye…) is only chosen when
+ *   hunger is critical or the caller explicitly passes `allowRisky`. There is
+ *   no hidden escalation: a bot at food 18 with only rotten flesh eats nothing
+ *   rather than starting an eat loop that feeds itself Hunger.
+ * - Golden apples are `special` (an emergency heal) and are skipped unless
+ *   `allowSpecial` is set, which only `emergencyHeal` does.
+ * - `food` is the bot's current hunger. Below 20 the deficit drives the choice:
+ *   the smallest food that covers the deficit when it is safe to be picky, the
+ *   largest when hunger is critical or nothing covers the deficit.
+ */
+function bestFood(inventory, { critical = false, health = 20, food = 20, allowRisky = false, allowSpecial = false } = {}) {
+  const deficit = Math.max(0, 20 - Number(food));
+  const candidates = [];
   for (const [name, count] of Object.entries(inventory)) {
     if (count <= 0) continue;
-    const food = FOODS[name];
-    if (!food) continue;
-    const risky = Boolean(food.risk);
-    if (risky && !critical) continue;
-    if (food.risk === 'poison' && health <= 8) continue; // poison can kill
-    const score = food.hunger + food.saturation * 0.5 - (risky ? 5 : 0);
-    if (!best || score > best.score) best = { name, score, ...food };
+    const foodInfo = FOODS[name];
+    if (!foodInfo) continue;
+    if (foodInfo.special && !allowSpecial) continue;
+    const risky = Boolean(foodInfo.risk);
+    if (risky && !critical && !allowRisky) continue;
+    if (foodInfo.risk === 'poison' && health <= 8) continue; // poison can kill
+    candidates.push({ name, ...foodInfo, risky });
   }
-  if (!best && !critical) return bestFood(inventory, { critical: true, health });
-  return best;
+  if (!candidates.length) return null;
+  const quality = (entry) => entry.hunger + entry.saturation * 0.5 - (entry.risky ? 5 : 0);
+  if (critical) return candidates.reduce((best, entry) => (!best || quality(entry) > quality(best) ? entry : best), null);
+  // Not critical: waste as little as possible. Prefer the smallest bite that
+  // covers the deficit; if nothing does, take the biggest bite available.
+  const covering = candidates.filter((entry) => entry.hunger >= deficit);
+  if (covering.length) {
+    return covering.reduce((best, entry) => {
+      if (!best) return entry;
+      if (entry.hunger < best.hunger) return entry;
+      if (entry.hunger === best.hunger && entry.saturation > best.saturation) return entry;
+      return best;
+    }, null);
+  }
+  return candidates.reduce((best, entry) => (!best || entry.hunger > best.hunger || (entry.hunger === best.hunger && quality(entry) > quality(best)) ? entry : best), null);
 }
 
 function armorPoints(inventory) {
