@@ -18,6 +18,16 @@ const LOGO = [
 
 const TAGLINE = 'one bot · one coordinated team · v6.5';
 
+/**
+ * Server targets this project has moved away from.
+ *
+ * `validateConfig` warns when `.env` still points at one of them. This is
+ * project history, not local configuration, so it belongs here rather than in
+ * the middle of the validator; `MC_RETIRED_HOSTS` (comma separated) extends the
+ * list without a code change.
+ */
+const RETIRED_HOSTS = Object.freeze(['empismp.aternos.me', 'bgc1-d99x.aternos.me']);
+
 function style(code, text, enabled) {
   return enabled ? `\u001b[${code}m${text}\u001b[0m` : text;
 }
@@ -32,4 +42,4 @@ function printStartupBanner(stream = process.stdout) {
   stream.write(`\n${logo}\n${tagline}\n\n`);
 }
 
-module.exports = { LOGO, TAGLINE, printStartupBanner };
+module.exports = { LOGO, TAGLINE, RETIRED_HOSTS, printStartupBanner };

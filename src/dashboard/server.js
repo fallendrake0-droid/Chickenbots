@@ -484,7 +484,11 @@ function createDashboard(services, { port = config.dashboard.port, host = config
       ok: true,
       settings: {
         server: { host: config.server.host, port: config.server.port, version: config.server.version, auth: config.server.auth, joinIntervalMs: config.server.joinIntervalMs, joinJitterMs: config.server.joinJitterMs, rejoinDelayMs: config.server.rejoinDelayMs },
-        joinSkin: { enabled: Boolean(config.server.skinOnJoin), command: config.server.skinOnJoin ? config.server.skinCommand : null, delayMs: config.server.skinDelayMs },
+        // The join skin command is retired: the server applies the skin itself.
+        // The setting is still parsed so an old .env has something to warn
+        // about, but it is reported as retired and its command/delay are not
+        // exposed (or shown in the UI).
+        joinSkin: { retired: true, enabled: false, command: null, delayMs: null },
         authentication: {
           profile: config.server.authProfile,
           mode: config.server.authMode,

@@ -523,7 +523,7 @@ export const settingsPage = {
                 ['Port', esc(settings.server.port || '—'), true],
                 ['Protocol version', esc(settings.server.version || '—'), true],
                 ['Authentication mode', esc(settings.server.auth || 'offline')],
-                ['Join skin', settings.joinSkin && settings.joinSkin.enabled ? esc(`${settings.joinSkin.command} · ${num(settings.joinSkin.delayMs)}ms after ready`) : badge('Disabled', 'neutral')],
+                ['Join skin', badge(settings.joinSkin && settings.joinSkin.retired ? 'Retired' : settings.joinSkin && settings.joinSkin.enabled ? 'Enabled' : 'Disabled', 'neutral')],
                 ['Dashboard bind', esc(`${settings.dashboard.host || '—'}:${settings.dashboard.port || '—'}`), true],
                 ['Control-plane auth', settings.security && settings.security.tokenRequired ? 'Token required' : 'No token (local demo only)']
               ])}
