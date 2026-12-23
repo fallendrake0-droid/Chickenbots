@@ -367,7 +367,10 @@ test('a deposit that reports success without moving an item is not banked', asyn
   // untouched. Nothing may be added to the cycle's totals.
   const liar = { deposit: async () => ({ ok: true, count: 2 }) };
   const auto = new AutoTrader({ bot, inventory: liar });
-  const cycle = { steps: [], emeraldsDeposited: 0, chest: null };
+  // These two emeralds were earned by an earlier pass; only earned emeralds are
+  // ever banked (BUG-30).
+  auto.pendingBank = 2;
+  const cycle = { steps: [], emeraldsDeposited: 0, backlogDeposited: 0, chest: null };
   const result = await auto._deposit(cycle);
   assert.equal(result.ok, false, JSON.stringify(result));
   assert.equal(result.code, 'DEPOSIT_UNVERIFIED', JSON.stringify(result));

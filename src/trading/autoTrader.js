@@ -16,6 +16,24 @@ const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.m
  */
 const TRANSIENT_CODES = new Set(['BOT_RECOVERING', 'BOT_NOT_READY', 'TRADE_UNREACHABLE', 'MOVE_PAUSED']);
 
+/** How many times this offer can still be used; Infinity for a maxed-but-open offer. */
+function tradeUsesLeft(trade) {
+  if (!trade) return 0;
+  const maxUses = Number(trade.maxUses) || 0;
+  const uses = Number(trade.uses) || 0;
+  // Some protocol versions and ViaVersion translations never set `disabled`,
+  // so an offer with uses === maxUses arrives looking usable. It is not: the
+  // server rejects it, and 0 || maxTradesPerCycle used to turn that into a
+  // full 16-trade burst against a locked offer.
+  if (maxUses > 0) return Math.max(0, maxUses - uses);
+  return Infinity;
+}
+
+function isTradeUsable(trade) {
+  if (!trade || trade.disabled) return false;
+  return tradeUsesLeft(trade) > 0;
+}
+
 /** A movement failure caused by a stall/resync pause rather than the world. */
 function isTransientMove(move) {
   if (!move) return false;
@@ -102,8 +120,20 @@ class AutoTrader {
       stringsReceived: 0,
       trades: 0,
       emeraldsEarned: 0,
-      emeraldsDeposited: 0
+      emeraldsDeposited: 0,
+      // Emeralds that were banked at the start of a pass rather than earned in
+      // it. Kept separate so `emeraldsDeposited` never inflates the trade yield.
+      backlogDeposited: 0
     };
+    // Emeralds earned by earlier passes that have not reached a chest yet.
+    // Only this amount is ever banked; a stack the operator handed the bot is
+    // not trading income and must not be reported as such.
+    this.pendingBank = 0;
+    // Consecutive passes that failed to receive the string grant.
+    this.stringFailStreak = 0;
+    // Cap for the /strings back-off: a public server should not see the
+    // command every 65s forever.
+    this.stringBackoffMaxMs = Math.max(this.intervalMs, Number(cfg.stringBackoffMaxMs) || 15 * 60 * 1000);
     this._startedAt = this.now();
     // Set by the action layer so the cached dashboard status is refreshed the
     // moment trading changes, instead of waiting for the round-robin cursor.
@@ -136,8 +166,17 @@ class AutoTrader {
 
   disable(options = {}) { return this.setEnabled(false, options); }
 
-  /** Operator stop: cancel the pass in flight on its next checkpoint. */
+  /**
+   * Operator stop: cancel the pass in flight on its next checkpoint.
+   *
+   * An idle stop cancels nothing. Reporting it as an error left the dashboard
+   * showing "lastError: operator" for a bot that was never running.
+   */
   stop(reason = 'operator') {
+    if (!this.running) {
+      this._changed();
+      return { ok: true, stopped: false, reason: 'not running', state: this.state };
+    }
     this.stopRequested = true;
     this.lastError = reason;
     this._changed();
@@ -205,7 +244,8 @@ class AutoTrader {
     const cycle = {
       at: startedAt, force: Boolean(force), ok: false, code: null, error: null,
       steps: [], stringsRequested: 0, stringsReceived: 0, stringsCommands: 0, trades: 0,
-      emeraldsEarned: 0, emeraldsDeposited: 0, villager: null, chest: null
+      emeraldsEarned: 0, emeraldsDeposited: 0, backlogDeposited: 0,
+      villager: null, chest: null
     };
     this.stats.cycles++;
     try {
@@ -227,8 +267,8 @@ class AutoTrader {
       }
       // 1. Anything left from an earlier pass is banked first; a crash between
       //    trading and depositing must not strand emeralds in the inventory.
-      if (this.emeralds() > 0) {
-        const banked = await this._deposit(cycle);
+      if (this.pendingBank > 0 && this.emeralds() > 0) {
+        const banked = await this._deposit(cycle, { backlog: true });
         if (!banked.ok) this._step(cycle, 'deposit-pending', banked.code || 'DEPOSIT_FAILED');
       }
       if (this.stopRequested) return this._finishCycle(cycle, { ok: false, code: 'TRADE_STOPPED', error: 'trade pass stopped' });
@@ -299,6 +339,7 @@ class AutoTrader {
       trades: cycle.trades,
       emeraldsEarned: cycle.emeraldsEarned,
       emeraldsDeposited: cycle.emeraldsDeposited,
+      backlogDeposited: cycle.backlogDeposited,
       villager: cycle.villager,
       chest: cycle.chest,
       nextRunAt: this.enabled ? finishedAt + (transient ? this.retryMs : this.intervalMs) : null
@@ -311,9 +352,24 @@ class AutoTrader {
       code: result.code || null, error: result.error || null,
       stringsReceived: result.stringsReceived, trades: result.trades,
       emeraldsEarned: result.emeraldsEarned, emeraldsDeposited: result.emeraldsDeposited,
+      backlogDeposited: result.backlogDeposited,
       durationMs: result.durationMs, villager: result.villager, chest: result.chest,
       retry: Boolean(result.retry)
     };
+    // Back off the string command after repeated "nothing arrived" passes:
+    // 65s, 130s, 260s ... capped at 15 minutes. Any other outcome resets it.
+    if (result.code === 'STRINGS_NOT_DELIVERED') {
+      this.stringFailStreak += 1;
+      if (this.enabled) {
+        const wait = Math.min(this.stringBackoffMaxMs, this.intervalMs * (2 ** (this.stringFailStreak - 1)));
+        result.waitMs = wait;
+        result.nextRunAt = finishedAt + wait;
+        this.nextRunAt = result.nextRunAt;
+        result.backoff = { streak: this.stringFailStreak, waitMs: wait };
+      }
+    } else {
+      this.stringFailStreak = 0;
+    }
     if (result.ok === true) {
       this.stats.completed++;
       this.stats.stringsReceived += result.stringsReceived;
@@ -518,9 +574,12 @@ class AutoTrader {
     });
   }
 
-  /** The first usable trade that buys our string and pays our currency. */
+  /**
+   * The first usable trade that buys our string and pays our currency.
+   * Exhausted offers count as unusable even when `disabled` is absent.
+   */
   _matchingTrade(trades) {
-    return this._matchingTrades(trades).find((trade) => !trade.disabled) || null;
+    return this._matchingTrades(trades).find((trade) => isTradeUsable(trade)) || null;
   }
 
   async _trade(cycle) {
@@ -584,9 +643,12 @@ class AutoTrader {
           continue;
         }
         const price = Math.max(1, Number(trade.input.count) || 1);
-        const usesLeft = Math.max(0, (Number(trade.maxUses) || 0) - (Number(trade.uses) || 0));
+        // Infinite when the offer has no use cap; `usesLeft || cap` turned an
+        // exhausted offer (0 left) into a full burst.
+        const usesLeft = tradeUsesLeft(trade);
+        const cap = Number.isFinite(usesLeft) ? usesLeft : this.maxTradesPerCycle;
         let affordable = Math.floor(this.strings() / price);
-        let count = Math.min(this.maxTradesPerCycle, usesLeft || this.maxTradesPerCycle, affordable);
+        let count = Math.min(this.maxTradesPerCycle, cap, affordable);
         if (count < 1 && this.strings() > 0) {
           // A fisherman asks for more string than one `/strings` grant. Ask the
           // server again (bounded) instead of failing the pass.
@@ -597,7 +659,7 @@ class AutoTrader {
             continue;
           }
           affordable = Math.floor(this.strings() / price);
-          count = Math.min(this.maxTradesPerCycle, usesLeft || this.maxTradesPerCycle, affordable);
+          count = Math.min(this.maxTradesPerCycle, cap, affordable);
         }
         if (count < 1) {
           lastError = `not enough ${this.stringItem} for ${label} (price ${price})`;
@@ -628,6 +690,7 @@ class AutoTrader {
         const performed = Math.max(0, Math.min(count, Math.floor(spent / price)));
         cycle.trades += performed || Math.max(0, Math.min(count, gained));
         cycle.emeraldsEarned += gained;
+        this.pendingBank += gained;
         cycle.villager = {
           id: villager.id === undefined ? null : villager.id,
           name: (window.entity && window.entity.name) || villager.name || 'villager',
@@ -666,9 +729,21 @@ class AutoTrader {
     }
   }
 
-  async _deposit(cycle) {
+  /**
+   * Bank the emeralds this bot actually earned.
+   *
+   * `backlog: true` means "these were earned by an earlier pass": the amount
+   * is counted under stats.backlogDeposited, not as this pass's yield.
+   *
+   * A chest can take only part of the stack (it fills up mid-transfer), so the
+   * loop keeps going with the next chest while anything is left - that was the
+   * documented behaviour and is now the implemented one.
+   */
+  async _deposit(cycle, { backlog = false } = {}) {
     this.state = 'banking';
-    const held = this.emeralds();
+    const owed = Math.max(0, Math.floor(this.pendingBank));
+    if (owed < 1) return { ok: true, skipped: 'empty' };
+    const held = Math.min(this.emeralds(), owed);
     if (held < 1) return { ok: true, skipped: 'empty' };
     const chests = this._chestCandidates();
     if (!chests.length) {
@@ -677,19 +752,24 @@ class AutoTrader {
         error: `holding ${held} ${this.currencyItem}; no chest within ${this.chestRadius} blocks`
       };
     }
+    if (!this.inventory || typeof this.inventory.deposit !== 'function') {
+      return { ok: false, code: 'DEPOSIT_UNSUPPORTED', error: 'no inventory manager is attached' };
+    }
     let lastError = null;
     let lastCode = null;
+    let total = 0;
     for (const chest of chests.slice(0, 3)) {
       if (this.stopRequested) break;
-      if (!this.inventory || typeof this.inventory.deposit !== 'function') {
-        return { ok: false, code: 'DEPOSIT_UNSUPPORTED', error: 'no inventory manager is attached' };
-      }
-      // A previous chest may have taken only part of the stack (a full chest
-      // fills up mid-transfer); never ask the next chest for emeralds the bot
-      // no longer holds.
-      const before = this.emeralds();
-      if (before < 1) break;
-      const result = await this.inventory.deposit(this.currencyItem, before, chest.position);
+      // A previous chest may have taken only part of the stack; never ask the
+      // next chest for emeralds the bot no longer holds - or for more than it
+      // earned.
+      // Ask for no more than was earned, but measure the drop from the real
+      // inventory: clamping the baseline too made `gone` under-count, so a
+      // 3-emerald deposit out of 5 read as 1 and the loop retried forever.
+      const inventoryBefore = this.emeralds();
+      const ask = Math.min(inventoryBefore, Math.max(0, this.pendingBank));
+      if (ask < 1) break;
+      const result = await this.inventory.deposit(this.currencyItem, ask, chest.position);
       if (!result || result.ok === false) {
         lastError = (result && result.error) || 'deposit rejected';
         this._step(cycle, 'deposit-failed', lastError);
@@ -697,23 +777,31 @@ class AutoTrader {
       }
       // The inventory drop is the evidence, not the reported count. A window
       // that answers "deposited 1" without moving an item must not be banked.
-      const gone = Math.max(0, before - this.emeralds());
+      const gone = Math.min(ask, Math.max(0, inventoryBefore - this.emeralds()));
       if (gone < 1) {
         lastCode = 'DEPOSIT_UNVERIFIED';
         lastError = `the chest at ${chest.position.x},${chest.position.y},${chest.position.z} accepted the deposit but no ${this.currencyItem} left the inventory`;
         this._step(cycle, 'deposit-unverified', lastError);
         continue;
       }
-      const leftover = Math.max(0, this.emeralds());
-      cycle.emeraldsDeposited += gone;
-      cycle.chest = { ...chest.position };
-      this._step(cycle, 'deposited', { count: gone, chest: cycle.chest, leftover });
-      if (leftover > 0) {
-        // A full chest takes what it can; the rest is banked at the start of
-        // the next pass (or by the next chest in this loop).
-        this._step(cycle, 'deposit-partial', leftover);
+      total += gone;
+      this.pendingBank = Math.max(0, this.pendingBank - gone);
+      if (backlog) {
+        cycle.backlogDeposited += gone;
+        this.stats.backlogDeposited += gone;
+      } else {
+        cycle.emeraldsDeposited += gone;
       }
-      return { ok: true, count: gone, chest: cycle.chest, leftover };
+      cycle.chest = { ...chest.position };
+      const leftover = Math.max(0, Math.min(this.emeralds(), this.pendingBank));
+      this._step(cycle, 'deposited', { count: gone, chest: cycle.chest, leftover, backlog });
+      // Keep going while there is something left to bank and another chest to
+      // try; a full chest must not strand the rest for a whole pass.
+      if (leftover > 0) this._step(cycle, 'deposit-partial', leftover);
+      if (leftover < 1) break;
+    }
+    if (total > 0) {
+      return { ok: true, count: total, chest: cycle.chest, leftover: Math.max(0, Math.min(this.emeralds(), this.pendingBank)), backlog };
     }
     return { ok: false, code: lastCode || 'DEPOSIT_FAILED', error: lastError || 'no deposit succeeded' };
   }
