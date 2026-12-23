@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const { PROFILE_IDS, resolveAuthProfile, validateAuthProfile } = require('./bot/authProfiles');
+const { isLoopbackHost } = require('./util/net');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -21,14 +22,24 @@ function loadDotEnv(file = path.join(ROOT, '.env')) {
   const out = {};
   const text = fs.readFileSync(file, 'utf8');
   for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
+    let line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
+    // `export KEY=value` is valid shell and a common way to write .env files.
+    if (/^export\s+/i.test(line)) line = line.replace(/^export\s+/i, '');
     const eq = line.indexOf('=');
     if (eq === -1) continue;
     const key = line.slice(0, eq).trim();
+    if (!key) continue;
     let value = line.slice(eq + 1).trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+    const quoted = (value.startsWith('"') && value.endsWith('"') && value.length >= 2)
+      || (value.startsWith("'") && value.endsWith("'") && value.length >= 2);
+    if (quoted) {
+      // Quoted values are verbatim: a `#` inside quotes is data, not a comment.
       value = value.slice(1, -1);
+    } else {
+      // `MC_HOST=host # comment` used to keep the comment in the value.
+      const hash = value.search(/\s#/);
+      if (hash !== -1) value = value.slice(0, hash).trim();
     }
     out[key] = value;
   }
@@ -101,7 +112,10 @@ function loadCredentialFile(file) {
 }
 
 const AUTH_PROFILE = String(env('MC_AUTH_PROFILE', 'none')).toLowerCase();
-const CREDENTIAL_FILE = env('MC_CREDENTIALS_FILE', path.join(ROOT, '.mc-auth.json'));
+// A relative path in .env (`.mc-auth.json`) must mean "the repo root", not the
+// current working directory: systemd/pm2/`node /opt/x/src/index.js` would
+// otherwise run without credentials for no visible reason.
+const CREDENTIAL_FILE = path.resolve(ROOT, String(env('MC_CREDENTIALS_FILE', '.mc-auth.json')));
 const CREDENTIALS = loadCredentialFile(CREDENTIAL_FILE);
 
 const VIEW_DISTANCE_PRESETS = Object.freeze({ tiny: 6, short: 8, normal: 10, far: 12 });
@@ -281,7 +295,20 @@ const config = {
     // control plane beyond loopback unless the operator explicitly accepts the
     // risk with DASHBOARD_ALLOW_INSECURE=true (trusted local preview only).
     token: env('DASHBOARD_TOKEN', ''),
-    allowInsecure: envBool('DASHBOARD_ALLOW_INSECURE', false)
+    allowInsecure: envBool('DASHBOARD_ALLOW_INSECURE', false),
+    // Host allow-list. Loopback names are always accepted; anything else (a
+    // preview proxy, a LAN name) must be listed here. A Host header that is not
+    // on the list is refused before any route runs, which is what stops DNS
+    // rebinding from turning a page in a browser into a command surface.
+    allowedHosts: String(env('DASHBOARD_ALLOWED_HOSTS', ''))
+      .split(',')
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean),
+    // Trust X-Forwarded-Host/Proto only when a proxy really sits in front of
+    // the dashboard. Off by default: the headers are attacker-controlled.
+    trustProxy: envBool('DASHBOARD_TRUST_PROXY', false),
+    // Every SSE client costs a socket and a snapshot stream; bound it.
+    maxSse: envInt('DASHBOARD_MAX_SSE', 16)
   },
   team: {
     names: BOT_NAMES,
@@ -341,7 +368,9 @@ const config = {
     // feature, but PvpPolicy still requires an explicit operator target list;
     // no player is ever auto-targeted by scanning.
     pve: envBool('PVE_ENABLED', true),
-    pvp: envBool('PvP_ENABLED', true),
+    // UPPER_SNAKE is the convention everywhere else; `PVP_ENABLED` wins and the
+    // legacy mixed-case spelling still works (with a warning in validateConfig).
+    pvp: envBool('PVP_ENABLED', envBool('PvP_ENABLED', true)),
     serverPvp: envBool('SERVER_PVP_ENABLED', true), // set false when the Minecraft server itself has pvp=false
     // Optional AI hook. Disabled by default; the deterministic engine is
     // complete without it.
@@ -692,12 +721,25 @@ function validateConfig(candidate = config, { requireCredentials = false, simula
   if (reconnect.baseDelayMs > reconnect.maxDelayMs) warn('server.reconnect', 'baseDelayMs is greater than maxDelayMs and will be capped');
 
   text('dashboard.host', dashboard.host, 255);
-  integer('dashboard.port', dashboard.port, 0, 65535);
+  integer('dashboard.port', dashboard.port, 1, 65535);
+  integer('dashboard.maxSse', dashboard.maxSse, 1, 256);
+  boolean('dashboard.trustProxy', dashboard.trustProxy);
+  if (!Array.isArray(dashboard.allowedHosts)) fail('dashboard.allowedHosts', 'must be a list');
+  for (const entry of dashboard.allowedHosts || []) {
+    // A leading `*.` allows a whole preview domain (e.g. *.e2b.app). A bare
+    // `*` would allow everything, which defeats the check, so it is refused.
+    const pattern = /^\*\.[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(entry);
+    if (!pattern && !/^[A-Za-z0-9.:[\]-]+$/.test(entry)) fail('dashboard.allowedHosts', `'${entry}' is not a host name or host:port`);
+    if (entry.startsWith('*') && !pattern) fail('dashboard.allowedHosts', `'${entry}' must be *.domain or a host name, never a bare wildcard`);
+  }
   boolean('dashboard.bind127', dashboard.bind127);
   if (typeof dashboard.token !== 'string') fail('dashboard.token', 'must be a string');
   else if (dashboard.token && dashboard.token.length < 16) fail('dashboard.token', 'must be at least 16 characters, or empty to leave the local demo open');
   else if (dashboard.token.length > 256) fail('dashboard.token', 'must be at most 256 characters');
-  const loopbackBind = ['127.0.0.1', '::1', 'localhost'].includes(String(dashboard.host || '').toLowerCase());
+  const loopbackBind = isLoopbackHost(dashboard.host);
+  if (dashboard.trustProxy && !dashboard.token && !loopbackBind) {
+    warn('dashboard.trustProxy', 'forwarded headers are trusted on an unauthenticated non-loopback bind; anyone who can reach it can claim any host');
+  }
   boolean('dashboard.allowInsecure', dashboard.allowInsecure);
   if (!dashboard.token && !loopbackBind && !dashboard.allowInsecure) {
     fail('dashboard.token', 'is empty while the dashboard is bound beyond loopback; set DASHBOARD_TOKEN or explicitly opt into DASHBOARD_ALLOW_INSECURE=true for a trusted local preview');
@@ -807,6 +849,9 @@ function validateConfig(candidate = config, { requireCredentials = false, simula
 
   // Credentials alone never send a command. The profile is the authority; the
   // default `none` keeps the live server's "no /login command" behaviour.
+  if (env('PvP_ENABLED') !== undefined && env('PVP_ENABLED') === undefined) {
+    warn('autonomy.pvp', 'PvP_ENABLED is deprecated; use PVP_ENABLED (the mixed-case spelling is still read)');
+  }
   if ((server.loginPassword || server.registerPassword) && (!server.authProfile || server.authProfile === 'none')) {
     warn('server.loginPassword', 'credentials are present but MC_AUTH_PROFILE=none; no /login or /register command will be sent. If this server requires plugin authentication, set MC_AUTH_PROFILE=authme, simpleauth, generic or manual (per-bot passwords belong in MC_CREDENTIALS_FILE).');
   }
