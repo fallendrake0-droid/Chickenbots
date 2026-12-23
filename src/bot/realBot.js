@@ -16,7 +16,7 @@ const { FOODS, BED_NAMES, toolTier, armorPoints } = require('../world/items');
 const { TILLABLE } = require('../world/crops');
 const { NavigationManager } = require('../navigation/manager');
 const { resolveStandableY } = require('../navigation/standability');
-const { configureMovements } = require('../navigation/movements');
+const { configureMovements, movementPolicy } = require('../navigation/movements');
 const { navigationPolicy, adaptiveSearchRadius, pathfinderBudgets, routeMode } = require('../navigation/policy');
 
 const HOSTILE = new Set([
@@ -3099,6 +3099,63 @@ class RealBot extends BotAdapter {
   }
 
   /**
+   * Leave the pathfinder in a neutral state after a watchdog stop.
+   *
+   * `stop()` rejects the running goto but keeps the goal and the control
+   * states. A goal that is still installed keeps nudging the bot towards the
+   * abandoned target, and a held sprint/jump makes the next attempt look stuck
+   * from its first tick.
+   */
+  _clearPathState() {
+    const pathfinder = this.bot && this.bot.pathfinder;
+    if (pathfinder) {
+      try { pathfinder.stop?.(); } catch (_) { /* optional */ }
+      try { pathfinder.setGoal?.(null); } catch (_) { /* optional */ }
+    }
+    try { this.bot?.clearControlStates?.(); } catch (_) { /* optional */ }
+    this._motion = null;
+  }
+
+  /**
+   * One Movements instance per effective policy, at most three live at once.
+   *
+   * Building it is not free: mineflayer-pathfinder walks every block state in
+   * the registry to classify fences, carpets and openables. Doing that for
+   * every goTo of a 100-step route showed up as seconds of setup time.
+   */
+  _movementsFor(options = {}, mode = null) {
+    const { Movements } = require('mineflayer-pathfinder');
+    const policy = movementPolicy(config.navigation, options);
+    const key = [
+      mode && mode.name, policy.canDig, (policy.digWhitelist || []).join(','),
+      policy.allowWater, policy.liquidCost, policy.maxDropDown, policy.canScaffold,
+      policy.allowParkour, policy.allowSprint, policy.openDoors
+    ].join('|');
+    if (!this._movementCache) this._movementCache = new Map();
+    const existing = this._movementCache.get(key);
+    if (existing && existing.bot === this.bot) {
+      // Refresh recency: Map preserves insertion order, so re-setting moves it
+      // to the end of the LRU list.
+      this._movementCache.delete(key);
+      this._movementCache.set(key, existing);
+      this._movementBuilds = this._movementBuilds || { built: 0, reused: 0 };
+      this._movementBuilds.reused += 1;
+      return { movements: existing.movements, hit: true, key };
+    }
+    // Drop the least recently used entry; three policies cover walk, water and
+    // dig in practice, and an unbounded cache leaks a registry-sized object
+    // per distinct option set.
+    while (this._movementCache.size >= 3) {
+      this._movementCache.delete(this._movementCache.keys().next().value);
+    }
+    const movements = new Movements(this.bot);
+    this._movementCache.set(key, { movements, bot: this.bot, policy });
+    this._movementBuilds = this._movementBuilds || { built: 0, reused: 0 };
+    this._movementBuilds.built += 1;
+    return { movements, hit: false, key };
+  }
+
+  /**
    * One bounded pathfinder attempt. Returns a plain result instead of letting
    * a stopped path reject into the process-wide unhandledRejection handler.
    */
@@ -3128,8 +3185,6 @@ class RealBot extends BotAdapter {
     const budget = pathfinderBudgets(context.priorityName || options.priority || 'task', {
       attempt: context.attempt || 0
     });
-    this.bot.pathfinder.thinkTimeout = budget.thinkTimeoutMs;
-    this.bot.pathfinder.tickTimeout = budget.tickTimeoutMs;
     const startedAt = this.now();
     let setupMs = 0;
     let planMs = null;
@@ -3140,6 +3195,7 @@ class RealBot extends BotAdapter {
         totalMs: Math.max(0, this.now() - startedAt),
         setupMs,
         planMs,
+        replans,
         followMs: pathStarted && planMs !== null ? Math.max(0, this.now() - startedAt - planMs) : null,
         thinkTimeoutMs: budget.thinkTimeoutMs,
         tickTimeoutMs: budget.tickTimeoutMs
@@ -3162,23 +3218,43 @@ class RealBot extends BotAdapter {
       scale: policy.searchRadiusScale,
       max: policy.searchRadiusMax
     });
+    // Writing pathfinder settings is a global side effect: a request that was
+    // superseded while it waited must not leave its budget or its movement
+    // policy behind for the request that actually owns the bot.
+    const arbiter = this.navigation && this.navigation.arbiter;
+    const ownsBot = () => !context.token || !arbiter || typeof arbiter.isCurrent !== 'function' || arbiter.isCurrent(context.token);
+    if (!ownsBot()) {
+      return withTimings({
+        ok: false, superseded: true, cancelled: true, code: 'MOVEMENT_SUPERSEDED',
+        error: 'movement request was superseded before it could plan'
+      });
+    }
+    const movementOptions = {
+      ...options,
+      mode: mode.name,
+      maxDrop: options.maxDrop === undefined ? Math.min(config.navigation.maxDrop ?? 3, mode.maxDrop) : options.maxDrop,
+      allowWater: options.allowWater === undefined ? (config.navigation.allowWater !== false && mode.allowWater) : options.allowWater,
+      openDoors: options.openDoors === undefined ? (context.openDoors === true || config.navigation.openDoors === true) : options.openDoors
+    };
+    this.bot.pathfinder.thinkTimeout = budget.thinkTimeoutMs;
+    this.bot.pathfinder.tickTimeout = budget.tickTimeoutMs;
     this.bot.pathfinder.searchRadius = effectiveSearchRadius;
     if (this.bot.registry) {
       const setupStartedAt = this.now();
-      const movements = new Movements(this.bot);
-      configureMovements(movements, {
-        bot: this.bot,
-        registry: this.bot.registry,
-        settings: config.navigation,
-        options: {
-          ...options,
-          mode: mode.name,
-          maxDrop: options.maxDrop === undefined ? Math.min(config.navigation.maxDrop ?? 3, mode.maxDrop) : options.maxDrop,
-          allowWater: options.allowWater === undefined ? (config.navigation.allowWater !== false && mode.allowWater) : options.allowWater,
-          openDoors: options.openDoors === undefined ? (context.openDoors === true || config.navigation.openDoors === true) : options.openDoors
-        }
-      });
-      this.bot.pathfinder.setMovements(movements);
+      // A fresh Movements instance walks the whole block registry (thousands
+      // of entries) for every single goTo. Cache one instance per effective
+      // policy; the object is only mutated when the policy is identical, so
+      // reusing it is safe and cuts a 100-move route from ~100 rebuilds to 3.
+      const cached = this._movementsFor(movementOptions, mode);
+      if (!cached.hit) {
+        configureMovements(cached.movements, {
+          bot: this.bot,
+          registry: this.bot.registry,
+          settings: config.navigation,
+          options: movementOptions
+        });
+      }
+      this.bot.pathfinder.setMovements(cached.movements);
       setupMs = Math.max(0, this.now() - setupStartedAt);
     }
     const goalObject = radius <= 0
@@ -3189,23 +3265,66 @@ class RealBot extends BotAdapter {
     let stoppedForStuck = false;
     let timedOut = false;
     let pathStarted = false;
+    let timedOutPhase = null;
+    let replans = 0;
+    // Planning and walking are different phases with different budgets. One
+    // timer started at call time meant a 20 s walk budget also capped A* at
+    // 20 s, and a long route that spent 5 s planning only got 15 s to walk.
+    // The walk clock starts at the first path_update; until then the planning
+    // clock runs, capped at thinkTimeout + 500 ms.
+    const walkBudgetMs = Math.max(250, Number(context.timeoutMs) || 20000);
+    const planBudgetMs = Math.max(walkBudgetMs, Number(budget.thinkTimeoutMs || 0) + 500);
+    let resolveTimeout = () => {};
+    const armTimer = (ms, phase) => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timedOut = true;
+        timedOutPhase = phase;
+        try { this.bot.pathfinder.stop(); } catch (_) { /* optional */ }
+        resolveTimeout({ ok: false, error: `path ${phase} timeout`, timedOut: true, timedOutPhase: phase });
+      }, ms);
+      if (timer.unref) timer.unref();
+    };
+    const timeout = new Promise((resolve) => { resolveTimeout = resolve; });
     // Arm progress detection only once the pathfinder has produced a path.
     // A* can legitimately spend several seconds thinking before the entity
     // moves at all; sampling during that window declared a perfectly good long
     // route "stuck" and killed it. The path_update event is the exact moment
     // the budget changes from thinking to following.
+    // The stuck detector measures "has this route moved lately". A successful
+    // mid-route replan is a new route: its first ticks legitimately start with
+    // no displacement, so the window restarts with it instead of inheriting
+    // the previous segment's stationary history.
     const onPathUpdate = (results) => {
-      if (pathStarted || !results || !Array.isArray(results.path) || results.path.length === 0) return;
-      pathStarted = true;
-      planMs = Math.max(0, this.now() - startedAt);
+      if (!results || typeof results !== 'object') return;
+      const status = String(results.status || '');
+      const hasPath = Array.isArray(results.path) && results.path.length > 0;
+      if (status === 'noPath') return;
+      if (!hasPath && !/^(success|partial)$/.test(status)) return;
       const live = this.bot.entity && this.bot.entity.position;
       if (live) this.navigation.stuck.reset(live);
+      if (pathStarted) {
+        replans += 1;
+        this.navigation.telemetry.event('path-replan', {
+          attempt: context.attempt, owner: context.owner, target: target,
+          status, steps: hasPath ? results.path.length : 0
+        });
+        return;
+      }
+      pathStarted = true;
+      planMs = Math.max(0, this.now() - startedAt);
+      armTimer(walkBudgetMs, 'walk');
       this.navigation.telemetry.event('path-ready', {
         attempt: context.attempt, owner: context.owner, target: target,
         steps: results.path.length, searchRadius: effectiveSearchRadius
       });
     };
     if (typeof this.bot.on === 'function') this.bot.on('path_update', onPathUpdate);
+    // `pathPromise` is raced against the watchdog. When the watchdog wins, the
+    // loser still rejects (pathfinder.stop() throws a PathStopped error), and an
+    // unobserved rejection reaches the process-wide handler. It is consumed
+    // below via Promise.race, but a stop that lands after the race is settled
+    // would still be unhandled.
     const pathPromise = this.bot.pathfinder.goto(goalObject).then(
       () => ({ ok: true }),
       (err) => {
@@ -3222,13 +3341,16 @@ class RealBot extends BotAdapter {
         };
       }
     );
+    // Keep the rejection observed even if stop() fires after the race.
+    pathPromise.catch(() => {});
     // Sample progress while the pathfinder is following its route. The grace
     // period additionally covers the first few movement ticks.
     if (this.bot.entity && this.bot.entity.position) {
       progressTimer = setInterval(() => {
         if (!pathStarted || timedOut || stoppedForStuck) return;
         const live = this.bot.entity && this.bot.entity.position;
-        const sample = this.navigation.stuck.sample(live, undefined, { target });
+        const inWater = Boolean(this.bot.entity && (this.bot.entity.isInWater || /water/.test(String(this.bot.entity.name || ''))));
+        const sample = this.navigation.stuck.sample(live, undefined, { target, inWater });
         if (sample.stuck) {
           stoppedForStuck = true;
           this.navigation.telemetry.event('stuck', {
@@ -3241,14 +3363,7 @@ class RealBot extends BotAdapter {
       }, 150);
       if (progressTimer.unref) progressTimer.unref();
     }
-    const timeout = new Promise((resolve) => {
-      timer = setTimeout(() => {
-        timedOut = true;
-        try { this.bot.pathfinder.stop(); } catch (_) { /* optional */ }
-        resolve({ ok: false, error: 'path timeout', timedOut: true });
-      }, Math.max(250, Number(context.timeoutMs) || 20000));
-      if (timer.unref) timer.unref();
-    });
+    armTimer(planBudgetMs, 'plan');
     let result;
     try {
       result = await Promise.race([pathPromise, timeout]);
@@ -3275,6 +3390,12 @@ class RealBot extends BotAdapter {
     }
     if (result.ok === false && !timedOut && !stoppedForStuck) {
       try { this.bot.pathfinder.stop(); } catch (_) { /* pathfinder may not be running */ }
+    }
+    if ((timedOut || stoppedForStuck) && this._motion && this._motion.token === context.token) {
+      // stop() aborts the A*/follow loop but leaves the goal installed and the
+      // sprint/jump keys down. The next request then starts from a bot that
+      // keeps being pulled towards the abandoned goal.
+      this._clearPathState();
     }
     if (result.ok === true && !pathStarted) {
       // mineflayer-pathfinder resolves `goto()` without error when it receives
@@ -3362,27 +3483,143 @@ class RealBot extends BotAdapter {
     }
     this._syncInventory();
     const beforeInventory = { ...this.inventory };
-    const category = /_log$|_wood$|_planks$|_fence$|_door$/.test(block.name) ? 'axe' : 'pickaxe';
-    await this.equipBestTool(category);
+    // Harvestability first: a wooden pickaxe on iron ore digs the block and
+    // gets nothing, which used to be reported as a successful dig.
+    const requirement = this._harvestRequirement(block);
+    if (requirement && !this._hasHarvestTool(requirement)) {
+      return {
+        ok: false, code: 'TOOL_REQUIRED', block: block.name, tool: requirement.label,
+        error: `${block.name} needs ${requirement.label} to drop anything; the bot has none`
+      };
+    }
+    // A gravity column refills the cell from above, so one call may remove
+    // several blocks. Bounded to 16 so a machine-fed column cannot loop.
+    const column = isGravityBlock(block.name);
+    const rounds = column ? 16 : 1;
+    let removed = 0;
+    let settledAt = null;
+    for (let round = 0; round < rounds; round++) {
+      const current = round === 0 ? block : this._blockAt(pos);
+      if (!current) return { ok: false, error: 'chunk unloaded before removal could be confirmed', block: block.name };
+      if (EMPTY_BLOCKS.has(current.name)) break;
+      if (round > 0 && !isGravityBlock(current.name)) break;
+      const dug = await this._digOnce(pos, current, { timeoutMs });
+      if (!dug.ok) {
+        if (round === 0) return dug;
+        return { ...dug, removed, partial: true };
+      }
+      removed += dug.removed || 1;
+      if (!column) break;
+      // Give a falling block a couple of ticks to land in the cell.
+      const settled = await this._waitForBlock(pos, (candidate) => Boolean(candidate) && EMPTY_BLOCKS.has(candidate.name), 300);
+      settledAt = settled;
+      if (!settled || EMPTY_BLOCKS.has(settled.name) || !isGravityBlock(settled.name)) break;
+    }
+    if (settledAt && !EMPTY_BLOCKS.has(settledAt.name) && !FLUID_BLOCKS.has(settledAt.name)) {
+      return { ok: false, removed, partial: true, block: block.name, error: `the ${block.name} column is still standing at that position` };
+    }
+    this._syncInventory();
+    const drops = this._inventoryDelta(beforeInventory);
+    this.stats.dug += Math.max(1, removed);
+    return { ok: true, block: block.name, removed: Math.max(1, removed), drops, dropCount: this._deltaTotal(drops), verified: true };
+  }
+
+  /** Which tool family actually speeds this block up (vanilla material rules). */
+  _toolCategoryForName(name) {
+    const block = String(name || '');
+    if (SHOVEL_BLOCKS.has(block) || GRAVITY_SUFFIX.test(block)) return 'shovel';
+    if (/(_log$|_wood$|_planks$|_fence$|_fence_gate$|_door$|_trapdoor$|_sign$|_stem$|_hyphae$|_mushroom_block$|_table$|^bookshelf$|^chest$|^barrel$|^beehive$|_bee_nest$|^composter$|^lectern$|^jukebox$|^note_block$|^ladder$|^scaffolding$|^campfire$|^cocoa$|^melon$|^pumpkin$)/.test(block)) return 'axe';
+    if (NO_TOOL_BLOCKS.test(block)) return 'hand';
+    if (/^cobweb$/.test(block)) return 'shears';
+    return 'pickaxe';
+  }
+
+  /** `block.harvestTools` is `{itemId: true}` when a tool is required for drops. */
+  _harvestRequirement(block) {
+    const tools = block && block.harvestTools;
+    if (!tools || typeof tools !== 'object') return null;
+    const ids = Object.keys(tools).map((id) => Number(id)).filter((id) => Number.isFinite(id));
+    if (!ids.length) return null;
+    const registry = this.bot && this.bot.registry;
+    const names = ids.map((id) => {
+      const item = registry && registry.items && registry.items[id];
+      return item && item.name ? item.name : null;
+    }).filter(Boolean);
+    return { ids, names, label: names.length ? names.join('/') : 'the correct tool' };
+  }
+
+  _hasHarvestTool(requirement) {
+    if (!requirement) return true;
+    const items = this.bot && typeof this.bot.inventory?.items === 'function' ? this.bot.inventory.items() : null;
+    if (items) return items.some((item) => requirement.ids.includes(Number(item.type)));
+    this._syncInventory();
+    return requirement.names.some((name) => Boolean(this._findItem(name)));
+  }
+
+  /** Equip the fastest real tool for this block, not a hard-coded guess. */
+  async _equipDigTool(block) {
+    const pathfinder = this.bot && this.bot.pathfinder;
+    if (pathfinder && typeof pathfinder.bestHarvestTool === 'function') {
+      let tool = null;
+      try { tool = pathfinder.bestHarvestTool(block); } catch (_) { tool = null; }
+      if (tool) {
+        const item = (typeof this._findItem === 'function' && this._findItem(tool.name)) || tool;
+        try {
+          await this._withTimeout(this.bot.equip(item, 'hand'), 2000, 'equipping a tool timed out');
+          this._updateEquipmentFromBot();
+          return { ok: true, tool: tool.name };
+        } catch (err) {
+          return { ok: false, error: err.message };
+        }
+      }
+      return { ok: true, tool: null };
+    }
+    const category = this._toolCategoryForName(block.name);
+    if (category === 'hand') return { ok: true, tool: null };
+    if (category === 'shears') {
+      const shears = this._findItem('shears');
+      if (shears) {
+        try { await this._withTimeout(this.bot.equip(shears, 'hand'), 2000, 'equipping shears timed out'); } catch (_) { /* hand is fine */ }
+        return { ok: true, tool: shears ? 'shears' : null };
+      }
+      return { ok: true, tool: null };
+    }
+    // A failed equip digs barehanded; that is slower, not wrong, and the
+    // harvest check above has already refused the cases that would drop nothing.
+    const equipped = await this.equipBestTool(category);
+    return { ok: true, tool: equipped && equipped.ok ? equipped.tool : null, category };
+  }
+
+  /** One block, the tool for it, and a real cancel when the dig times out. */
+  async _digOnce(pos, block, { timeoutMs = 20000 } = {}) {
+    const tool = await this._equipDigTool(block);
+    if (tool && tool.ok === false) return { ok: false, block: block.name, error: tool.error };
     try {
-      await this._withTimeout(this.bot.dig(block, true), Math.max(1000, Number(timeoutMs) || 20000), `digging ${block.name} timed out`);
+      await this._withTimeout(
+        this.bot.dig(block, true),
+        Math.max(1000, Number(timeoutMs) || 20000),
+        `digging ${block.name} timed out`,
+        () => { try { this.bot.stopDigging(); } catch (_) { /* optional */ } }
+      );
     } catch (err) {
-      return { ok: false, error: err.message };
+      return { ok: false, error: err.message, block: block.name };
     }
     // dig() resolving is not proof that the server removed the block. Wait for
     // the authoritative block update; a cancelled or rejected dig used to be
     // reported as a verified drop of an empty object.
-    const after = await this._waitForBlock(pos, (current) => Boolean(current) && (current.name !== block.name || FLUID_BLOCKS.has(current.name)), Math.min(750, Math.max(200, Number(timeoutMs) / 4)));
-    if (!after) {
-      return { ok: false, error: 'chunk unloaded before removal could be confirmed', block: block.name };
-    }
+    const after = await this._waitForBlock(
+      pos,
+      (current) => Boolean(current) && (current.name !== block.name || FLUID_BLOCKS.has(current.name)),
+      Math.min(750, Math.max(200, Number(timeoutMs) / 4))
+    );
+    if (!after) return { ok: false, error: 'chunk unloaded before removal could be confirmed', block: block.name };
     if (after.name === block.name) {
+      // A gravity block that fell from above fills the cell within a tick or
+      // two. That is a successful dig of the block we were looking at.
+      if (isGravityBlock(block.name)) return { ok: true, block: block.name, refilled: true, removed: 1 };
       return { ok: false, error: `server did not confirm that ${block.name} was removed`, block: block.name };
     }
-    this._syncInventory();
-    const drops = this._inventoryDelta(beforeInventory);
-    this.stats.dug++;
-    return { ok: true, block: block.name, drops, dropCount: this._deltaTotal(drops), verified: true };
+    return { ok: true, block: block.name, removed: 1 };
   }
 
   async placeBlock(pos, itemName, { descriptor = null, strategy = null } = {}) {

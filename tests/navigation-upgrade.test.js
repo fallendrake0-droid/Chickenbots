@@ -130,8 +130,12 @@ test('movement overrides reach the pathfinder weights, including a zero drop lim
   assert.equal(movements.canDig, false);
   assert.equal(movements.canOpenDoors, false);
   assert.equal(movements.allow1by1towers, false);
-  assert.equal(movements.exclusionAreasStep[0]({ name: 'water', type: 2 }), 1000);
-  assert.equal(movements.exclusionAreasStep[0]({ name: 'lava', type: 1, liquid: true }), 1000);
+  // Forbidden, not merely expensive: exclusion weights are added to the path
+  // cost, so a large finite number merely means "take a longer detour" and a
+  // long route can still end in the lava.
+  assert.equal(movements.exclusionAreasStep[0]({ name: 'water', type: 2 }), Infinity);
+  assert.equal(movements.exclusionAreasStep[0]({ name: 'lava', type: 1, liquid: true }), Infinity);
+  assert.equal(movements.exclusionAreasStep[0]({ name: 'cobblestone', type: 3 }), 0);
 });
 
 test('operator pathfinding gets a larger planning slice than autonomous tasks', () => {

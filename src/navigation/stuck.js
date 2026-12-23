@@ -44,6 +44,12 @@ class StuckDetector {
    *   travel two blocks without getting closer, while a slow precise approach
    *   moves less than the displacement threshold but is making progress.
    */
+  /**
+   * @param {object} context `{target, inWater}`. In water the vertical bob is
+   *   not progress: a swimming bot drifts up and down in place, which used to
+   *   look like motion and kept the stuck watchdog quiet until the drown
+   *   timer ran out.
+   */
   sample(position, at = this.now(), context = {}) {
     if (!position || ![position.x, position.y, position.z].every((v) => Number.isFinite(Number(v)))) {
       return { stuck: false, reason: 'no-position', samples: this.samples.length };
@@ -63,12 +69,18 @@ class StuckDetector {
     while (this.samples.length > 2 && at - this.samples[1].at >= this.windowMs) this.samples.shift();
     const first = this.samples[0];
     const elapsed = at - first.at;
-    const displacement = Math.hypot(pos.x - first.pos.x, pos.y - first.pos.y, pos.z - first.pos.z);
+    // Horizontal progress only, plus a separate height report. A bot pinned
+    // under an overhang that keeps hopping was counted as moving because the
+    // 3D distance changed; the interesting question is "did it get anywhere".
+    const horizontal = context.inWater === true;
+    const span = (a, b) => (horizontal
+      ? Math.hypot(b.x - a.x, b.z - a.z)
+      : Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z));
+    const displacement = span(pos, first.pos);
+    const vertical = Math.abs(pos.y - first.pos.y);
     let windowTravel = 0;
     for (let i = 1; i < this.samples.length; i++) {
-      const a = this.samples[i - 1].pos;
-      const b = this.samples[i].pos;
-      const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      const d = span(this.samples[i].pos, this.samples[i - 1].pos);
       if (Number.isFinite(d)) windowTravel += d;
     }
     const target = context.target || context.waypoint || null;
@@ -100,6 +112,8 @@ class StuckDetector {
       stuck,
       kind: stuck ? (oscillating ? 'oscillating' : 'stationary') : null,
       displacement: Number(displacement.toFixed(3)),
+      vertical: Number(vertical.toFixed(3)),
+      horizontalOnly: horizontal,
       travel: Number(windowTravel.toFixed(3)),
       elapsed,
       samples: this.samples.length,
