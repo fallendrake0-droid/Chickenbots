@@ -55,6 +55,20 @@ function main() {
       if (/Math\.random\(/.test(line) && (rel.startsWith('src/schematics/') || rel.startsWith('src/team/'))) {
         problems.push(`${rel}:${i + 1}: non-deterministic randomness in deterministic subsystem`);
       }
+      // BUG-03: String#replace expands $&, $` and $n inside a string
+      // replacement. A replacement that is a bare identifier is user data
+      // often enough that it must be a function replacer.
+      if (/\.replace\([^,]+,\s*[A-Za-z_$][A-Za-z0-9_$]*\s*\)/.test(line)
+        && (rel.startsWith('src/bot/') || rel.startsWith('src/util/'))) {
+        problems.push(`${rel}:${i + 1}: use a function replacer for user-supplied values (.replace(re, () => value))`);
+      }
+      // BUG-05: a catalogue or upload filename must never be joined into a
+      // path without a containment check.
+      if (/path\.join\([^,]+,\s*(?:(?:req|body|filename)[\w.[\]'"]*|[\w.]*\.(?:file|filename)\b)/.test(line)
+        && (rel.startsWith('src/building/') || rel.startsWith('src/dashboard/'))
+        && !/insideDir|resolveInside|isInside/.test(line)) {
+        problems.push(`${rel}:${i + 1}: resolve a caller-supplied name with resolveInside/insideDir before joining it`);
+      }
     });
   }
   if (problems.length) {

@@ -1228,7 +1228,7 @@ class BotActions {
       case 'PLACE_BED': {
         // One verified placement per call; the task's unit target accumulates
         // across calls. A later objective can legitimately reuse the beds that
-        // already exist at home: requiring ten *new* beds every plan burned
+        // already exist at home: requiring a *new* bed for every bot burned
         // the retry budget and failed an otherwise healthy objective. Existing
         // beds are counted from real blocks, never assumed.
         const wanted = Math.max(1, Number(task.params?.count) || 1);

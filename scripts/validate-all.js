@@ -51,7 +51,11 @@ function consistency() {
     // Follow the release being validated instead of pinning one file name, so
     // a version bump cannot leave the gate reading the previous notes.
     const notesName = `V${minor.replace('.', '_')}_RELEASE_NOTES.md`;
-    const notes = fs.readFileSync(path.join(ROOT, notesName), 'utf8');
+    // Historical notes live in docs/history after BUG-25; accept either place.
+    const notesPath = [path.join(ROOT, notesName), path.join(ROOT, 'docs', 'history', notesName)]
+      .find((candidate) => fs.existsSync(candidate));
+    if (!notesPath) return { ok: false, detail: `${notesName} not found` };
+    const notes = fs.readFileSync(notesPath, 'utf8');
     const ok = lock.version === pkg.version
       && lock.packages[''].version === pkg.version
       && readme.startsWith(`# Chickenbots V${minor}`)

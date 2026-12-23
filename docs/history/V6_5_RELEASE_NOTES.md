@@ -1,3 +1,32 @@
+# Chickenbots 6.5.1 — 26-defect hardening
+
+**Release 6.5.1.** Baseline `6.5.0`. Build identity **`6.5.1`**. The number is
+6.5.1 rather than the review's 6.3.1 because 6.5.0 is the shipped release and
+every finding was against that code.
+
+The full list is in `CHANGELOG.md`. The two that matter most:
+
+* The dashboard had no `Host` validation. A page at any domain that rebound its
+  DNS to `127.0.0.1` passed the same-origin check because its `Origin` matched
+  its own forged `Host`, and could then run any command. `Host` is now checked
+  against an allow-list before any route runs (`421 HOST_REFUSED`), `Origin` is
+  checked against the same list, and mutating requests must be JSON.
+  `DASHBOARD_ALLOWED_HOSTS` names extra hosts (a preview proxy needs its public
+  name); `DASHBOARD_TRUST_PROXY` opts into `X-Forwarded-Host` from a loopback
+  proxy; `DASHBOARD_MAX_SSE` caps live streams (default 16, `503` above it).
+* Player chat could fake authentication: `<griefer> Successfully logged in`
+  matched the success regex. Only server-originated chat is classified now,
+  `classifyAuthText` rejects player-chat shapes itself, and
+  `AUTHENTICATION_PROFILES.md` documents the boundary. A password containing
+  `$&` is also sent intact (function replacer), so it no longer fails every
+  attempt and risks an AuthMe lockout.
+
+Operational behaviour is otherwise unchanged: one bot (`Bobthechicken`), the
+same default server, no `/login` unless a profile is enabled, no new
+dependencies, and the same command grammar.
+
+---
+
 # Chickenbots 6.5.0 — Auto Trading
 
 **Release 6.5.0.** Baseline `6.4.0`. Build identity **`6.5.0`**. Two changes: the shipped bot is

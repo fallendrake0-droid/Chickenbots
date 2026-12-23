@@ -13,14 +13,17 @@ function read(relative) {
   return fs.readFileSync(path.join(ROOT, relative), 'utf8');
 }
 
-test('package, lockfile, banner, README, changelog and release notes agree on 6.5.0', () => {
-  assert.equal(pkg.version, '6.5.0');
-  assert.equal(lock.version, '6.5.0');
-  assert.equal(lock.packages[''].version, '6.5.0');
+test('package, lockfile, banner, README, changelog and release notes agree on one version', () => {
+  assert.equal(lock.version, pkg.version);
+  assert.equal(lock.packages[''].version, pkg.version);
   const minor = pkg.version.split('.').slice(0, 2).join('.');
   // The release notes filename follows the minor version, so a bump only has
-  // to add one file rather than edit a hardcoded name here.
-  const notes = `V${minor.replace('.', '_')}_RELEASE_NOTES.md`;
+  // to add one file rather than edit a hardcoded name here. Historical notes
+  // live under docs/history after BUG-25.
+  const notesName = `V${minor.replace('.', '_')}_RELEASE_NOTES.md`;
+  const notes = fs.existsSync(path.join(ROOT, notesName))
+    ? notesName
+    : path.join('docs', 'history', notesName);
   assert.match(read('README.md'), new RegExp(`^# Chickenbots V${minor.replace('.', '\\.')}\\n`));
   assert.match(read('README.md'), new RegExp(`Current release: V${minor.replace('.', '\\.')}`));
   assert.match(read('CHANGELOG.md'), new RegExp(`^## \\[${pkg.version.replace(/\./g, '\\.')}\\]`, 'm'));

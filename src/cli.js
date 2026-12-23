@@ -44,6 +44,35 @@ async function main() {
   const simulate = !live || args.includes('--simulate');
   const commandArgs = args.filter((a) => !a.startsWith('--'));
   const logger = new Logger({ level: config.logging.level });
+  // Signal handlers exist before the first await: starting a live runtime can
+  // take minutes, and Ctrl+C in that window must still shut down cleanly.
+  let runtime = null;
+  let liveLock = null;
+  let shuttingDown = false;
+  const shutdown = async (reason) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    try { if (runtime) await runtime.shutdown(reason); } catch (err) { process.stderr.write(`shutdown error: ${err.message}\n`); }
+    if (liveLock && typeof liveLock.release === 'function') liveLock.release();
+  };
+  const stop = async (signal, exitCode = 0) => {
+    process.stdout.write(`\n${signal}; shutting down…\n`);
+    const watchdog = setTimeout(() => process.exit(130), 5000);
+    if (watchdog.unref) watchdog.unref();
+    await shutdown(signal);
+    clearTimeout(watchdog);
+    process.exit(exitCode);
+  };
+  process.on('SIGINT', () => stop('SIGINT'));
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  process.on('uncaughtException', (err) => {
+    process.stderr.write(`uncaught exception: ${err && err.stack ? err.stack : err}\n`);
+    stop('uncaught exception', 1);
+  });
+  process.on('unhandledRejection', (reason) => {
+    const detail = reason && reason.stack ? reason.stack : String(reason);
+    logger.error(`unhandled rejection (cli continues): ${detail}`);
+  });
   const validation = validateConfig(config, { requireCredentials: live && !simulate, simulate });
   for (const warning of validation.warnings) logger.warn(`config warning: ${warning}`);
   if (!validation.ok) {
@@ -52,7 +81,6 @@ async function main() {
     return 2;
   }
   if (!commandArgs.length) printStartupBanner();
-  let liveLock = null;
   if (live && !simulate) {
     liveLock = acquireLiveLock();
     if (!liveLock.ok) {
@@ -60,25 +88,14 @@ async function main() {
       return 2;
     }
   }
-  const runtime = await createRuntime({ simulate, connect: live && !simulate, dashboard: false, logger });
-  await runtime.start();
-  let shuttingDown = false;
-  const shutdown = async (reason) => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    try { await runtime.shutdown(reason); } catch (err) { process.stderr.write(`shutdown error: ${err.message}\n`); }
-    if (liveLock && typeof liveLock.release === 'function') liveLock.release();
-  };
-  const stop = async (signal) => {
-    process.stdout.write(`\n${signal}; shutting down…\n`);
-    const watchdog = setTimeout(() => process.exit(130), 5000);
-    if (watchdog.unref) watchdog.unref();
-    await shutdown(signal);
-    clearTimeout(watchdog);
-    process.exit(0);
-  };
-  process.on('SIGINT', () => stop('SIGINT'));
-  process.on('SIGTERM', () => stop('SIGTERM'));
+  try {
+    runtime = await createRuntime({ simulate, connect: live && !simulate, dashboard: false, logger });
+    await runtime.start();
+  } catch (err) {
+    process.stderr.write(`fatal: ${err && err.stack ? err.stack : err.message}\n`);
+    await shutdown('startup failed');
+    return 1;
+  }
   if (simulate) {
     process.stdout.write(`Simulation ready: ${runtime.bots.size} bots, home ${runtime.home.x},${runtime.home.y},${runtime.home.z}\n`);
   } else {

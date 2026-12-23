@@ -8,6 +8,8 @@ const { config } = require('../config');
 const { importSchematic, exportSchematic, FORMATS, detectFormat } = require('./schematicIO');
 const { LIMITS } = require('../schematics/limits');
 const { BlockRegistry } = require('./blockRegistry');
+const { atomicWriteFileSync } = require('../util/atomicWrite');
+const { sanitizeFilename } = require('../util/safePath');
 
 const SUPPORTED = new Set(['.schem', '.litematic', '.schematic', '.nbt', '.json', '.cbschem']);
 
@@ -15,11 +17,22 @@ function sha256(buffer) { return crypto.createHash('sha256').update(buffer).dige
 function slug(value) {
   return String(value || 'schematic').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'schematic';
 }
+/** Only a resolved path inside the catalogue directory may be touched. */
+function insideDir(dir, candidate) {
+  const base = path.resolve(dir);
+  const full = path.resolve(base, candidate);
+  return full === base || full.startsWith(base + path.sep) ? full : null;
+}
+
+const EXTENSION_FOR_FORMAT = {
+  [FORMATS.SPONGE]: '.schem',
+  [FORMATS.LITEMATIC]: '.litematic',
+  [FORMATS.LEGACY]: '.schematic',
+  [FORMATS.NATIVE]: '.json'
+};
+
 function atomicWrite(file, data) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, data);
-  fs.renameSync(tmp, file);
+  atomicWriteFileSync(file, data);
 }
 
 /**
@@ -47,7 +60,11 @@ class CustomSchematicStore extends EventEmitter {
     this.entries = new Map();
     this.ignored = new Set();
     this.cache = new Map();
-    this.stats = { discovered: 0, imported: 0, rejected: 0, duplicates: 0, contentDuplicates: 0, geometryDuplicates: 0, invalid: 0, lastScanAt: null };
+    this.stats = {
+      discovered: 0, imported: 0, rejected: 0, scanRejected: 0, uploadRejected: 0,
+      duplicates: 0, contentDuplicates: 0, geometryDuplicates: 0, duplicateFiles: 0,
+      missing: 0, invalid: 0, lastScanAt: null
+    };
     this.watcher = null;
     this._scanTimer = null;
     this.loadIndex();
@@ -98,15 +115,22 @@ class CustomSchematicStore extends EventEmitter {
   scan({ force = false, persist = true } = {}) {
     if (!this.enabled) return { ok: true, disabled: true, imported: 0, discovered: 0 };
     const started = Date.now();
-    const byPath = new Map([...this.entries.values()].map((entry) => [entry.file, entry]));
+    const byPath = new Map([...this.entries.values()].filter((entry) => entry.file).map((entry) => [entry.file, entry]));
     this.stats.discovered = 0;
     this.stats.rejected = 0;
+    this.stats.scanRejected = 0;
     let imported = 0; let rejected = 0;
+    // Duplicate counters describe distinct files, not scan passes: a forced
+    // rescan used to inflate "duplicates" on every run.
+    const seenDuplicates = new Set();
+    const present = new Set();
     for (const file of this.files()) {
+      present.add(file.name);
       this.stats.discovered++;
       const existing = byPath.get(file.name);
       if (existing && !force && existing.fileMtimeMs === file.mtimeMs) continue;
       if (file.size > LIMITS.MAX_INPUT_BYTES) {
+        this.stats.scanRejected++;
         this.stats.rejected++;
         rejected++;
         if (this.logger) this.logger.warn(`custom schematic ${file.name} is ${file.size} bytes; skipping the ${LIMITS.MAX_INPUT_BYTES}-byte import limit`);
@@ -114,28 +138,66 @@ class CustomSchematicStore extends EventEmitter {
       }
       const result = this.importFile(file.full, { filename: file.name, source: existing?.source || 'folder', licence: existing?.licence || 'UNKNOWN', persist: false, scan: true });
       if (result.ok) imported++;
-      else rejected++;
+      else {
+        rejected++;
+        if (result.duplicate) {
+          const key = result.reason || file.name;
+          if (!seenDuplicates.has(key)) {
+            seenDuplicates.add(key);
+          }
+        }
+      }
     }
+    this.stats.duplicateFiles = seenDuplicates.size;
+    // A file that disappeared is a ghost entry: remove it and its cache.
+    let pruned = 0;
+    for (const entry of [...this.entries.values()]) {
+      if (!entry.file) continue;
+      if (entry.source && entry.source.kind && entry.source.kind !== 'folder') continue;
+      if (present.has(entry.file)) continue;
+      this.entries.delete(entry.id);
+      this.cache.delete(entry.id);
+      try { if (entry.cachePath && fs.existsSync(entry.cachePath)) fs.unlinkSync(entry.cachePath); } catch (err) { /* keep going */ }
+      pruned++;
+      if (this.logger) this.logger.info(`custom schematic ${entry.id} was removed from ${this.dir}; pruning the catalogue entry`);
+    }
+    this.stats.missing = pruned;
     this.stats.lastScanAt = new Date().toISOString();
     this.stats.lastScanMs = Date.now() - started;
     if (persist) this.saveIndex();
-    this.emit('scanned', { imported, rejected, ...this.stats });
-    return { ok: true, imported, rejected, discovered: this.stats.discovered, count: this.entries.size, ms: this.stats.lastScanMs };
+    this.emit('scanned', { imported, rejected, pruned, ...this.stats });
+    return { ok: true, imported, rejected, pruned, discovered: this.stats.discovered, count: this.entries.size, ms: this.stats.lastScanMs };
   }
 
+  /** A unique id, checked after every fallback so a collision can never overwrite. */
   _entryId(filename, buffer) {
     const base = slug(path.basename(filename, path.extname(filename)));
     const suffix = sha256(buffer).slice(0, 8);
     let id = `custom_${base}`;
-    if (this.entries.has(id)) id = `custom_${base}_${suffix}`;
-    return id;
+    if (!this.entries.has(id)) return id;
+    id = `custom_${base}_${suffix}`;
+    if (!this.entries.has(id)) return id;
+    for (let n = 2; n < 10000; n++) {
+      const candidate = `custom_${base}_${suffix}_${n}`;
+      if (!this.entries.has(candidate)) return candidate;
+    }
+    return `custom_${base}_${suffix}_${Date.now()}`;
   }
 
   importFile(fileOrBuffer, {
     filename = null, name = null, source = 'local', author = null, licence = 'UNKNOWN',
-    tags = [], category = 'custom', persist = true, force = false, scan = false
+    tags = [], category = 'custom', persist = true, force = false, scan = false,
+    persistFile = false
   } = {}) {
     if (!this.enabled) return { ok: false, error: 'custom schematics are disabled' };
+    // A supplied filename has always come from a request or a folder listing.
+    // Nothing that is not a plain file name is accepted, so it can never be
+    // joined into a path later.
+    if (filename !== null && filename !== undefined) {
+      const clean = sanitizeFilename(String(filename));
+      if (!clean || clean !== String(filename)) return { ok: false, error: 'invalid file name' };
+      filename = clean;
+    }
     let buffer = fileOrBuffer;
     let filePath = null;
     if (typeof fileOrBuffer === 'string') {
@@ -152,9 +214,13 @@ class CustomSchematicStore extends EventEmitter {
     if (this.ignored.has(contentHash) && !force) {
       return { ok: false, ignored: true, reason: 'this file was removed from the catalogue; re-import it explicitly with force to restore it' };
     }
+    if (this._countedDuplicates === undefined) this._countedDuplicates = new Set();
     for (const entry of this.entries.values()) {
       if (entry.contentHash === contentHash && !force) {
-        this.stats.contentDuplicates++;
+        if (!this._countedDuplicates.has(contentHash)) {
+          this._countedDuplicates.add(contentHash);
+          this.stats.contentDuplicates++;
+        }
         return { ok: false, duplicate: true, reason: 'identical file content', existing: entry.id };
       }
     }
@@ -162,30 +228,55 @@ class CustomSchematicStore extends EventEmitter {
     if (!format) return { ok: false, error: 'unsupported schematic format' };
     const importedResult = importSchematic(buffer, { filename, registry: this.registry, name });
     if (!importedResult.ok) {
+      // A scan rejection and an upload rejection are different operators'
+      // problems; keep the aggregate for compatibility and both parts honest.
       this.stats.rejected++;
+      if (scan) this.stats.scanRejected++;
+      else this.stats.uploadRejected++;
       return { ok: false, error: importedResult.error, format };
     }
     const schematic = importedResult.schematic;
     // Geometry duplicates are not new catalogue entries. Keep the reason.
     for (const entry of this.entries.values()) {
       if (entry.geometryHash && entry.geometryHash === schematic.geometryHash && !force) {
-        this.stats.geometryDuplicates++;
+        const key = `geometry:${schematic.geometryHash}`;
+        if (!this._countedDuplicates.has(key)) {
+          this._countedDuplicates.add(key);
+          this.stats.geometryDuplicates++;
+        }
         return { ok: false, duplicate: true, reason: `same geometry as ${entry.id} (rotations/mirrors are not new builds)`, existing: entry.id };
       }
     }
     if (importedResult.invalidBlocks > 0) this.stats.invalid++;
     const id = filePath ? this._entryId(filename, buffer) : (name ? `custom_${slug(name)}_${contentHash.slice(0, 6)}` : this._entryId(filename || 'import', buffer));
-    const finalId = this.entries.has(id) && force ? `${id}_${contentHash.slice(8, 12)}` : id;
+    let finalId = id;
+    if (this.entries.has(finalId) && force) {
+      finalId = `${id}_${contentHash.slice(8, 12)}`;
+      for (let n = 2; this.entries.has(finalId); n++) finalId = `${id}_${contentHash.slice(8, 12)}_${n}`;
+    }
     const cachePath = path.join(this.cacheDir, `${finalId}.json`);
     atomicWrite(cachePath, JSON.stringify({ ...schematic, custom: true }));
+    // The catalogue owns its source bytes. An in-memory import (an upload)
+    // used to record a filename that was never written anywhere, so reimport
+    // could only ever read an unrelated folder file with the same name.
+    let storedName = filePath ? path.basename(filePath) : null;
+    if (!storedName && persistFile) {
+      storedName = `${finalId}${path.extname(filename || '').toLowerCase() || EXTENSION_FOR_FORMAT[format] || '.schem'}`;
+      try {
+        fs.mkdirSync(this.dir, { recursive: true });
+        atomicWriteFileSync(path.join(this.dir, storedName), buffer);
+      } catch (err) {
+        return { ok: false, error: `could not store the upload: ${err.message}` };
+      }
+    }
     const entry = {
       id: finalId,
       name: name || schematic.name || path.basename(filename || 'Imported schematic', path.extname(filename || '')),
       format,
       category,
       tags: [...new Set([...(tags || []), 'custom', format])],
-      filename: filename || null,
-      file: filename || `${finalId}.${format === FORMATS.NATIVE ? 'json' : 'schemat'}`,
+      filename: storedName,
+      file: storedName,
       fileMtimeMs: filePath && fs.existsSync(filePath) ? fs.statSync(filePath).mtimeMs : Date.now(),
       contentHash,
       geometryHash: schematic.geometryHash,
@@ -308,6 +399,11 @@ class CustomSchematicStore extends EventEmitter {
     this.cache.delete(id);
     if (entry.contentHash) this.ignored.add(entry.contentHash);
     try { if (entry.cachePath && fs.existsSync(entry.cachePath)) fs.unlinkSync(entry.cachePath); } catch (err) { /* keep going */ }
+    const stored = entry.file || entry.filename;
+    const storedPath = stored ? insideDir(this.dir, stored) : null;
+    if (storedPath && entry.source?.kind === 'upload') {
+      try { if (fs.existsSync(storedPath)) fs.unlinkSync(storedPath); } catch (err) { /* keep going */ }
+    }
     this.saveIndex();
     this.emit('removed', entry);
     return { ok: true, id };
@@ -315,12 +411,15 @@ class CustomSchematicStore extends EventEmitter {
 
   reimport(id) {
     const entry = this.entries.get(id);
-    if (!entry || !entry.filename) return { ok: false, error: 'no source file to reimport' };
-    const full = path.join(this.dir, entry.filename);
-    if (!fs.existsSync(full)) return { ok: false, error: `source file ${entry.filename} no longer exists` };
+    if (!entry) return { ok: false, error: 'unknown custom schematic' };
+    const name = entry.file || entry.filename;
+    if (!name) return { ok: false, error: 'this entry has no source file in the catalogue; upload the schematic again' };
+    const full = insideDir(this.dir, name);
+    if (!full) return { ok: false, error: 'source file for this entry is not inside the schematic catalogue' };
+    if (!fs.existsSync(full)) return { ok: false, error: 'the source file for this entry no longer exists' };
     return this.importFile(full, {
-      filename: entry.filename, name: entry.name, source: entry.source?.kind || 'folder',
-      licence: entry.licence, tags: entry.tags, force: true
+      filename: path.basename(full), name: entry.name, source: entry.source?.kind || 'folder',
+      licence: entry.licence, tags: entry.tags, force: true, persist: true
     });
   }
 
@@ -375,6 +474,10 @@ class CustomSchematicStore extends EventEmitter {
       discovered: this.stats.discovered,
       imported: this.stats.imported,
       rejected: this.stats.rejected,
+      scanRejected: this.stats.scanRejected,
+      uploadRejected: this.stats.uploadRejected,
+      duplicateFiles: this.stats.duplicateFiles,
+      missing: this.stats.missing,
       duplicates: this.stats.contentDuplicates + this.stats.geometryDuplicates,
       geometryDuplicates: this.stats.geometryDuplicates,
       contentDuplicates: this.stats.contentDuplicates,

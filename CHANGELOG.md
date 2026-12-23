@@ -4,6 +4,94 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [6.5.1] — 2026-11-22
+
+**Security and reliability fix release.** Twenty-six defects found in a review of
+6.5.0, each with a regression test. No command grammar, roster name, default
+server or default auth profile changes. 6.5.1 ships instead of the review's
+suggested 6.3.1 because 6.5.0 is the current release; the findings were all
+against that code.
+
+### Security
+
+- **BUG-01** — the dashboard now validates `Host` before any route runs and
+  refuses anything not on the allow-list with `421 HOST_REFUSED`. `Origin` is
+  compared against the same allow-list instead of the request's own `Host`, so a
+  DNS-rebinding page can no longer drive `/api/command`. New
+  `DASHBOARD_ALLOWED_HOSTS` and `DASHBOARD_TRUST_PROXY`; `/healthz` stays exempt.
+  Mutating requests must carry `application/json` (the schematic upload is
+  exempt because it takes raw bytes).
+- **BUG-02** — only server-originated chat feeds auth classification. Player
+  chat, whispers and `profileless_chat` can no longer fake a login prompt,
+  satisfy a login waiter or raise `AUTH_REQUIRED_MANUAL`.
+- **BUG-03** — `{password}` is substituted with a function replacer, so a
+  password containing `$&`, `$1`, `` $` `` or `$'` is sent intact.
+- **BUG-04** — the session cookie is an HMAC-signed `{id, exp}` minted from a
+  per-process key, accepted only from `Cookie`, refreshed only when missing or
+  near expiry, and marked `Secure` behind TLS. A restart invalidates old
+  sessions and the cookie is never a bearer token.
+- **BUG-05** — uploaded schematic filenames are plain names only (traversal is
+  rejected, not normalised quietly), upload bytes are stored inside the
+  catalogue so `reimport` works, `reimport` refuses any path outside the
+  catalogue, and a `application/json` native upload reaches `express.raw`.
+- **BUG-07** — the audit trail records `source: 'dashboard'`; a client cannot
+  claim `terminal`/`cli`, and a supplied operator label is cleaned and
+  namespaced.
+
+### Reliability
+
+- **BUG-06** — live streams are capped by `DASHBOARD_MAX_SSE` (default 16) with
+  `503` + `Retry-After` instead of silent eviction, and the world-pulse revision
+  is tracked per client, so one browser connecting no longer freezes another's
+  terrain view.
+- **BUG-09** — the live lock is created with `O_EXCL`, records
+  `{pid, startedAt, hostname, argv0}`, reclaims a stale holder once, and reads
+  the legacy plain-pid format.
+- **BUG-10** — `src/index.js` and `src/cli.js` install SIGINT/SIGTERM and
+  exception handlers before the first `await`, and shut the runtime down when
+  startup fails. Ctrl+C during a slow `runtime.start()` is graceful.
+- **BUG-11** — container leases can be renewed; the inventory transfer renews
+  its lease while the window is open, so a slow transfer is no longer handed to
+  a waiter mid-write. `stats.renewed`/`stats.refusedRenew` expose it.
+- **BUG-12** — the custom-catalogue scan counts duplicate files once, prunes
+  entries whose file disappeared, separates `scanRejected` from
+  `uploadRejected`, and keeps generating a unique id under `force`.
+- **BUG-16** — the dashboard removes its one-shot `error` listener after a
+  successful listen and logs later errors instead of crashing.
+- **BUG-18** — a restored construction project has `paused` and `status` in
+  agreement, so `resume` works after a restart.
+- **BUG-19** — every persistence write (`construction`, schematic manifest,
+  custom catalogue) uses the shared atomic writer with a unique temp name and
+  `fsync`.
+- **BUG-26** — `trust proxy` follows `DASHBOARD_TRUST_PROXY`, so the rate-limit
+  key is the client, not the proxy.
+
+### Correctness
+
+- **BUG-13** — a relative `MC_CREDENTIALS_FILE` resolves against the repository
+  root, not the working directory.
+- **BUG-14** — the `.env` reader accepts `export`, strips unquoted ` #` tails,
+  and keeps quoted values verbatim.
+- **BUG-15** — `--port`/`--host` are validated (exit code 2 with usage), and CLI
+  overrides go through `validateConfig`.
+- **BUG-17** — the unreachable Sponge v2 branch is replaced by an explicit
+  `sponge2`/`schem2` alias.
+- **BUG-20** — every configured secret is redacted regardless of length; short
+  ones match on word boundaries so logs are not shredded.
+- **BUG-21** — `PVP_ENABLED` is read first; the old `PvP_ENABLED` still works
+  with a deprecation warning.
+- **BUG-22** — stale "ten bots" comments describe the one-bot roster.
+- **BUG-23** — one `isLoopbackHost`/`isAllowedHost` implementation in
+  `src/util/net.js` handles bracketed IPv6 and `127.0.0.0/8`.
+- **BUG-24** — `schematics export` and `custom export` report
+  `overwritten: true` when they replace an earlier file.
+- **BUG-25** — historical reports moved to `docs/history/`; `README.md`,
+  `CHANGELOG.md` and `AUTHENTICATION_PROFILES.md` stay at the root.
+- **Lint** — `scripts/lint.js` flags a string `.replace()` with a bare
+  identifier in `src/bot/` and `src/util/`, and a `path.join()` of a
+  caller-supplied name without a containment check in `src/building/` and
+  `src/dashboard/`.
+
 ## [6.5.0] — 2026-11-22
 
 **Auto trading release.** Baseline `6.4.0`. The shipped bot is

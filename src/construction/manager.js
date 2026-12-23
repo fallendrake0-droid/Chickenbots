@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const { atomicWriteFileSync } = require('../util/atomicWrite');
 const path = require('path');
 const { config } = require('../config');
 const { Logger } = require('../logger');
@@ -713,8 +714,11 @@ class ConstructionManager {
       if (!data || !Array.isArray(data.projects)) return { ok: false, error: 'invalid construction state file' };
       for (const project of data.projects) {
         if (!project || !project.id) continue;
-        project.paused = false;
+        // A restored project is paused: it has no live builder, no plan lock
+        // and no in-memory pipeline. status and paused must agree, or `resume`
+        // and the UI disagree about whether the project is running.
         if ([STATUS.BUILDING, STATUS.PREPARING].includes(project.status)) project.status = STATUS.PAUSED;
+        project.paused = project.status === STATUS.PAUSED;
         if (!Array.isArray(project.buildPhases)) project.buildPhases = [];
         for (const id of PIPELINE_PHASES) {
           if (!project.buildPhases.find((phase) => phase.id === id)) project.buildPhases.push({ id, name: PIPELINE_LABELS[id], status: PHASE_STATUS.PENDING, startedAt: null, completedAt: null, attempts: 0, detail: null });
@@ -735,9 +739,9 @@ class ConstructionManager {
     try {
       fs.mkdirSync(path.dirname(this.persistPath), { recursive: true });
       const payload = { version: 1, updatedAt: nowIso(), activeId: this.activeId, projects: [...this.projects.values()].map((project) => clone(project)) };
-      const temp = `${this.persistPath}.tmp`;
-      fs.writeFileSync(temp, JSON.stringify(payload));
-      fs.renameSync(temp, this.persistPath);
+      // Unique temp name + fsync: two instances saving at once used to share
+      // `<path>.tmp` and could interleave into a truncated JSON file.
+      atomicWriteFileSync(this.persistPath, JSON.stringify(payload));
       this.stats.saves++;
       return { ok: true };
     } catch (err) {

@@ -20,7 +20,7 @@ const SURFACE_BLOCKS = /(_log|_leaves|_sapling|_propagule|wheat|carrots|potatoes
 
 /**
  * A dashboard status panel must never own the event loop. The live log showed
- * single snapshots blocking for 8-38 s because ten bots each rescanned the
+ * single snapshots blocking for 8-38 s because every bot rescanned the
  * world for beds, crops, water and ores inside the same synchronous snapshot.
  * Status scans now share one small time budget per controller, so a broken or
  * enormous world can only delay a tick by a few milliseconds.
@@ -37,7 +37,7 @@ const STATUS_TTL_SLOTS = 11;
 /**
  * Deterministic per-bot offset for status caches. The previous jitter used the
  * first character of the bot name; every roster name starts with `0` or `1`,
- * so all ten caches expired in the same snapshot. Hash the whole name instead.
+ * so every cache expired in the same snapshot. Hash the whole name instead.
  */
 function statusJitter(name, offset = 0) {
   const text = String(name || '');

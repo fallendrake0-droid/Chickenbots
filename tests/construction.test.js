@@ -356,6 +356,11 @@ test('a project survives a restart mid-preparation and a complete phase is never
   const restored = new ConstructionManager({ library, bots, world, taskBoard, ledger, home: { x: 0, y: 64, z: 0 }, persistPath: statePath });
   assert.equal(restored.projects.size, 1);
   assert.equal(restored.activeProject().buildPhases.find((entry) => entry.id === inFlight.id).status, inFlight.status);
+  // A restored project has no live builders, so it comes back paused and the
+  // operator (or the restart path) resumes it explicitly.
+  assert.equal(restored.activeProject().paused, true);
+  assert.equal(restored.activeProject().status, STATUS.PAUSED);
+  assert.equal(restored.resume().ok, true, 'resume works after a restart');
   assert.equal(restored.activeProject().sitePreparation.survey.samples > 0, true, 'survey evidence survives the restart');
   const analysis = await restored.runPhase('ANALYSIS');
   assert.equal(analysis.already, true, 'completed work must not be silently repeated');

@@ -404,6 +404,6 @@ Not verified, and not claimed:
    procedure.
 
 The sandbox limitation is a network limitation, not a code result. The correct
-next step is [`V6_LIVE_ACCEPTANCE.md`](V6_LIVE_ACCEPTANCE.md), run on a host that
+next step is [`V6_LIVE_ACCEPTANCE.md`](./V6_LIVE_ACCEPTANCE.md), run on a host that
 can reach EmpiSMP; the earlier rationale remains in
 `V6_ROUND_25_REPORT.md`.

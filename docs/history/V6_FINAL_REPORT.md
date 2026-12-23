@@ -170,7 +170,7 @@ The synchronous-decompression event-loop block is a real, measured root cause an
 ## Round 26 addendum — sections A–M
 
 This section is an addendum, not a rewrite of the live connection report above.
-Round 26's full A–M evidence is in [`V6_ROUND_26_REPORT.md`](V6_ROUND_26_REPORT.md).
+Round 26's full A–M evidence is in [`V6_ROUND_26_REPORT.md`](./V6_ROUND_26_REPORT.md).
 It covers repository baseline, the root-cause bug register, movement authority,
 spawn survival, connection changes, before/after performance, fleet commands, the
 task/objective system, building, genuine library counts, compatibility, tests and
@@ -204,5 +204,5 @@ The ten-bot simulation completed its base objective in 7.9 minutes with zero
 deaths, no `automatic plan failed`, no `NaN`, no stopped-path error and no
 `invalid_player_movement`. Those remain simulation results, not live-server
 results. The executable live procedure is now
-[`V6_LIVE_ACCEPTANCE.md`](V6_LIVE_ACCEPTANCE.md); it has not been run because
+[`V6_LIVE_ACCEPTANCE.md`](./V6_LIVE_ACCEPTANCE.md); it has not been run because
 this sandbox cannot reach `EmpiSMP.aternos.me:32990`.

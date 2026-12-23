@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const { atomicWriteFileSync } = require('../util/atomicWrite');
 const path = require('path');
 const { createSpec, generateSchematic, titleCase } = require('./generator');
 const { config } = require('../config');
@@ -219,8 +220,7 @@ function generateLibrary({ seed = DEFAULT_SEED, plan = TIER_PLAN, onProgress = n
 }
 
 function saveManifest(manifest, file = MANIFEST_PATH) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(manifest));
+  atomicWriteFileSync(file, JSON.stringify(manifest));
   return file;
 }
 

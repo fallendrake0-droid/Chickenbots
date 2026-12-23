@@ -57,6 +57,35 @@ The file is parsed at startup. Parse errors are reported without printing file
 contents. Every value is included in the central redaction set, alongside the
 legacy fleet password and dashboard token.
 
+## Chat trust boundary
+
+Only **server-originated** chat feeds authentication classification: the
+`system_chat` packet (non-overlay), legacy `chat` packets with position `1`, and
+Mineflayer `message` events whose `position` is `system`/`game_info`.
+
+Player-authored lines never do. That covers `player_chat`, `profileless_chat`,
+Mineflayer `message` events with `position: 'chat'`, and any line shaped like
+`<name> message`, `[rank] <name> message`, `name whispers to you:` or
+`[name -> me] message`. All of them still reach the bounded chat log and every
+`onChat` listener with `{ source, serverOrigin: false }`, so diagnostics are
+unchanged; they simply cannot raise `AUTH_REQUIRED_MANUAL`, satisfy a login
+waiter, or drive an auth retry.
+
+The reason is spoofing: an unanchored prompt regex matched
+`<griefer> please login now`, a "success" regex matched
+`<griefer> Successfully logged in`, and a player could therefore fake the
+server's confirmation, freeze the session behind a fake manual-auth gate, or
+provoke a `/login` at a moment of their choosing. `classifyAuthText` also
+rejects those player-chat shapes itself, as a second line of defence.
+
+## Password substitution
+
+`{password}` is replaced with a **function** replacer
+(`source.replace(/\{password\}/g, () => password)`). A string replacement
+expands `$&`, `` $` ``, `$'` and `$n` inside the password, so a password such as
+`p$&w` used to become `p{password}w` and could never log in — burning
+`MC_AUTH_MAX_ATTEMPTS` and risking an AuthMe lockout.
+
 ## Flow
 
 1. Connect with the configured offline/Microsoft mode.

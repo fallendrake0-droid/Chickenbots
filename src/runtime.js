@@ -592,7 +592,7 @@ class TeamRuntime {
 
   /**
    * Public hosts commonly throttle multiple logins from one IP. Serialize attempts and keep
-   * a fleet-wide cooldown after a throttle instead of firing all ten sockets
+   * a fleet-wide cooldown after a throttle instead of firing every socket
    * into the limiter at once.
    */
   async _acquireJoinSlot() {

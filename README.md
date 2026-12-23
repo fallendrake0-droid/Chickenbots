@@ -599,6 +599,9 @@ All values can be set in `.env` or the environment. Defaults matter and are pres
 | `DASHBOARD_LOCAL` | `false` | force `127.0.0.1` regardless of `DASHBOARD_HOST` |
 | `DASHBOARD_ALLOW_INSECURE` | `false` | explicitly allow an unauthenticated non-loopback bind (trusted preview only; the CLI flag is `--allow-insecure`) |
 | `DASHBOARD_TOKEN` | *(empty)* | optional 16+ character control-plane password (HTTP Basic password or Bearer token); set it before exposing the dashboard beyond loopback |
+| `DASHBOARD_ALLOWED_HOSTS` | *(empty)* | extra `Host` values the dashboard answers to, comma separated (`host` or `host:port`). Loopback names and the bound port are always allowed; anything else gets `421 HOST_REFUSED` before a route runs. A preview proxy that rewrites `Host` needs its public name here; `*.domain` allows every subdomain of that domain (never the bare domain) |
+| `DASHBOARD_TRUST_PROXY` | `false` | trust `X-Forwarded-Host`/`X-Forwarded-Proto` from a loopback proxy. The forwarded host must itself be on the allow-list, and `req.ip` becomes the client address for rate limiting. Leave off unless a proxy you control sits in front |
+| `DASHBOARD_MAX_SSE` | `16` | maximum live `/api/events` streams (1–256). Above it the dashboard answers `503` with `Retry-After` instead of evicting another client |
 | `LOG_LEVEL` | `info` | `info` prints lifecycle and errors; `debug` adds lifecycle detail |
 | `MC_TRACE_PACKETS` | `false` | opt-in per-packet movement/keepalive tracing. Leave off during normal live runs: a flooded terminal can block the event loop and drop the socket |
 | `AUTONOMY_ENABLED` | `true` | autonomy request; still gated on connection+auth+spawn |
@@ -1066,8 +1069,12 @@ commissioning.
   password/token-shaped metadata are redacted centrally before they reach the terminal, log store or
   dashboard. The dashboard binds loopback by default. A non-loopback bind without
   `DASHBOARD_TOKEN` is refused unless `DASHBOARD_ALLOW_INSECURE=true` / `--allow-insecure` explicitly
-  opts in for a trusted preview; same-origin, rate-limit, CSP and no-store protections apply in every
-  mode.
+  opts in for a trusted preview. Every request is checked against a `Host` allow-list (loopback plus
+  the bound port plus `DASHBOARD_ALLOWED_HOSTS`) before any route runs, `Origin` is compared against
+  the same allow-list, mutating requests must carry a JSON body, and the session cookie is an
+  HMAC-signed `{id, exp}` value created per process rather than a static hash of the token. Rate-limit,
+  CSP and no-store protections apply in every mode. Live SSE streams are capped at
+  `DASHBOARD_MAX_SSE` (default 16).
 * Building large designs (tens of thousands of blocks) is intentionally gated by material checks and
   real placement; a Grandmaster design is a multi-session project, not instant.
 * The construction pipeline is validated against `MockWorld`. Live operation still depends on the
