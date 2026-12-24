@@ -36,6 +36,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify AI credential is configured
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::Add GEMINI_API_KEY under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
       - name: Run autonomous engineering agent
         id: agent
         uses: google-github-actions/run-gemini-cli@v0.1.22
@@ -70,6 +79,3 @@ jobs:
               }
             }
 
-      - name: Report missing API credential
-        if: ${{ always() && steps.agent.outcome == 'skipped' }}
-        run: echo "The AI step did not run. Check that the GEMINI_API_KEY repository secret is configured." >> "$GITHUB_STEP_SUMMARY"
