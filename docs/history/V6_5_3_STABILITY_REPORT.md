@@ -1,6 +1,6 @@
-# Chickenbots 6.5.3 – 6.5.8 — stability pass report
+# Chickenbots 6.5.3 – 6.5.9 — stability pass report
 
-Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3`–`6.5.8`, tests 957, lint
+Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3`–`6.5.9`, tests 958, lint
 268 files, validation 11/11, secret scan 393 files.
 
 ## A. Scope and evidence boundary
@@ -214,3 +214,20 @@ honestly. `find village|cave|diamonds|iron` deliberately answer `ok: true` with
 that behaviour is left as designed and recorded here rather than "fixed".
 Live on 6.5.8: `players follow Steve` → `PLAYER_NOT_SEEN`, `players info` →
 usage error, `totem refill` and `trade run` → reasons present.
+
+## K. Round 84 — registry-wide sweep and filter validation (6.5.9)
+
+248 usage-derived subcommands across every category, 43 argument-validation
+probes (`goto`/`path`, `task`, `excavate`, `batch`, `queue`, `return`) and on/off
+state round-trips for `pvp`, `pve`, `combat`, `arena`, `survival`, `trade` and
+all eleven `auto` switches.
+
+| # | Defect | Fix |
+|---|---|---|
+| 25 | An unknown filter listed nothing instead of erroring: `task list bogus` and `team tasks bogus` returned `ok: true` with an empty task list, `team memory bogus` returned `ok: true` with no observations. | `taskStatusArg()` and an observation-type check raise `COMMAND_ERROR` naming the valid values. |
+
+Verified clean: the 248-invocation sweep reports zero crashes, zero unexplained
+failures and zero non-finite values; `goto`/`path` reject non-numeric,
+out-of-range and fractional coordinates, unknown `--mode` and out-of-range
+`--tolerance`; `task`, `excavate`, `batch` and `queue` reject unknown ids, types
+and bots; every toggle round-trips.
