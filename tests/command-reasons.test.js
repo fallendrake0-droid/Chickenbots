@@ -105,3 +105,26 @@ test('a players action with a missing argument is a usage error, not an invalid 
     await runtime.shutdown('test');
   }
 });
+
+test('an unknown filter value is an error, not an empty list', async () => {
+  const runtime = await createRuntime({ simulate: true, dashboard: false });
+  try {
+    const cases = [
+      ['task list bogus', /unknown task status 'bogus'.*pending\|claimed\|active/],
+      ['team tasks bogus', /unknown task status 'bogus'/],
+      ['team memory bogus', /unknown observation type 'bogus'.*ore_deposit\|tree/]
+    ];
+    for (const [line, pattern] of cases) {
+      const entry = await runtime.commands.execute(line, { source: 'internal' });
+      assert.equal(entry.result.ok, false, `${line}: ${JSON.stringify(entry.result).slice(0, 160)}`);
+      assert.equal(entry.result.code, 'COMMAND_ERROR', line);
+      assert.match(String(entry.result.error), pattern, `${line}: ${entry.result.error}`);
+    }
+    for (const line of ['task list', 'task list failed', 'team tasks', 'team memory', 'team memory bed']) {
+      const entry = await runtime.commands.execute(line, { source: 'internal' });
+      assert.equal(entry.result.ok, true, `${line}: ${JSON.stringify(entry.result).slice(0, 160)}`);
+    }
+  } finally {
+    await runtime.shutdown('test');
+  }
+});

@@ -4,6 +4,22 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [6.5.9] — 2026-11-22
+
+**Bug-fix release.** Found by sweeping all 248 usage-derived subcommands plus
+toggle state round-trips and command-argument validation. No command grammar,
+roster name, default server, auth profile or configuration change.
+
+### Silent empty filters
+
+- **An unknown filter listed nothing instead of erroring.** `task list bogus`
+  and `team tasks bogus` answered `ok: true` with an empty task list, and
+  `team memory bogus` answered `ok: true` with no observations — an operator
+  reads that as "nothing recorded" rather than "that filter does not exist".
+  All three now return `COMMAND_ERROR` naming the valid statuses or observation
+  types. Regression: `tests/command-reasons.test.js` (mutation-checked: the
+  test fails with the fix reverted).
+
 ## [6.5.8] — 2026-11-22
 
 **Bug-fix release.** Found by sweeping all 84 subcommands of the player,

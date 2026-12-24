@@ -1,3 +1,19 @@
+# Chickenbots 6.5.9 — Filter validation
+
+**Release 6.5.9.** Baseline `6.5.8`. Build identity **`6.5.9`**. Found by
+sweeping all 248 usage-derived subcommands, toggle state round-trips and
+argument validation.
+
+* **An unknown filter listed nothing instead of erroring:** `task list bogus`
+  and `team tasks bogus` returned an empty task list, and `team memory bogus`
+  returned no observations, all with `ok: true`. They now return
+  `COMMAND_ERROR` listing the valid statuses or observation types.
+
+Regression: `tests/command-reasons.test.js` (verified to fail with the fix
+reverted). The full list is in `CHANGELOG.md`.
+
+---
+
 # Chickenbots 6.5.8 — Player surface refusals
 
 **Release 6.5.8.** Baseline `6.5.7`. Build identity **`6.5.8`**. Found by

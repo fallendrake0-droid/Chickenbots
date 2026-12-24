@@ -85,6 +85,17 @@ function taskTypeArg(value) {
 }
 
 /** A Minecraft player name: 3-16 [A-Za-z0-9_] in the game, 1+ accepted here. */
+/** Validate a task-status filter instead of silently listing nothing. */
+function taskStatusArg(value) {
+  if (value === undefined) return null;
+  const status = String(value).toUpperCase();
+  const valid = Object.keys(require('../team/taskBoard').TASK_STATUS);
+  if (!valid.includes(status)) {
+    throw new CommandError(`unknown task status '${value}'; use ${valid.join('|').toLowerCase()} or omit it`);
+  }
+  return status;
+}
+
 /** Fold a per-bot row reason into an aggregate failure so `ok:false` says why. */
 function rowFailure(rows = [], fallback = 'no bot completed the action') {
   const failing = rows.find((row) => row && row.ok === false && (row.error || row.reason || row.code))
@@ -930,7 +941,16 @@ function registerAll(services, registry) {
         throw new CommandError('usage: team plan [on|off|status]');
       }
       if (sub === 'memory') {
-        const type = args[1] ? args[1].toUpperCase() : null;
+        // An unknown type used to filter to an empty list, which reads as
+        // "no observations" instead of "that type does not exist".
+        let type = null;
+        if (args[1] !== undefined) {
+          type = String(args[1]).toUpperCase();
+          const { OBSERVATION_TYPES } = require('../team/teamMemory');
+          if (!OBSERVATION_TYPES.includes(type)) {
+            throw new CommandError(`unknown observation type '${args[1]}'; use ${OBSERVATION_TYPES.map((t) => t.toLowerCase()).join('|')}`);
+          }
+        }
         const observations = services.memory.query(type ? { type } : {}).slice(0, 50);
         return { ok: true, observations, stats: services.memory.stats, facts: [...services.memory.facts.entries()].map(([key, value]) => ({ key, value })) };
       }
@@ -938,7 +958,7 @@ function registerAll(services, registry) {
         return { ok: true, locks: [...services.taskBoard.locks.values()], regions: [...services.taskBoard.regions.values()], deadlocks: services.taskBoard.detectDeadlocks() };
       }
       if (sub === 'tasks') {
-        const status = args[1] ? args[1].toUpperCase() : null;
+        const status = taskStatusArg(args[1]);
         return { ok: true, tasks: services.taskBoard.listTasks(status ? { status } : {}).slice(-60), stats: services.taskBoard.stats() };
       }
       if (sub === 'roles') return { ok: true, roles: Object.fromEntries(coordinator.roles), assignments: Object.fromEntries(coordinator.assignments) };
@@ -1823,7 +1843,7 @@ function registerAll(services, registry) {
     execute: async (args, context = {}) => {
       const sub = (args[0] || 'list').toLowerCase();
       if (sub === 'list') {
-        const status = args[1] ? args[1].toUpperCase() : null;
+        const status = taskStatusArg(args[1]);
         return { ok: true, tasks: services.taskBoard.listTasks(status ? { status } : {}).slice(-80), stats: services.taskBoard.stats() };
       }
       if (sub === 'info') {

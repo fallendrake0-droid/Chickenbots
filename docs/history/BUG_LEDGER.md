@@ -1109,3 +1109,26 @@ missing-argument forms. Evidence: deterministic simulation.
   result. This is a query, not an action, so it is left as designed.
 - Tournament-style combat, gear, potions, storage scan/locate and materials
   readiness/calculate/missing/reserve all answer honestly.
+
+## Round 84 — registry-wide sweep and filter validation (6.5.9)
+
+Scope: 248 usage-derived subcommand invocations across every category, 43
+argument-validation probes (`goto`/`path`/`find`/`return`, `task`, `excavate`,
+`batch`, `queue`) and on/off state round-trips for `pvp`, `pve`, `combat`,
+`arena`, `survival`, `trade` and all eleven `auto` switches. Evidence:
+deterministic simulation.
+
+| ID | Priority | Area | Problem | Cause | Change | Evidence |
+|---|---|---|---|---|---|---|
+| 84.1 | P2 | Team/task filters | `task list bogus` and `team tasks bogus` returned `ok: true` with an empty list; `team memory bogus` returned `ok: true` with no observations. | The status/type token was upper-cased and passed straight to the query. | `taskStatusArg()` and an observation-type check raise `COMMAND_ERROR` listing the valid values. | `tests/command-reasons.test.js`, mutation-checked. |
+
+### Verified in the same round (no defect)
+
+- All 248 subcommand invocations: zero crashes, zero unexplained failures, zero
+  non-finite or `[object Object]` values.
+- 43 argument probes: `goto`/`path` reject non-numeric, out-of-range and
+  fractional coordinates, unknown `--mode` and out-of-range `--tolerance`;
+  `task`, `excavate`, `batch` and `queue` reject unknown ids, types and bots
+  with named errors.
+- Every toggle round-trips: `pvp`, `pve`, `combat`, `arena`, `survival`, `trade`
+  and all eleven `auto` switches change observable state on `off` then `on`.
