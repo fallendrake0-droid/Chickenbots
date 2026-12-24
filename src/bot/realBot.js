@@ -488,6 +488,10 @@ class RealBot extends BotAdapter {
     if (!ok) {
       this.logger.debug(`[${this.name}] refused lifecycle transition ${this.connection.state} -> ${state}: ${detail}`);
     }
+    // Reaching READY means the session is usable again. A rejoin after a kick,
+    // a dropped socket or a dashboard reconnect left activity at 'offline', and
+    // that marker used to survive for the rest of the process.
+    if (ok && state === STATES.READY) this.markOnline();
     return ok;
   }
 

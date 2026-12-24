@@ -565,3 +565,50 @@ test('queue cooldown reset clears the authoritative join scheduler, not only its
   assert.equal(runtime.throttleStrikes, 1);
   runtime.eventLoopDelay.disable();
 });
+
+test('a reconnected bot reports a live activity instead of the stale offline marker', async () => {
+  const { statusSnapshot } = require('../src/runtimeState');
+  const runtime = new TeamRuntime({ simulate: true, connect: false, dashboard: false, botNames: FLEET_NAMES });
+  const world = new MockWorld({ flat: true });
+  const bot = new MockBot({ name: 'Bobthechicken', world, inventory: {} });
+  bot.connected = true;
+  bot.spawned = true;
+  bot.authenticated = true;
+  runtime.bots = new Map([[bot.name, bot]]);
+  try {
+    const dropped = await runtime.disconnectBot(bot.name, 'dashboard');
+    assert.equal(dropped.ok, true, dropped.error);
+    assert.equal(bot.summary().activity, 'offline', 'a stopped bot reports offline');
+
+    const restored = await runtime.reconnectBot(bot.name);
+    assert.equal(restored.ok, true, restored.error);
+    assert.equal(bot.ready, true, 'the simulated reconnect restores the session');
+
+    // The dashboard reads activity from the bot summary. disconnect() wrote
+    // 'offline' there and nothing cleared it, so the card of an online bot read
+    // "offline" until the process was restarted.
+    assert.equal(bot.summary().activity, 'idle', 'a live bot must not report offline activity');
+    const snapshot = statusSnapshot({ bots: runtime.bots, actions: null });
+    assert.equal(snapshot.bots[0].online, true);
+    assert.equal(snapshot.bots[0].activity, 'idle', 'the dashboard snapshot must not advertise an online bot as offline');
+  } finally {
+    runtime.eventLoopDelay.disable();
+  }
+});
+
+test('the offline activity marker is cleared only when a session is live', () => {
+  const world = new MockWorld({ flat: true });
+  const bot = new MockBot({ name: 'Bobthechicken', world, inventory: {} });
+  bot.connected = true;
+  bot.spawned = true;
+  bot.authenticated = true;
+  bot.activity = 'offline';
+  assert.equal(bot.markOnline(), 'idle', 'a stale offline marker becomes idle');
+  bot.activity = 'mining';
+  assert.equal(bot.markOnline(), 'mining', 'real work is never replaced');
+  bot.connected = false;
+  bot.activity = 'offline';
+  assert.equal(bot.summary().activity, 'offline', 'a stopped bot still reports offline');
+  bot.connected = true;
+  assert.equal(bot.summary().activity, 'idle', 'the summary cannot advertise offline activity on a live socket');
+});

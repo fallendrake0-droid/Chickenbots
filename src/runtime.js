@@ -1586,6 +1586,9 @@ class TeamRuntime {
       bot.connected = true;
       bot.spawned = true;
       bot.authenticated = true;
+      // disconnect() marked the bot offline; the session is live again, so the
+      // dashboard must not keep reading "offline" for a working bot.
+      if (typeof bot.markOnline === 'function') bot.markOnline();
       // BaseAdapter.disconnect() also stops the simulated ticker; resume it or
       // the preview's world clock would freeze after a dashboard reconnect.
       if (typeof bot.startTicking === 'function' && !bot._tickHandle) bot.startTicking();

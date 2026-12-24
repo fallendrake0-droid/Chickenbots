@@ -1954,7 +1954,25 @@ function registerAll(services, registry) {
     dangerous: true,
     execute: async () => {
       if (!services.runtime) return { ok: false, error: 'no runtime' };
-      return services.runtime.shutdown('stopped by operator');
+      const runtime = services.runtime;
+      // Answer first, stop second. Awaiting shutdown() inside the handler tore
+      // the dashboard down before Express could flush the response, so every
+      // Stop click on the dashboard surfaced as ECONNRESET even though the
+      // runtime had stopped. Deferring keeps the acknowledgement honest and
+      // still stops the process a moment later.
+      setTimeout(() => {
+        Promise.resolve()
+          .then(() => runtime.shutdown('stopped by operator'))
+          .catch((err) => {
+            try { services.logger?.warn(`shutdown failed: ${err.message}`); } catch (_) { /* no logger */ }
+          });
+      }, 100);
+      return {
+        ok: true,
+        stopping: true,
+        reason: 'stopped by operator',
+        message: 'runtime stopping: bots disconnect and the dashboard closes in a moment'
+      };
     }
   });
 }

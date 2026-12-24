@@ -4,6 +4,30 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [6.5.2] — 2026-11-22
+
+**Bug-fix release.** Two defects found while exercising a live simulation
+dashboard end to end. No command grammar, roster name, default server, auth
+profile or configuration change.
+
+### Dashboard
+
+- **Stop no longer reports a network failure.** `stop` awaited
+  `runtime.shutdown()` inside the `/api/command` handler, and shutdown closes the
+  dashboard server, so the JSON reply was destroyed before Express could flush
+  it: the operator's Stop click always surfaced as `ECONNRESET` (13 ms in a live
+  probe) even though the runtime had stopped. The command now returns
+  `{ ok: true, stopping: true, … }` first and shuts the runtime down 100 ms
+  later, so the button gets an honest acknowledgement and the process still
+  exits on its own. Regression: `tests/stop-command.test.js`.
+- **A reconnected bot no longer advertises "offline" activity.** `disconnect()`
+  writes `activity = 'offline'` and nothing cleared it, so after a dashboard
+  disconnect/reconnect — or any supervised rejoin — the bot was online, ready
+  and moving while its card read "offline" until the process restarted.
+  `markOnline()` now clears that marker when a session becomes READY again (real
+  and simulated adapters), and `summary()` cannot report offline activity on a
+  connected socket. Regression: `tests/runtime-safety.test.js`.
+
 ## [6.5.1] — 2026-11-22
 
 **Security and reliability fix release.** Twenty-six defects found in a review of

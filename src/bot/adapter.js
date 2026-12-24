@@ -85,6 +85,20 @@ class BotAdapter {
     return { ok: true, wasConnected, reason };
   }
 
+  /**
+   * Clear the offline marker once a session is live again.
+   *
+   * `disconnect()` writes `activity = 'offline'`, and nothing used to clear it:
+   * after a dashboard disconnect/reconnect (or a supervised rejoin) the bot was
+   * online, ready and moving while its summary still advertised "offline", so
+   * the dashboard card showed a dead activity for a live bot until restart.
+   * Only the stale marker is replaced; a real activity is never clobbered.
+   */
+  markOnline(activity = 'idle') {
+    if (this.activity === 'offline' && activity !== 'offline') this.activity = activity;
+    return this.activity;
+  }
+
   // --- synchronous state helpers -------------------------------------------
   /** A bot may only act autonomously once the connection gate has passed. */
   get ready() { return this.connected && this.spawned && this.authenticated; }
@@ -287,7 +301,10 @@ class BotAdapter {
       threatEvidenceAt: evidenceAt,
       deaths: this.deaths,
       currentTaskId: this.currentTaskId,
-      activity: this.activity,
+      // 'offline' activity on a connected bot is a contradiction: only
+      // disconnect() writes that marker, so a live session reports the real
+      // activity and a dead one keeps reporting offline.
+      activity: this.connected ? (this.activity === 'offline' ? 'idle' : this.activity) : 'offline',
       time: this.time,
       uptimeMs: this.uptimeMs || 0,
       inventoryFull: this.isInventoryFull(),

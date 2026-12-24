@@ -1,3 +1,28 @@
+# Chickenbots 6.5.2 — Stop feedback and reconnect activity
+
+**Release 6.5.2.** Baseline `6.5.1`. Build identity **`6.5.2`**. Two defects found
+by driving a live simulation dashboard end to end. No command grammar, roster
+name, default server, auth profile or configuration change.
+
+* **Stop answered with a network error.** `stop` awaited `runtime.shutdown()`
+  inside the `/api/command` handler, and shutdown closes the dashboard server,
+  so the JSON reply was torn down before Express flushed it. A live probe got
+  `ECONNRESET` in 13 ms for a runtime that had actually stopped, which left the
+  operator unable to tell a successful Stop from a broken connection. The
+  command now returns `{ ok: true, stopping: true, … }` and stops the runtime
+  100 ms later; the browser sees an acknowledgement and the process still exits.
+* **A reconnected bot advertised "offline" activity.** `disconnect()` writes
+  `activity = 'offline'` and nothing cleared it, so after a dashboard reconnect
+  (or any supervised rejoin) the bot was online, ready and moving while its card
+  read "offline" until restart. `markOnline()` clears the marker when a session
+  reaches READY, and the bot summary can no longer report offline activity on a
+  connected socket.
+
+Both fixes carry regression tests: `tests/stop-command.test.js` and
+`tests/runtime-safety.test.js`. The full list is in `CHANGELOG.md`.
+
+---
+
 # Chickenbots 6.5.1 — 26-defect hardening
 
 **Release 6.5.1.** Baseline `6.5.0`. Build identity **`6.5.1`**. The number is
