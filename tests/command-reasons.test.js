@@ -12,6 +12,17 @@ const SAFE_FAILURES = [
   'fish',
   'sleep all',
   'team sleep',
+  'players follow Steve',
+  'players escort Steve',
+  'players guard Steve',
+  'players observe Steve',
+  'players come Steve',
+  'players give Steve cobblestone 4',
+  'players drop Steve loot 2',
+  'players message Steve hello',
+  'players greet Steve',
+  'totem refill',
+  'trade run',
   'farm all',
   'chop all',
   'defend all',
@@ -74,4 +85,23 @@ test('a refused async job records the reason on the job itself', async () => {
   assert.equal(snapshot.state, 'failed');
   assert.equal(snapshot.code, 'CONFIRMATION_REQUIRED');
   assert.equal(snapshot.error, 'excavation is destructive', 'the job record must answer "why"');
+});
+
+test('a players action with a missing argument is a usage error, not an invalid name', async () => {
+  const runtime = await createRuntime({ simulate: true, dashboard: false });
+  try {
+    const cases = [
+      ['players info', /usage: players/],
+      ['players give Steve', /usage: players give/]
+    ];
+    for (const [line, pattern] of cases) {
+      const entry = await runtime.commands.execute(line, { source: 'internal' });
+      assert.equal(entry.result.ok, false, line);
+      assert.equal(entry.result.code, 'COMMAND_ERROR');
+      assert.match(String(entry.result.error), pattern, `${line}: ${entry.result.error}`);
+      assert.doesNotMatch(String(entry.result.error), /'undefined'/);
+    }
+  } finally {
+    await runtime.shutdown('test');
+  }
 });

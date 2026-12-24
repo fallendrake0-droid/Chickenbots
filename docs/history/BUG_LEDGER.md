@@ -1088,3 +1088,24 @@ deterministic simulation.
   `tests/command-reasons.test.js` share the on-disk builder project store, so a
   project left by one file is visible to the other when they run in parallel.
   Both are tolerant of that now.
+
+## Round 83 — player/combat/materials subcommands (6.5.8)
+
+Scope: 84 explicit subcommand invocations across `players`, `combat`, `gear`,
+`potions`, `totem`, `trade`, `find`, `queue`, `storage` and `materials`, plus
+missing-argument forms. Evidence: deterministic simulation.
+
+| ID | Priority | Area | Problem | Cause | Change | Evidence |
+|---|---|---|---|---|---|---|
+| 83.1 | P2 | Player/totem/trade aggregates | Nine `players` actions plus `totem refill` and `trade run` returned `ok: false` with the reason only inside per-bot rows. | Each handler summarised its rows without copying a reason. | Shared `rowFailure()` helper folds the first failing row's `code`/`error` (then `reason`/`note`) into the aggregate; `FLEET_NO_REASON` only when no row explains itself. | `tests/command-reasons.test.js`. |
+| 83.2 | P3 | Player arguments | `players info` → `invalid player name 'undefined'`; `players give Steve` → `invalid item name 'undefined'`. | Missing arguments fell through to the value validators. | Missing argument is a usage error naming the grammar. | `tests/command-reasons.test.js`. |
+
+### Verified in the same round (no defect)
+
+- All 84 subcommand invocations produce an honest answer; the sweep now reports
+  zero crashes, zero unexplained failures and zero non-finite values.
+- `find village|cave|diamonds|iron` deliberately answer `ok: true` with
+  `found: false`: the scan succeeded, and the explicit `found`/`count` carry the
+  result. This is a query, not an action, so it is left as designed.
+- Tournament-style combat, gear, potions, storage scan/locate and materials
+  readiness/calculate/missing/reserve all answer honestly.

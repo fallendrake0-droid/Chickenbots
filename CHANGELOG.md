@@ -4,6 +4,31 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [6.5.8] — 2026-11-22
+
+**Bug-fix release.** Found by sweeping all 84 subcommands of the player,
+combat, gear, potions, totem, trade, find, queue, storage and materials
+surfaces. No command grammar, roster name, default server, auth profile or
+configuration change.
+
+### Failure reasons
+
+- **Eleven aggregate results refused without a reason.** Nine `players` actions
+  (`follow`, `escort`, `guard`, `observe`, `come`, `give`, `drop`, `message`,
+  `greet`), plus `totem refill` and `trade run`, returned `ok: false` with the
+  explanation only inside their per-bot rows. A shared `rowFailure()` helper now
+  folds the first failing row's `code`/`error` (then `reason`/`note`) into the
+  aggregate, so the player action, the totem refill and the trade cycle all say
+  what went wrong. Regression: `tests/command-reasons.test.js`.
+
+### Player arguments
+
+- **A missing argument was reported as an invalid value.** `players info`
+  answered `invalid player name 'undefined'` and `players give Steve` answered
+  `invalid item name 'undefined'`, sending the operator looking for a bad name
+  instead of a missing one. Both now return a usage line.
+  Regression: `tests/command-reasons.test.js`.
+
 ## [6.5.7] — 2026-11-22
 
 **Bug-fix release.** Two defects found by driving the construction pipeline and

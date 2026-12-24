@@ -85,6 +85,17 @@ function taskTypeArg(value) {
 }
 
 /** A Minecraft player name: 3-16 [A-Za-z0-9_] in the game, 1+ accepted here. */
+/** Fold a per-bot row reason into an aggregate failure so `ok:false` says why. */
+function rowFailure(rows = [], fallback = 'no bot completed the action') {
+  const failing = rows.find((row) => row && row.ok === false && (row.error || row.reason || row.code))
+    || rows.find((row) => row && (row.error || row.reason || row.note));
+  if (!failing) return { code: 'FLEET_NO_REASON', error: fallback };
+  return {
+    ...(failing.code ? { code: failing.code } : {}),
+    error: failing.error || failing.reason || failing.note || fallback
+  };
+}
+
 function playerNameArg(value) {
   const name = String(value === undefined || value === null ? '' : value).trim();
   if (!name) throw new CommandError('a player name is required');
@@ -1628,8 +1639,10 @@ function registerAll(services, registry) {
         const result = await withBotExclusive(services, actions.bot, () => actions.trading.runCycle({ force: true }));
         results.push({ bot: actions.bot.name, ...result });
       }
+      const ok = results.every((row) => row.ok !== false);
       return {
-        ok: results.every((row) => row.ok !== false),
+        ok,
+        ...(ok ? {} : rowFailure(results)),
         action: 'run',
         bots: results.length,
         cycles: results.length,
@@ -2619,7 +2632,12 @@ function registerCombat(registry, services) {
           const equipped = shared.ok ? await withBotExclusive(services, recipient.bot, () => recipient.totems.equip({ force: true })) : { ok: false, error: shared.error };
           rows.push({ bot: recipient.bot.name, donor: donor.bot.name, shared, equipped, totems: recipient.totems.count() });
         }
-        return { ok: rows.every((row) => row.ok !== false || row.already), rows, ledger: require('../combat/totems').teamTotemLedger(list) };
+        const ok = rows.every((row) => row.ok !== false || row.already);
+        return {
+          ok, rows,
+          ...(ok ? {} : rowFailure(rows)),
+          ledger: require('../combat/totems').teamTotemLedger(list)
+        };
       }
       return { ok: false, error: `unknown totem subcommand '${sub}'` };
     }
@@ -2745,11 +2763,14 @@ function registerPlayers(registry, services) {
   const targetOrDefault = (token) => (token && (isFleetTarget(token) || isBotName(services, token)) ? token : undefined);
   const validPlayer = (value) => {
     const name = String(value || '').trim();
+    // A missing argument is a usage mistake, not an invalid name.
+    if (!name) throw new CommandError('usage: players <action> <player> …');
     if (!/^[A-Za-z0-9_]{1,32}$/.test(name)) throw new CommandError(`invalid player name '${value}'`);
     return name;
   };
   const validItem = (value) => {
     const name = String(value || '').trim().toLowerCase();
+    if (!name) throw new CommandError('usage: players give <player> <item> [count]');
     if (!/^[a-z0-9_:]{1,64}$/.test(name)) throw new CommandError(`invalid item name '${value}'`);
     return name;
   };
@@ -2778,11 +2799,13 @@ function registerPlayers(registry, services) {
   };
   const runFleetSummary = (results) => {
     const completed = results.filter((row) => row.ok === true).length;
+    const ok = completed > 0 && results.every((row) => row.ok !== false);
     return {
       completed,
       failed: results.filter((row) => row.ok === false).length,
       total: results.length,
-      ok: completed > 0 && results.every((row) => row.ok !== false)
+      ok,
+      ...(ok ? {} : rowFailure(results))
     };
   };
 

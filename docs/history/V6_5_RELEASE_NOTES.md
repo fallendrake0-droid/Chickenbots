@@ -1,3 +1,22 @@
+# Chickenbots 6.5.8 — Player surface refusals
+
+**Release 6.5.8.** Baseline `6.5.7`. Build identity **`6.5.8`**. Found by
+sweeping all 84 subcommands of the player, combat, gear, potions, totem, trade,
+find, queue, storage and materials surfaces.
+
+* **Eleven aggregate results refused without a reason:** nine `players` actions
+  plus `totem refill` and `trade run` kept the explanation inside their per-bot
+  rows. A shared `rowFailure()` helper now folds the first failing reason into
+  the aggregate.
+* **A missing argument was reported as an invalid value:** `players info` said
+  `invalid player name 'undefined'` and `players give Steve` said
+  `invalid item name 'undefined'`. Both are usage errors now.
+
+Regressions: `tests/command-reasons.test.js`. The full list is in
+`CHANGELOG.md`.
+
+---
+
 # Chickenbots 6.5.7 — Build and team refusals
 
 **Release 6.5.7.** Baseline `6.5.6`. Build identity **`6.5.7`**. Found by driving
