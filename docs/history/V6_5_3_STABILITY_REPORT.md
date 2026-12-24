@@ -1,6 +1,6 @@
-# Chickenbots 6.5.3 – 6.5.6 — stability pass report
+# Chickenbots 6.5.3 – 6.5.7 — stability pass report
 
-Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3`–`6.5.6`, tests 956, lint
+Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3`–`6.5.7`, tests 956, lint
 268 files, validation 11/11, secret scan 393 files.
 
 ## A. Scope and evidence boundary
@@ -171,3 +171,26 @@ characters and empty bodies and gives junk bytes a clean 422; a 40-connection
 SSE burst leaves the server healthy; malformed `MC_PORT`/`DASHBOARD_PORT` values
 are refused at startup with a named range error. Live on 6.5.6:
 `site drain` → `NO_ACTIVE_PROJECT`, `site clear` → `CONFIRMATION_REQUIRED`.
+
+## I. Round 82 — construction pipeline and team surface (6.5.7)
+
+The whole construction lifecycle was driven end to end — `builder create` →
+`site survey` → `site candidates` → `site select confirm` → `site boundaries` →
+`site preview` → `site audit` → `materials status/readiness` →
+`builder advance confirm` — plus `home`, `team`, `sleep`, `auto`, `pvp`/`pve` and
+`pause`/`resume`.
+
+| # | Defect | Fix |
+|---|---|---|
+| 21 | A blocked build phase answered `ok: false` with the reason only in `detail`, so `materials gather confirm` and `builder advance` looked like blank failures. | `_blockPhase()` adds `code: 'PHASE_BLOCKED'`, `error` and the project's blocked reason. |
+| 22 | `team sleep` in daylight returned a bare `ok: false`. | `SLEEP_REFUSED` plus the first bot's reason, matching `sleep all`. |
+
+Verified clean: the pipeline runs from create to advance without a crash;
+`home set` rejects out-of-range and non-integer coordinates and keeps the old
+home; `pause`/`resume`, the `auto *` switches, `pvp`/`pve` and the team modes all
+answer honestly; `builder run confirm` really executes a 427-block build (it
+blocks the command for minutes by design — the async job API is the intended
+path for that). Maintainer note: `tests/construction.test.js` and
+`tests/command-reasons.test.js` share the on-disk builder project store, so a
+project left by one file is visible to the other when they run in parallel; both
+are tolerant of that now.
