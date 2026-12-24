@@ -842,6 +842,11 @@ function createDashboard(services, { port = config.dashboard.port, host = config
       }
     }
     if (!line) return res.status(400).json({ ok: false, code: 'ARGS', error: 'missing command line' });
+    // A number/object here is a client bug. Coercing it ran a command line the
+    // caller never wrote (the registry stringified it downstream).
+    if (typeof line !== 'string') {
+      return res.status(400).json({ ok: false, code: 'ARGS', error: 'command line must be a string' });
+    }
     try {
       const result = await services.commands.execute(line, { source, operator, confirmed: confirm === true });
       invalidate();
@@ -1175,7 +1180,12 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     const message = status === 413 ? 'request body too large' : status >= 500 ? 'internal server error' : (err.message || 'request failed');
     if (status >= 500) services.logger?.error(`dashboard request failed: ${err.message}`);
     if (res.headersSent) return res.end();
-    return res.status(status).json({ ok: false, error: message });
+    // A malformed body is a client error with a stable code, not an anonymous
+    // message that the browser has to pattern-match.
+    const code = err.type === 'entity.parse.failed' ? 'BAD_JSON'
+      : err.type === 'entity.too.large' ? 'BODY_TOO_LARGE'
+        : status === 400 ? 'BAD_REQUEST' : undefined;
+    return res.status(status).json({ ok: false, ...(code ? { code } : {}), error: message });
   });
 
   const bindProblem = dashboardBindProblem({ host, token: accessToken, allowInsecure: config.dashboard.allowInsecure });

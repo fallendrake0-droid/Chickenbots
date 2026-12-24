@@ -1132,3 +1132,25 @@ deterministic simulation.
   with named errors.
 - Every toggle round-trips: `pvp`, `pve`, `combat`, `arena`, `survival`, `trade`
   and all eleven `auto` switches change observable state on `off` then `on`.
+
+## Round 85 — dashboard control API (6.5.10)
+
+Scope: `POST /api/command` with malformed bodies (non-string `line`, broken
+JSON, empty object), method and route probes (`GET`/`DELETE /api/command`,
+`HEAD /api/state`), unknown job ids, negative pagination, path traversal and a
+bad `Last-Event-ID`. Evidence: the real dashboard server on an ephemeral port
+plus the running preview.
+
+| ID | Priority | Area | Problem | Cause | Change | Evidence |
+|---|---|---|---|---|---|---|
+| 85.1 | P1 | Control API | `{"line": 42}` (or an object) was stringified and executed, running a line the caller never wrote and recording the coerced text in the audit trail. | The handler only checked truthiness of `line`. | Non-string lines are refused with `ARGS` / `command line must be a string`. | `tests/dashboard-host-guard.test.js`, mutation-checked. |
+| 85.2 | P3 | Control API | A malformed JSON body returned a bare `{ ok: false, error }` with the parser's prose; a client could only pattern-match it. | No code on the body-parser error path. | `BAD_JSON` for parse failures, `BODY_TOO_LARGE` for 413, `BAD_REQUEST` for other 400s. | Same test. |
+
+### Verified in the same round (no defect)
+
+- `GET`/`DELETE /api/command` → 404 with a path echo; `HEAD /api/state` → 200
+  with the build headers; `{}` → 400 `ARGS`; unknown job → 404 `UNKNOWN_JOB`.
+- `--path-as-is` traversal under `/api/schematics/` is not served (404).
+- Negative `limit`/`offset` are clamped rather than accepted; a bad
+  `Last-Event-ID` still opens the stream and sends a fresh state event.
+- A valid `{"line":"status"}` still returns 200 `ok: true`.

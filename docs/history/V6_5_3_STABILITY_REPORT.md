@@ -1,6 +1,6 @@
-# Chickenbots 6.5.3 – 6.5.9 — stability pass report
+# Chickenbots 6.5.3 – 6.5.10 — stability pass report
 
-Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3`–`6.5.9`, tests 958, lint
+Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3`–`6.5.10`, tests 959, lint
 268 files, validation 11/11, secret scan 393 files.
 
 ## A. Scope and evidence boundary
@@ -231,3 +231,20 @@ failures and zero non-finite values; `goto`/`path` reject non-numeric,
 out-of-range and fractional coordinates, unknown `--mode` and out-of-range
 `--tolerance`; `task`, `excavate`, `batch` and `queue` reject unknown ids, types
 and bots; every toggle round-trips.
+
+## L. Round 85 — dashboard control API (6.5.10)
+
+`POST /api/command` with malformed bodies, method and route probes, unknown job
+ids, negative pagination, path traversal and a bad `Last-Event-ID`, against a
+real dashboard server on an ephemeral port.
+
+| # | Defect | Fix |
+|---|---|---|
+| 26 | `{"line": 42}` (or an object) was stringified and executed — a line the caller never wrote, recorded as such in the audit trail. | Non-string lines are refused with `ARGS`. |
+| 27 | A malformed JSON body returned a bare `{ ok: false, error }`, so a client could only pattern-match the parser's prose. | `BAD_JSON` for parse failures, `BODY_TOO_LARGE` for 413, `BAD_REQUEST` for other 400s. |
+
+Verified clean: 404s for `GET`/`DELETE /api/command` with a path echo;
+`HEAD /api/state` 200 with build headers; `{}` → `ARGS`; unknown job →
+`UNKNOWN_JOB`; traversal under `/api/schematics/` not served; negative
+`limit`/`offset` clamped; a bad `Last-Event-ID` still streams; a valid line still
+returns 200.

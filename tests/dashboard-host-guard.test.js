@@ -238,3 +238,34 @@ test('every connected client receives each world revision', async () => {
     try { second.req.destroy(); } catch (_) { /* closed */ }
   });
 });
+
+/**
+ * A malformed control request must be refused with a stable code instead of
+ * running something the caller did not write: a non-string `line` used to be
+ * stringified and executed, and a broken JSON body produced an anonymous 400.
+ */
+test('a malformed command request is refused with a stable code', async () => {
+  await withDashboard(async ({ port }) => {
+    const numeric = await request(port, '/api/command', { method: 'POST', body: { line: 42 } });
+    assert.equal(numeric.status, 400, numeric.body);
+    assert.equal(numeric.json.code, 'ARGS');
+    assert.match(numeric.json.error, /must be a string/);
+
+    const object = await request(port, '/api/command', { method: 'POST', body: { line: { command: 'status' } } });
+    assert.equal(object.status, 400, object.body);
+    assert.equal(object.json.code, 'ARGS');
+
+    const broken = await request(port, '/api/command', { method: 'POST', raw: 'not json' });
+    assert.equal(broken.status, 400, broken.body);
+    assert.equal(broken.json.code, 'BAD_JSON', broken.body);
+
+    const empty = await request(port, '/api/command', { method: 'POST', body: {} });
+    assert.equal(empty.status, 400);
+    assert.equal(empty.json.code, 'ARGS');
+
+    // A real line still runs.
+    const ok = await request(port, '/api/command', { method: 'POST', body: { line: 'status' } });
+    assert.equal(ok.status, 200, ok.body);
+    assert.equal(ok.json.ok, true);
+  });
+});

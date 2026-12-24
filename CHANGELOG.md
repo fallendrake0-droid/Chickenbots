@@ -4,6 +4,25 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [6.5.10] — 2026-11-22
+
+**Bug-fix release.** Found by probing the dashboard control API with malformed
+requests. No command grammar, roster name, default server, auth profile or
+configuration change.
+
+### Control API
+
+- **A non-string `line` was stringified and executed.** `POST /api/command` with
+  `{"line": 42}` (or an object) ran a command line the caller never wrote, and
+  the audit trail recorded the coerced text. It is now refused with
+  `code: 'ARGS'` and `command line must be a string`.
+- **A malformed JSON body had no code.** The parser's message was returned as a
+  bare `{ ok: false, error }`, so a client could only pattern-match prose. It
+  now returns `code: 'BAD_JSON'`; an oversized body returns
+  `code: 'BODY_TOO_LARGE'`.
+  Regression: `tests/dashboard-host-guard.test.js` (mutation-checked: the test
+  fails with the fix reverted).
+
 ## [6.5.9] — 2026-11-22
 
 **Bug-fix release.** Found by sweeping all 248 usage-derived subcommands plus

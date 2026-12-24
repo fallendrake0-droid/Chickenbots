@@ -1,3 +1,18 @@
+# Chickenbots 6.5.10 — Control API input validation
+
+**Release 6.5.10.** Baseline `6.5.9`. Build identity **`6.5.10`**. Found by
+probing `POST /api/command` with malformed requests.
+
+* **A non-string `line` was stringified and executed:** `{"line": 42}` ran a
+  command line the caller never wrote. It is refused with `ARGS` now.
+* **A malformed JSON body had no code:** the parser message was returned
+  anonymously. It now carries `BAD_JSON` (and `BODY_TOO_LARGE` when oversized).
+
+Regression: `tests/dashboard-host-guard.test.js`, mutation-checked. The full list
+is in `CHANGELOG.md`.
+
+---
+
 # Chickenbots 6.5.9 — Filter validation
 
 **Release 6.5.9.** Baseline `6.5.8`. Build identity **`6.5.9`**. Found by
