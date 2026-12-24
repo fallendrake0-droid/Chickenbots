@@ -744,6 +744,17 @@ class MiningController {
    * would corrupt the quota, inventory ledger and task completion.
    */
   async _digVerified(pos, expectedName, timeoutMs) {
+    // Every dig path funnels through here, including branch mining and stair
+    // shafts. A block whose drop cannot be held is left in the world: breaking
+    // it would destroy the item while the run still counted the block.
+    const space = await this._ensureInventorySpace();
+    if (!space.ok) {
+      return {
+        ok: false, code: 'INVENTORY_FULL',
+        error: 'inventory is full; deposit before mining',
+        block: expectedName, position: { x: pos.x, y: pos.y, z: pos.z }, free: space.free
+      };
+    }
     const dig = await this.bot.digBlock(pos, { timeoutMs });
     if (!dig || !dig.ok) return { ok: false, error: (dig && dig.error) || 'dig failed', dig };
     const after = this.bot.getBlock(pos);
@@ -1292,6 +1303,14 @@ class MiningController {
         results.push({ ok: false, code: 'STALE_TARGET', error: 'block changed before the dig' });
         continue;
       }
+      // The ore path refuses a dig it cannot keep. Block mining had no such
+      // guard, so a full inventory kept digging and the drops were lost on the
+      // ground while the command still counted them as mined.
+      const space = await this._ensureInventorySpace();
+      if (!space.ok) {
+        results.push({ ok: false, code: 'INVENTORY_FULL', error: 'inventory is full; deposit before mining' });
+        break;
+      }
       const dig = await this._digVerified(target, block.name, Math.max(1000, Math.min(20000, deadline - Date.now())));
       if (!dig.ok) {
         results.push({ ok: false, ...dig });
@@ -1329,6 +1348,11 @@ class MiningController {
           }
           continue;
         }
+        const shaftSpace = await this._ensureInventorySpace();
+        if (!shaftSpace.ok) {
+          results.push({ ok: false, code: 'INVENTORY_FULL', error: 'inventory is full; deposit before mining' });
+          break;
+        }
         const stair = await this._digStairStep({
           origin: shaftOrigin, direction: shaftDir, step: depth, deadline,
           generation: scan.generation, dimension: scan.dimension
@@ -1359,15 +1383,24 @@ class MiningController {
       this._branchDir = -(this._branchDir || 1);
       const branch = await this.branchMine({ length: 12, axis: this._branchAxis, direction: this._branchDir, torchEvery: 6, deadlineAt: deadline });
       mined += branch.mined;
-      results.push({ ok: branch.mined > 0, branch: true, mined: branch.mined, stopped: branch.stopped, axis: this._branchAxis });
+      const branchCode = branch.stopped && branch.stopped.code ? branch.stopped.code : null;
+      results.push({
+        ok: branch.mined > 0, branch: true, mined: branch.mined, stopped: branch.stopped,
+        axis: this._branchAxis, ...(branchCode ? { code: branchCode } : {})
+      });
     }
     const elapsedMs = Date.now() - startedAt;
     if (mined > 0) this.logger.info(`[${this.bot.name}] mine ${blockName}: ${mined} block(s) in ${elapsedMs}ms (${this._pickTier()} tier pick)`);
+    const depositNeeded = results.some((r) => r.code === 'INVENTORY_FULL');
+    if (depositNeeded) this.stats.inventoryFullStops = (this.stats.inventoryFullStops || 0) + 1;
     return {
       ok: mined > 0, mined, skipped: results.filter((r) => !r.ok).length, results,
       block: blockName, elapsedMs, zone: this.zone(), tool: toolCheck,
+      ...(depositNeeded ? { code: 'INVENTORY_FULL', error: 'inventory is full; deposit before mining' } : {}),
       scan: scanSummary, scanTruncated: Boolean(scan.truncated),
-      ...(mined === 0 && scan.truncated
+      // A full inventory is the actionable cause even when the scan also ran
+      // out of budget; reporting SCAN_TRUNCATED there hides the deposit fix.
+      ...(mined === 0 && scan.truncated && !depositNeeded
         ? { code: 'SCAN_TRUNCATED', error: 'block scan budget expired before a target could be mined' }
         : {})
     };

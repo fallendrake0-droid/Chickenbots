@@ -209,3 +209,30 @@ test('an acknowledged but unverified transfer is never reported as storage succe
   assert.equal(bot.countItem('cobblestone'), before, 'no item may be silently lost');
   assert.equal(inventory.status().overflow.last.ok, false);
 });
+
+test('a full inventory refuses block mining and chopping instead of losing the drops', async () => {
+  const world = new MockWorld({ flat: true });
+  const home = { x: 0, y: world.surfaceY(0, 0) + 1, z: 0 };
+  const work = { x: 20, y: home.y, z: 20 };
+  // 36 occupied slots, none of them junk the bot is allowed to throw away:
+  // 34 full stacks of cobblestone plus the two tools mining and chopping need.
+  const bot = new MockBot({
+    name: '10101000', world, position: work,
+    inventory: { cobblestone: 64 * 34, iron_pickaxe: 1, iron_axe: 1 }
+  });
+  const slots = bot.inventorySlots();
+  assert.equal(slots.free, 0, `fixture must fill the inventory, got ${JSON.stringify(slots)}`);
+  const actions = new BotActions({ bot, taskBoard: new TaskBoard({ now: () => Date.now() }), home, ledger: new ResourceLedger({ now: () => 1000 }) });
+
+  const mined = await actions.mining.mineBlocks({ block: 'stone', limit: 4 });
+  assert.equal(mined.mined, 0, 'a drop that cannot be held is not a mined block');
+  assert.equal(mined.code, 'INVENTORY_FULL', JSON.stringify(mined).slice(0, 300));
+  assert.match(String(mined.error), /inventory is full/i);
+  assert.ok(mined.results.some((row) => row.code === 'INVENTORY_FULL'));
+
+  const chopped = await actions.woodcutting.tick({ maxTrees: 1 });
+  assert.equal(chopped.chopped, 0);
+  assert.equal(chopped.code, 'INVENTORY_FULL', JSON.stringify(chopped).slice(0, 300));
+  assert.match(String(chopped.error), /inventory is full/i);
+  assert.equal(bot.inventorySlots().free, 0, 'nothing was freed and nothing overflowed');
+});

@@ -1,3 +1,27 @@
+# Chickenbots 6.5.3 — Fleet formation and honest inventory limits
+
+**Release 6.5.3.** Baseline `6.5.2`. Build identity **`6.5.3`**. Three defects
+found by driving a live simulation dashboard end to end. No command grammar,
+roster name, default server, auth profile or configuration change.
+
+* **`bot all goto` piled every bot on one block.** The fleet form resolved one
+  stance for the whole roster. It now uses the `goto all` stance fan, so each bot
+  gets its own standable cell around the target.
+* **Mining and chopping destroyed drops when the inventory was full, and still
+  counted them.** Every dig path funnels through `_digVerified()`, which now
+  refuses to break a block the bot cannot hold, and the woodcutting tick refuses
+  the same way. The refusal is reported as `code: 'INVENTORY_FULL'` with
+  `mined: 0` / `chopped: 0`; a full bot in a fleet run fails alone.
+* **The starter kit occupied 35 of 36 slots,** so the first dig filled the
+  inventory and gathering refused almost immediately in a fresh sim. The kit now
+  uses 30 slots with a partial cobblestone stack, so ordinary mining stacks into
+  it.
+
+Regressions: `tests/inventory-pressure.test.js`, `tests/fleet-commands.test.js`.
+The full list is in `CHANGELOG.md`.
+
+---
+
 # Chickenbots 6.5.2 — Stop feedback and reconnect activity
 
 **Release 6.5.2.** Baseline `6.5.1`. Build identity **`6.5.2`**. Three defects found

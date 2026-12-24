@@ -678,7 +678,11 @@ async function runBotActionExclusive(services, bot, args, context = {}) {
       ok: verified,
       chopped,
       verified,
-      error: verified ? undefined : (result.reason || (result.relocations || []).map((move) => move.error).filter(Boolean).join('; ') || 'no tree was chopped and verified')
+      // A refusal with a code (full inventory, outside the work zone) explains
+      // itself; the generic "no tree was chopped" line hid that reason.
+      error: verified ? undefined : (result.code && result.error
+        ? result.error
+        : (result.reason || (result.relocations || []).map((move) => move.error).filter(Boolean).join('; ') || 'no tree was chopped and verified'))
     };
   }
   if (action === 'farm') {
@@ -1105,6 +1109,22 @@ function registerAll(services, registry) {
       const action = String(args[1] || 'status').toLowerCase();
       if (isFleetTarget(target)) {
         if (action === 'status') return fleetStatus(services);
+        // `bot all goto x y z` fanned the same stance out to every bot, so the
+        // whole roster piled onto one block — the defect `goto all` avoids by
+        // spreading stances through fleetGotoStances. Both forms route through
+        // the same spread now; a single-bot `bot <name> goto` is unchanged.
+        if (action === 'goto' && args.length === 5) {
+          const pos = parseOrigin(args.slice(2), 0);
+          const stances = fleetGotoStances(services, pos);
+          return runFleetActions(services, 'all', (actions) => {
+            const goal = stances.get(actions.bot.name) || pos;
+            return runBotAction(
+              services, actions.bot,
+              [actions.bot.name, 'goto', String(goal.x), String(goal.y), String(goal.z)],
+              context
+            );
+          });
+        }
         return runFleetActions(services, 'all', (actions) => runBotAction(
           services, actions.bot, [actions.bot.name, ...args.slice(1)], context
         ));

@@ -28,9 +28,13 @@ const { connectionStatus } = require('./bot/status');
 const { FleetCongestion } = require('./navigation/congestion');
 const { monotonicMs } = require('./util/clock');
 
+// The kit must leave real headroom: with 35 of 36 slots occupied the first dig
+// filled the inventory and every later gather honestly refused with
+// INVENTORY_FULL. Six free slots also keep a fresh bot under the storage
+// pressure trigger, so gathering works before any chest exists.
 const STARTER_KIT = {
-  bread: 32, cooked_beef: 16, stone_pickaxe: 2, iron_pickaxe: 1, iron_axe: 1, iron_sword: 1, iron_hoe: 1,
-  shield: 1, torch: 64, oak_log: 96, cobblestone: 192, oak_planks: 96, water_bucket: 2, oak_boat: 2,
+  bread: 32, cooked_beef: 16, stone_pickaxe: 1, iron_pickaxe: 1, iron_axe: 1, iron_sword: 1, iron_hoe: 1,
+  shield: 1, torch: 64, oak_log: 64, cobblestone: 160, oak_planks: 64, water_bucket: 1, oak_boat: 1,
   coal: 32, stick: 48, wheat_seeds: 24, oak_sapling: 12, white_bed: 5, iron_ingot: 16,
   diamond_pickaxe: 1, diamond_sword: 1, diamond_chestplate: 1, diamond_helmet: 1,
   diamond_leggings: 1, diamond_boots: 1, cooked_porkchop: 16, golden_apple: 3

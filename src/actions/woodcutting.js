@@ -200,6 +200,35 @@ class WoodcuttingController {
     return true;
   }
 
+  /**
+   * Free slots, junk first, before felling a tree.
+   *
+   * A full inventory loses every log to the ground: the block breaks, the drop
+   * despawns, and the summary used to keep counting logs the bot never held.
+   * Free what may be freed and refuse the tree when it genuinely cannot hold
+   * the wood.
+   */
+  async _ensureSpace() {
+    const free = () => {
+      if (typeof this.bot.inventorySlots === 'function') {
+        const usage = this.bot.inventorySlots();
+        if (usage && Number.isFinite(Number(usage.free))) return Number(usage.free);
+      }
+      if (typeof this.bot.isInventoryFull === 'function') return this.bot.isInventoryFull() ? 0 : 36;
+      return 36;
+    };
+    let available = free();
+    if (available >= 1) return { ok: true, free: available };
+    if (typeof this.bot.dropJunk === 'function') {
+      try { await this.bot.dropJunk(); } catch (_) { /* junk cleanup is best effort */ }
+    }
+    if (typeof this.bot.organise === 'function') {
+      try { await this.bot.organise(); } catch (_) { /* best effort */ }
+    }
+    available = free();
+    return available >= 1 ? { ok: true, free: available } : { ok: false, free: available };
+  }
+
   setRole(role) {
     const value = String(role || '').toUpperCase();
     if (!ROLES.includes(value)) return { ok: false, error: `unknown woodcutting role ${role}; use ${ROLES.join('|')}` };
@@ -689,6 +718,13 @@ class WoodcuttingController {
     if (!isLog(baseBlock.name)) return { ok: false, error: `not a tree at ${base.x},${base.y},${base.z} (${baseBlock.name})` };
     const danger = this._danger();
     if (danger.danger) return { ok: false, code: 'UNSAFE', error: danger.reason };
+    const space = await this._ensureSpace();
+    if (!space.ok) {
+      return {
+        ok: false, chopped: 0, code: 'INVENTORY_FULL', free: space.free,
+        error: 'inventory is full; deposit before chopping'
+      };
+    }
     const resolved = tree || this._treeAt(base);
     if (!resolved || !resolved.positions.length) return { ok: false, error: 'no trunk found' };
     const treeInfo = resolved;
@@ -962,6 +998,14 @@ class WoodcuttingController {
       return {
         ok: false, code: 'OUTSIDE_WORK_ZONE', zone: this.zone(), zoneReturn,
         error: `outside the work zone and could not return: ${zoneReturn.error || 'path unavailable'}`
+      };
+    }
+    const space = await this._ensureSpace();
+    if (!space.ok) {
+      return {
+        ok: false, chopped: 0, code: 'INVENTORY_FULL', free: space.free,
+        error: 'inventory is full; deposit before chopping',
+        zone: this.zone(), task: this.taskStats(), status: this.status()
       };
     }
     let guard = null;

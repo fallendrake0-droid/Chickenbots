@@ -4,6 +4,43 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [6.5.3] — 2026-11-22
+
+**Bug-fix release.** Three defects found by driving a live simulation dashboard
+end to end, continuing the 6.5.2 sweep. No command grammar, roster name, default
+server, auth profile or configuration change.
+
+### Fleet
+
+- **`bot all goto x y z` stacked the whole roster on one block.** Six bots told
+  to walk to the same coordinate resolved to the same stance and piled up on it;
+  only the single-bot form spread them. The fleet form now uses the same stance
+  fan as `goto all` (one distinct stance per bot, five standable cells around the
+  target), so a fleet move ends with the roster in loose formation. Regression:
+  `tests/fleet-commands.test.js` (a full roster must occupy more than one block).
+
+### Gathering
+
+- **A full inventory kept mining and chopping, and counted drops it could not
+  hold.** `mineBlocks` and `woodcutting.chopTree()` broke blocks with no free
+  slot, so the item despawned while the run still reported `mined: N` /
+  `chopped: N` and the ledger recorded the loss as production. The dig itself now
+  refuses: `MiningController._digVerified()` — the single funnel for ore, block,
+  stair-shaft and branch digs — checks capacity before touching the world, and
+  `WoodcuttingController` checks at the start of a tick and before a felling.
+  Both return `{ ok: false, code: 'INVENTORY_FULL', error: 'inventory is full;
+  deposit before …' }` with `mined: 0` / `chopped: 0`, and `chop` reports that
+  reason instead of the generic "no tree was chopped and verified". A full bot in
+  a fleet run fails alone: `chop all` with one full bot reports
+  `completed: 4, failed: 1` and the other four keep working. Regressions:
+  `tests/inventory-pressure.test.js`.
+- **The starter kit left one free slot.** The kit used 35 of 36 slots, so the
+  first dig filled the inventory and every later gather refused — the sim felt
+  broken out of the box. The kit now uses 30 slots (6 free), below the storage
+  pressure trigger, and its cobblestone stack is no longer an exact multiple of
+  64 so ordinary stone mining stacks into it instead of needing a new slot.
+  Quantities only: no item was removed from the kit.
+
 ## [6.5.2] — 2026-11-22
 
 **Bug-fix release.** Three defects found while exercising a live simulation

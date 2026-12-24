@@ -186,3 +186,27 @@ test('gear optimise takes the per-bot operator lock before equipping', async () 
     await runtime.shutdown('test');
   }
 });
+
+test('a fleet goto spreads the roster instead of stacking every bot on one block', async () => {
+  const runtime = await createRuntime({ simulate: true, dashboard: false });
+  try {
+    const spread = () => new Set(FLEET_NAMES.map((name) => {
+      const bot = runtime.bots.get(name);
+      return `${bot.position.x},${bot.position.y},${bot.position.z}`;
+    })).size;
+
+    const canonical = await runtime.commands.execute('goto all 6 65 6', { source: 'internal' });
+    assert.equal(canonical.result.ok, true, JSON.stringify(canonical.result).slice(0, 300));
+    const canonicalStances = spread();
+    assert.ok(canonicalStances > 1, 'goto all must not put the roster on one block');
+
+    const fleetForm = await runtime.commands.execute('bot all goto 30 65 30', { source: 'internal' });
+    assert.equal(fleetForm.result.ok, true, JSON.stringify(fleetForm.result).slice(0, 400));
+    assert.equal(fleetForm.result.completed, FLEET_NAMES.length);
+    // `bot all goto` used to fan the identical stance out to every bot: five
+    // bodies on one block, exactly what `goto all` avoids with fleetGotoStances.
+    assert.ok(spread() > 1, `bot all goto stacked the fleet: ${JSON.stringify(FLEET_NAMES.map((name) => runtime.bots.get(name).position))}`);
+  } finally {
+    await runtime.shutdown('test');
+  }
+});
