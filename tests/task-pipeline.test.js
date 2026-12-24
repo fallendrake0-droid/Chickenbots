@@ -353,3 +353,23 @@ test('the survival plan never demands more beds than the team actually owns', ()
   assert.equal(bedTask.units.target, 5);
   assert.equal(five.objective.requirements.bed, 5);
 });
+
+test('task types accept the spellings operators actually type', async () => {
+  const { createRuntime } = require('../src/runtime');
+  const runtime = await createRuntime({ simulate: true, dashboard: false, botNames: FLEET_NAMES });
+  try {
+    for (const spelling of ['mine_block', 'MINE-BLOCK', 'Mine_Block']) {
+      const entry = await runtime.commands.execute(`task add ${spelling} stone`, { source: 'internal' });
+      assert.equal(entry.result.ok, true, `${spelling}: ${JSON.stringify(entry.result).slice(0, 200)}`);
+      assert.equal(entry.result.task.type, 'MINE_BLOCK');
+    }
+    const bad = await runtime.commands.execute('task add mine stone', { source: 'internal' });
+    assert.equal(bad.result.ok, false);
+    assert.match(bad.result.error, /expected one of .*MINE_BLOCK/, 'a rejected type must list the valid ones');
+    const fleet = await runtime.commands.execute('task fleet chop_wood types=oak', { source: 'internal' });
+    assert.equal(fleet.result.ok, true, JSON.stringify(fleet.result).slice(0, 200));
+    assert.equal(fleet.result.assigned.length, FLEET_NAMES.length);
+  } finally {
+    await runtime.shutdown('test');
+  }
+});

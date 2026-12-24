@@ -688,3 +688,19 @@ test('a crop harvested by a teammate between scan and dig is contention, not fai
   assert.equal(all.code, 'CONTENDED');
   assert.match(all.reason, /teammates/);
 });
+
+test('a feed run that breeds nothing still reports a coded reason', async () => {
+  const { world, y } = worldBot({ inventory: { wheat: 3 } });
+  const empty = new FarmingController({ bot: new MockBot({ name: '10101000', world, inventory: { wheat: 3 }, position: { x: 0, y, z: 0 } }) });
+  const none = await empty.feedAnimals({ radius: 8 });
+  assert.equal(none.ok, false);
+  assert.equal(none.code, 'NO_ANIMALS');
+  assert.equal(none.error, 'no breedable animals nearby');
+
+  world.addMob('cow', { x: 1, y, z: 1 });
+  const hungry = new FarmingController({ bot: new MockBot({ name: '10101000', world, inventory: { wheat: 0 }, position: { x: 0, y, z: 0 } }) });
+  const unfed = await hungry.feedAnimals({ radius: 8 });
+  assert.equal(unfed.ok, false);
+  assert.equal(unfed.code, 'ANIMALS_UNFED', JSON.stringify(unfed));
+  assert.equal(unfed.error, 'no animal could be fed');
+});

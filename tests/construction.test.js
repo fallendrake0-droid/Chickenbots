@@ -390,3 +390,30 @@ test('a failed material reservation rolls back every partial reservation', () =>
   assert.equal(ledger.available('oak_log'), 10);
   assert.equal(ledger.reservations.filter((reservation) => reservation.active).length, 0);
 });
+
+test('an organise run that cannot store everything names its blocker', async () => {
+  const world = new MockWorld({ flat: true, seed: 44 });
+  const bot = new MockBot({ name: NAMES[0], world, inventory: { cobblestone: 12, oak_planks: 8 }, position: { x: 0, y: 64, z: 0 } });
+  const warehouse = new Warehouse({ bots: [bot], ledger: new ResourceLedger() });
+
+  // A partly successful run: the stone is stored, the planks are consumed to
+  // build the wood chest that would have held them, so that deposit fails.
+  const partial = await warehouse.organise();
+  assert.equal(partial.ok, false, JSON.stringify(partial).slice(0, 300));
+  assert.equal(partial.code, 'PARTIAL_STORAGE', JSON.stringify(partial).slice(0, 300));
+  assert.equal(typeof partial.error, 'string');
+  assert.ok(partial.error.length > 0, 'a failed organise must carry a reason');
+  assert.ok(partial.failed >= 1);
+
+  // No container can be ensured at all: nothing may move, and the refusal must
+  // be named rather than a bare ok:false.
+  const blocked = new Warehouse({ bots: [bot], ledger: new ResourceLedger() });
+  blocked.ensureContainer = async () => ({ ok: false, error: 'no chest material' });
+  bot.inventory = { cobblestone: 5, oak_planks: 4 };
+  const refused = await blocked.organise();
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, 'STORAGE_UNAVAILABLE', JSON.stringify(refused).slice(0, 300));
+  assert.equal(refused.error, 'no chest material');
+  assert.equal(bot.countItem('cobblestone'), 5, 'a refused organise must not move items');
+  assert.equal(bot.countItem('oak_planks'), 4);
+});

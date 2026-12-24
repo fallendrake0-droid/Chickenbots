@@ -289,3 +289,30 @@ test('a tree scan over a large empty area stays bounded', () => {
   assert.equal(trees.length, 0);
   assert.ok(elapsed < 1500, `bounded scan took ${elapsed}ms`);
 });
+
+test('woodcutting plant and store with no bot named act on the fleet instead of crashing', async () => {
+  const { createRuntime } = require('../src/runtime');
+  const runtime = await createRuntime({ simulate: true, dashboard: false });
+  try {
+    // No bot argument: the usage's [bot|all] default is the whole roster. Before
+    // the fix both commands dereferenced a null bot and answered
+    // EXECUTION_ERROR "Cannot read properties of null (reading 'name')".
+    const bot = runtime.bots.get(runtime.botNames ? runtime.botNames[0] : 'Bobthechicken');
+    bot.inventory = { ...bot.inventory, oak_log: 64 };
+    const store = await runtime.commands.execute('woodcutting store', { source: 'internal' });
+    assert.notEqual(store.result.code, 'EXECUTION_ERROR', JSON.stringify(store.result).slice(0, 300));
+    assert.equal(store.result.target, 'all');
+    assert.ok(store.result.moved > 0, JSON.stringify(store.result).slice(0, 300));
+
+    bot.inventory = { ...bot.inventory, oak_sapling: 0 };
+    delete bot.inventory.oak_sapling;
+    delete bot.inventory.birch_sapling;
+    const plant = await runtime.commands.execute('woodcutting plant', { source: 'internal' });
+    assert.notEqual(plant.result.code, 'EXECUTION_ERROR', JSON.stringify(plant.result).slice(0, 300));
+    assert.equal(plant.result.target, 'all');
+    assert.equal(plant.result.ok, false);
+    assert.match(String(plant.result.error), /sapling/i);
+  } finally {
+    await runtime.shutdown('test');
+  }
+});

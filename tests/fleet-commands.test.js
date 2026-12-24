@@ -210,3 +210,21 @@ test('a fleet goto spreads the roster instead of stacking every bot on one block
     await runtime.shutdown('test');
   }
 });
+
+test('a batch that stops on a failed step counts only the steps that worked', async () => {
+  const runtime = await createRuntime({ simulate: true, dashboard: false });
+  try {
+    const batch = await runtime.commands.execute('batch Bobthechicken status then nosuchcommand', { source: 'internal' });
+    const result = batch.result;
+    assert.equal(result.ok, false);
+    assert.equal(result.steps, 2);
+    assert.equal(result.completedSteps, 1, 'the failed step is not completed');
+    assert.equal(result.attemptedSteps, 2);
+    assert.equal(result.failedStep, 'nosuchcommand');
+    assert.equal(typeof result.error, 'string');
+    assert.ok(result.error.length > 0);
+    assert.equal(result.results.length, 2, 'the failing step is still reported');
+  } finally {
+    await runtime.shutdown('test');
+  }
+});

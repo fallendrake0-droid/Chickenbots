@@ -1560,13 +1560,19 @@ class MiningController {
     if (mined > 0) {
       this.logger.info(`[${this.bot.name}] ore sweep: ${mined}/${ores.length} mined in ${elapsedMs}ms${Object.keys(breakdown).length ? ` (${Object.entries(breakdown).map(([drop, count]) => `${count}x ${drop}`).join(', ')})` : ''}${reserved ? `, ${reserved} reserved by teammates` : ''}`);
     }
+    // A sweep that mined nothing must name its reason: an `ok: false` with no
+    // error left the dashboard showing a bare failure.
+    const missed = mined > 0 ? null
+      : depositNeeded ? { code: 'INVENTORY_FULL', error: 'inventory is full; deposit before mining' }
+        : scan.truncated ? { code: 'SCAN_TRUNCATED', error: 'ore scan budget expired before a target was found' }
+          : { code: 'NO_ORES', error: `no ore was found within ${radius} blocks` };
     return {
       ok: mined > 0,
       mined,
       breakdown,
       skipped: results.filter((r) => !r.ok).length,
       reserved,
-      code: depositNeeded ? 'INVENTORY_FULL' : undefined,
+      code: missed ? missed.code : undefined,
       needsDeposit: depositNeeded,
       results,
       elapsedMs,
@@ -1574,9 +1580,7 @@ class MiningController {
       tool: toolCheck,
       scan: this.lastScan,
       scanTruncated: Boolean(scan.truncated),
-      ...(mined === 0 && scan.truncated
-        ? { code: 'SCAN_TRUNCATED', error: 'ore scan budget expired before a target was found' }
-        : {})
+      ...(missed ? { error: missed.error } : {})
     };
   }
 

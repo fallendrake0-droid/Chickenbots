@@ -4,6 +4,60 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [6.5.4] — 2026-11-22
+
+**Bug-fix release.** Nine defects found by sweeping all 50 commands and every
+dashboard route for crashes and unexplained failures. No command grammar,
+roster name, default server, auth profile or configuration change.
+
+### Crashes
+
+- **`woodcutting plant`, `woodcutting store` and `woodcutting chop` crashed with
+  no bot named.** The handler's `pick()` helper returns `null` for "no bot
+  given" (most subcommands read every roster row there), and those three
+  branches dereferenced it: every one answered
+  `EXECUTION_ERROR: Cannot read properties of null (reading 'name')`. The usage
+  says `[bot|all]`, so the no-argument default is now the whole fleet.
+  Regression: `tests/woodcutting-overhaul.test.js`.
+
+### Honest failures
+
+Nine results that reported `ok: false` without a reason (or counted a failed
+step as completed) now name the cause. Assertion: every refusing command in
+`tests/command-reasons.test.js` must carry a non-empty reason.
+
+- **`batch` counted a failed step as completed.** A batch that stopped on a bad
+  step reported `completedSteps` equal to the number of attempted steps and gave
+  no top-level reason. `completedSteps` now counts successes only, and the
+  result carries `failedStep`, `code` and `error`. Regression:
+  `tests/fleet-commands.test.js`.
+- **Fleet aggregates** (`farm all`, `fish all`, `sleep all`, …) reported
+  `ok: false` with no reason at all. `runFleetActions` now copies the first
+  failing row's `code`/`error` (falling back to its `reason`/`note`) to the
+  aggregate, and `FLEET_NO_REASON` only appears if no row explains itself.
+- **`mine` with no target found nothing and said nothing.** `mineNearby` now
+  returns `NO_ORES`, `INVENTORY_FULL` or `SCAN_TRUNCATED` with a message.
+- **`fish` without a rod** returned `{ ok: false }` with the reason buried in a
+  per-cast row; the command now reports `NO_CATCH` and the row's message.
+- **`sleep all` in daylight** reported a bare failure; it now reports
+  `SLEEP_REFUSED` with the row's reason.
+- **`farm animals`** with no animals returned only a `note`; it now returns
+  `NO_ANIMALS` / `ANIMALS_UNFED` plus `error`, keeping the old `note` field.
+  Regression: `tests/farming.test.js`.
+- **`storage organise confirm`** returned `{ ok: false }` with the reasons only
+  inside `actions`. It now returns `STORAGE_UNAVAILABLE` / `PARTIAL_STORAGE`
+  with the first blocker. Regression: `tests/construction.test.js`.
+
+### Command surface
+
+- **`task` usage was incomplete and its types were case-sensitive.** `task`'s
+  usage string omitted `fleet` (which the code supports) and listed no
+  parameters; `task add mine_block` failed while `task add MINE_BLOCK` worked.
+  Types are now normalised (`mine_block`, `MINE-BLOCK`, `Mine_Block` all become
+  `MINE_BLOCK`), a rejected type lists every valid one, and the usage string
+  documents `add`/`fleet` with parameters. Regression:
+  `tests/task-pipeline.test.js`.
+
 ## [6.5.3] — 2026-11-22
 
 **Bug-fix release.** Three defects found by driving a live simulation dashboard

@@ -1201,10 +1201,16 @@ class FarmingController {
       }
     }
     const bred = fed.filter((entry) => entry.bred);
+    // A failed feed must carry the same `code`/`error` shape every other
+    // command reports, or a caller prints a blank reason next to `ok: false`.
+    const missed = fed.length ? null : (animals.length
+      ? { code: 'ANIMALS_UNFED', error: 'no animal could be fed' }
+      : { code: 'NO_ANIMALS', error: 'no breedable animals nearby' });
     return {
       ok: fed.length > 0, fed, skipped, bred: bred.length,
       offspring: bred.map((entry) => entry.offspring),
-      note: fed.length ? undefined : (animals.length ? 'no animal could be fed' : 'no breedable animals nearby')
+      note: missed ? missed.error : undefined,
+      ...(missed || {})
     };
   }
 

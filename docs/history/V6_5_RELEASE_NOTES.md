@@ -1,3 +1,31 @@
+# Chickenbots 6.5.4 — Command honesty
+
+**Release 6.5.4.** Baseline `6.5.3`. Build identity **`6.5.4`**. Nine defects
+found by sweeping all 50 commands and every dashboard route. No command grammar,
+roster name, default server, auth profile or configuration change.
+
+* **Three woodcutting commands crashed.** `woodcutting plant`, `store` and `chop`
+  dereferenced the handler's `pick()` result, which is `null` when no bot is
+  named, and answered `EXECUTION_ERROR: Cannot read properties of null (reading
+  'name')`. With no bot named they now act on the fleet.
+* **Eight results said "failed" without saying why.** `batch` counted a failed
+  step as completed; fleet aggregates (`farm all`, `fish all`, `sleep all`) had no
+  top-level reason; `mine` with nothing in range, `fish` without a rod,
+  `sleep all` in daylight, `farm animals` with no animals and
+  `storage organise` all reported bare failures. Each now carries a `code` and a
+  message, and `tests/command-reasons.test.js` asserts the rule for every
+  refusing command.
+* **`task` types were case-sensitive and its usage was incomplete.** `mine_block`
+  and `MINE-BLOCK` now normalise to `MINE_BLOCK`, a rejected type lists the valid
+  ones, and the usage string documents `add`/`fleet` with parameters.
+
+Regressions: `tests/woodcutting-overhaul.test.js`, `tests/fleet-commands.test.js`,
+`tests/farming.test.js`, `tests/construction.test.js`,
+`tests/task-pipeline.test.js`, `tests/command-reasons.test.js`. The full list is
+in `CHANGELOG.md`.
+
+---
+
 # Chickenbots 6.5.3 — Fleet formation and honest inventory limits
 
 **Release 6.5.3.** Baseline `6.5.2`. Build identity **`6.5.3`**. Three defects

@@ -988,3 +988,29 @@ pressure was forced in-process, because the dashboard has no inventory-injection
 endpoint. The repository description could not be set: `gh repo edit` returns
 `403 Resource not accessible by integration` for this token, so metadata changes
 need an operator with admin scope.
+
+## Round 79 — command and route honesty sweep (6.5.4)
+
+Scope: run all 50 registry commands bare and with `all`, an 85-invocation status
+sweep, every dashboard GET route, malformed POST bodies, and the task, batch,
+storage, woodcutting, farming and fishing lifecycles. Evidence: deterministic
+simulation through the command registry and the live dashboard HTTP API.
+
+| ID | Priority | Area | Problem | Cause | Change | Evidence |
+|---|---|---|---|---|---|---|
+| 79.1 | P0 | Woodcutting commands | `woodcutting plant`, `woodcutting store` and `woodcutting chop` with no bot named answered `EXECUTION_ERROR: Cannot read properties of null (reading 'name')`. | The handler's local `pick()` returns `null` for "no bot given" (most subcommands read every roster row there); these three action branches dereferenced it. | The no-argument default is the whole fleet, matching the `[bot|all]` usage. | `tests/woodcutting-overhaul.test.js`; live probe on `/api/command`. |
+| 79.2 | P1 | Batch | A batch that stopped on a failed step reported `completedSteps` equal to the attempted count and gave no top-level reason. | `completedSteps: results.length` with the loop breaking after the failure. | Counts successes only; adds `attemptedSteps`, `failedStep`, `code`, `error`. | `tests/fleet-commands.test.js`. |
+| 79.3 | P1 | Fleet aggregates | `farm all`, `fish all`, `sleep all` and friends returned `ok: false` with no reason at all. | `runFleetActions` summarised counts but copied no row reason. | The aggregate copies the first failing row's `code`/`error` (falling back to `reason`/`note`); `FLEET_NO_REASON` only if no row explains itself. | `tests/command-reasons.test.js`. |
+| 79.4 | P1 | Mining | `mine` with nothing in range returned `{ ok: false, mined: 0 }` with no message. | `mineNearby` had a reason only for the truncated-scan case. | Returns `NO_ORES`, `INVENTORY_FULL` or `SCAN_TRUNCATED` with a message. | `tests/command-reasons.test.js`. |
+| 79.5 | P2 | Fishing | `fish` without a rod returned `{ ok: false }` with the reason only inside a per-cast row. | The bot-action branch forwarded `tick()` verbatim. | Reports `NO_CATCH` plus the first failing row's message. | `tests/command-reasons.test.js`. |
+| 79.6 | P2 | Sleep | `sleep all` in daylight reported a bare failure. | `ok: results.some(...)` with no reason aggregation. | Reports `SLEEP_REFUSED` with the row's reason. | `tests/command-reasons.test.js`. |
+| 79.7 | P2 | Farming | `farm animals` with no animals returned only a `note`. | The result used `note` as its only explanation. | Adds `NO_ANIMALS` / `ANIMALS_UNFED` plus `error`, keeping `note`. | `tests/farming.test.js`. |
+| 79.8 | P2 | Storage | `storage organise confirm` returned `{ ok: false }` with the reasons only inside `actions`. | `organise()` returned a bare boolean. | Returns `STORAGE_UNAVAILABLE` / `PARTIAL_STORAGE` with the first blocker. | `tests/construction.test.js`. |
+| 79.9 | P3 | Task command | `task` usage omitted `fleet`; `task add mine_block` failed while `MINE_BLOCK` worked. | Usage string stale; type taken as raw `toUpperCase()`. | Usage documents `add`/`fleet`; types normalise (`mine_block`, `MINE-BLOCK`, `Mine_Block`); a rejected type lists every valid one. | `tests/task-pipeline.test.js`. |
+
+### Remaining limitations
+
+The sweep is deterministic-simulation evidence. Every route answered, malformed
+bodies were rejected with 4xx rather than 5xx, and no command crashed under the
+bare/`all` matrix, but live-server behaviour, browser rendering and a genuinely
+full live inventory remain unverified (see the 6.5.3 report).

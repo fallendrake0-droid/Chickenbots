@@ -279,7 +279,15 @@ class Warehouse {
         actions.push({ ...result, bot: bot.name });
       }
     }
-    return { ok: actions.every((entry) => entry.ok), actions, capacity: this.capacity() };
+    const failures = actions.filter((entry) => !entry.ok);
+    // `ok: false` without a reason leaves the dashboard showing a blank failure;
+    // name the first blocker (usually "no container could be ensured").
+    return {
+      ok: failures.length === 0, actions, capacity: this.capacity(),
+      ...(failures.length
+        ? { code: failures.length === actions.length ? 'STORAGE_UNAVAILABLE' : 'PARTIAL_STORAGE', error: failures[0].error || 'storage organise failed', failed: failures.length }
+        : {})
+    };
   }
 
   /** Attempt physical category signs where the adapter supports them. */

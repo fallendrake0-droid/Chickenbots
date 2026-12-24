@@ -1,0 +1,62 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+
+const { createRuntime } = require('../src/runtime');
+
+// A command that reports `ok: false` without a reason leaves the dashboard (and
+// any JSON consumer) with a bare red failure. Every refusal must name itself.
+const SAFE_FAILURES = [
+  'mine',
+  'fish',
+  'sleep all',
+  'farm all',
+  'chop all',
+  'defend all',
+  'explore 4',
+  'woodcutting plant',
+  'woodcutting store',
+  'woodcutting chop',
+  'storage organise confirm',
+  'materials gather confirm',
+  'gear optimise',
+  'eat'
+];
+
+test('every refusing command names its reason instead of a bare ok:false', async () => {
+  const runtime = await createRuntime({ simulate: true, dashboard: false });
+  try {
+    const problems = [];
+    for (const line of SAFE_FAILURES) {
+      const entry = await runtime.commands.execute(line, { source: 'internal', operator: 'test' });
+      const result = entry.result || {};
+      assert.notEqual(result.code, 'EXECUTION_ERROR', `${line} crashed: ${result.error}`);
+      if (result.ok === false) {
+        const reason = result.error || result.reason || result.note;
+        if (typeof reason !== 'string' || !reason.trim()) {
+          problems.push(`${line} -> ${JSON.stringify(result).slice(0, 160)}`);
+        }
+      }
+    }
+    assert.deepEqual(problems, [], `a refusal without a reason: ${problems.join(' | ')}`);
+  } finally {
+    await runtime.shutdown('test');
+  }
+});
+
+test('an idle fleet action explains itself at the top level', async () => {
+  const runtime = await createRuntime({ simulate: true, dashboard: false });
+  try {
+    const entry = await runtime.commands.execute('farm all', { source: 'internal' });
+    const result = entry.result;
+    if (result.ok === false) {
+      assert.equal(typeof result.error, 'string');
+      assert.ok(result.error.trim().length > 0);
+      assert.equal(typeof result.code, 'string', 'an aggregate refusal carries a code');
+      assert.ok(result.code !== 'FLEET_NO_REASON', `the row reason is available: ${result.code}`);
+    }
+  } finally {
+    await runtime.shutdown('test');
+  }
+});

@@ -79,6 +79,11 @@ function mergeTaskParams(target, source) {
 }
 
 /** Parse `key=value` / `--params <json>` task parameters without eval. */
+/** Task types are uppercase constants; operators type `mine_block` or `MINE-BLOCK`. */
+function taskTypeArg(value) {
+  return String(value || '').trim().replace(/[\s-]+/g, '_').toUpperCase();
+}
+
 function parseTaskParams(args) {
   // Null prototype: a JSON `__proto__` key must never mutate the parameter
   // object's prototype and make validation read an inherited value.
@@ -360,6 +365,13 @@ async function runFleetActions(services, target, run, { concurrency = config.com
   const deferred = results.filter(isDeferred).length;
   const failed = results.filter((result) => !result.ok
     && result.skipped !== true && result.idle !== true && !isDeferred(result)).length;
+  const ok = results.length > 0 && results.every((result) => result.ok);
+  // An aggregate that fails must say why: the dashboard (and every operator
+  // reading JSON) otherwise sees `ok: false` with no reason at all.
+  const reasonRow = ok ? null
+    : (results.find((result) => result.ok !== true && (result.error || result.reason))
+      || results.find((result) => result.error || result.note || result.reason)
+      || null);
   return {
     target: 'all',
     bots: results.length,
@@ -369,7 +381,10 @@ async function runFleetActions(services, target, run, { concurrency = config.com
     deferred,
     skipped: skippedRows,
     partial: completed > 0 && completed < results.length,
-    ok: results.length > 0 && results.every((result) => result.ok),
+    ok,
+    ...(ok ? {} : (reasonRow
+      ? { error: reasonRow.error || reasonRow.note || reasonRow.reason, ...(reasonRow.code ? { code: reasonRow.code } : {}) }
+      : { code: 'FLEET_NO_REASON', error: 'no bot completed the action' })),
     results
   };
 }
@@ -705,7 +720,12 @@ async function runBotActionExclusive(services, bot, args, context = {}) {
   }
   if (action === 'fish') {
     const result = await actions.fishing.tick({ casts: Math.min(3, Number(args[2]) || 1) });
-    return { ok: result.ok !== false, ...result };
+    const ok = result.ok !== false;
+    const missed = ok ? null : ((result.results || []).find((row) => row.ok === false && (row.error || row.code)) || null);
+    return {
+      ...result, ok,
+      ...(missed ? { code: missed.code || 'NO_CATCH', error: missed.error || 'nothing was caught' } : {})
+    };
   }
   if (action === 'defend') {
     const result = await actions.combat.defend({ maxAttacks: 10 });
@@ -1340,7 +1360,9 @@ function registerAll(services, registry) {
         const namedTarget = args[1] && (isFleetTarget(args[1]) || isBotName(services, args[1])) ? args[1] : null;
         const types = args.slice(namedTarget ? 2 : 1).join(' ').trim();
         const line = [types || 'any'];
-        if (namedTarget && isFleetTarget(namedTarget)) {
+        // No bot named means the whole fleet: `pick()` returns null there and
+        // the single-bot path below used to dereference it.
+        if (!namedTarget || isFleetTarget(namedTarget)) {
           const fleet = await runFleetActions(services, 'all', (actions) => runBotAction(
             services, actions.bot, [actions.bot.name, 'chop', ...line], {}
           ));
@@ -1351,28 +1373,40 @@ function registerAll(services, registry) {
             error: chopped > 0 ? undefined : (fleet.results || []).map((row) => row.error).filter(Boolean).join('; ') || 'no tree was chopped and verified'
           };
         }
-        const bot = pick(namedTarget);
+        const bot = pickBot(services, namedTarget);
         const result = await runBotAction(services, bot, [bot.name, 'chop', ...line], {});
         return { ...result, command: 'woodcutting chop', verified: Number(result.chopped) > 0 };
       }
       if (sub === 'plant') {
-        const target = args[1] && (isFleetTarget(args[1]) || isBotName(services, args[1])) ? args[1] : null;
-        if (target && isFleetTarget(target)) {
-          return runFleetActions(services, 'all', (actions) => actions.woodcutting.plantNearby({ limit: 3 }));
+        // `pick()` returns null for "no bot named" because most subcommands read
+        // every roster row there. A planting is an action, so the usage's
+        // [bot|all] default has to be the whole fleet, not a null dereference.
+        const named = args[1] && isBotName(services, args[1]) ? args[1] : null;
+        if (!named) {
+          const fleet = await runFleetActions(services, 'all', (actions) => actions.woodcutting.plantNearby({ limit: 3 }));
+          const planted = (fleet.results || []).reduce((sum, row) => sum + (Number(row.planted) || 0), 0);
+          return {
+            ...fleet, planted, ok: planted > 0,
+            error: planted > 0 ? undefined : ((fleet.results || []).map((row) => row.error).filter(Boolean).join('; ') || 'no sapling was planted')
+          };
         }
-        const bot = pick(target);
-        return { ok: true, bot: bot.name, ...(await actionsFor(services, bot.name).woodcutting.plantNearby({ limit: 6 })) };
+        const bot = pickBot(services, named);
+        const result = await actionsFor(services, bot.name).woodcutting.plantNearby({ limit: 6 });
+        return { ...result, bot: bot.name, ok: Boolean(result.ok || result.planted > 0) };
       }
       if (sub === 'store') {
         const target = args[1] && isBotName(services, args[1]) ? args[1] : null;
-        if (!target && isFleetTarget(args[1])) {
-          return runFleetActions(services, 'all', (actions) => actions.woodcutting.storeLoot());
+        if (!target) {
+          const fleet = await runFleetActions(services, 'all', (actions) => actions.woodcutting.storeLoot());
+          const moved = (fleet.results || []).reduce((sum, row) => sum + (Number(row.moved) || 0), 0);
+          return {
+            ...fleet, moved, ok: moved > 0,
+            error: moved > 0 ? undefined : ((fleet.results || []).map((row) => row.error).filter(Boolean).join('; ') || 'no logs were stored')
+          };
         }
-        const bot = pick(target || args[1]);
-        return {
-          ok: true, bot: bot.name,
-          ...(await withBotExclusive(services, bot, () => actionsFor(services, bot.name).woodcutting.storeLoot()))
-        };
+        const bot = pickBot(services, target);
+        const result = await withBotExclusive(services, bot, () => actionsFor(services, bot.name).woodcutting.storeLoot());
+        return { ...result, bot: bot.name, ok: Boolean(result.ok || result.moved > 0) };
       }
       if (sub === 'relocate') {
         const bot = pick(args[1]);
@@ -1629,7 +1663,12 @@ function registerAll(services, registry) {
           bot: actions.bot.name,
           ...(await withBotExclusive(services, actions.bot, () => actions.sleep.sleep()))
         })));
-        return { ok: results.some((result) => result.ok !== false), results };
+        const ok = results.some((result) => result.ok !== false);
+        const missed = ok ? null : (results.find((result) => result.error || result.code) || null);
+        return {
+          ok, results,
+          ...(missed ? { code: missed.code || 'SLEEP_REFUSED', error: missed.error || 'no bot could sleep' } : {})
+        };
       }
       const bot = pickBot(services, args[0]);
       const actions = actionsFor(services, bot.name);
@@ -1751,7 +1790,7 @@ function registerAll(services, registry) {
   });
 
   registry.register({
-    name: 'task', category: 'task', summary: 'Task manager: list, add, assign, cancel, retry, objectives', usage: 'task <list|add|assign|priority|cancel|retry|info|objective> ...',
+    name: 'task', category: 'task', summary: 'Task manager: list, add, assign, cancel, retry, objectives', usage: 'task <list [status]|add <TYPE> [params]|fleet <TYPE> [params]|assign <id> <bot>|priority <id> <0-100>|cancel <id>|retry <id>|info <id>|objective [list|add <title>]>',
     execute: async (args, context = {}) => {
       const sub = (args[0] || 'list').toLowerCase();
       if (sub === 'list') {
@@ -1763,8 +1802,8 @@ function registerAll(services, registry) {
         return task ? { ok: true, task } : { ok: false, error: 'unknown task' };
       }
       if (sub === 'add') {
-        const type = String(args[1] || '').toUpperCase();
-        if (!TASK_TYPES.has(type)) throw new CommandError(`invalid task type '${type}'`);
+        const type = taskTypeArg(args[1]);
+        if (!TASK_TYPES.has(type)) throw new CommandError(`invalid task type '${type}'; expected one of ${[...TASK_TYPES].join(', ')}`);
         const parsed = parseTaskParams(args.slice(2));
         validateTaskParams(type, parsed.params);
         const label = parsed.label || type;
@@ -1833,8 +1872,8 @@ function registerAll(services, registry) {
         return { ok: true, task };
       }
       if (sub === 'fleet' || sub === 'assignall') {
-        const type = String(args[1] || '').toUpperCase();
-        if (!TASK_TYPES.has(type)) throw new CommandError(`invalid task type '${type}'`);
+        const type = taskTypeArg(args[1]);
+        if (!TASK_TYPES.has(type)) throw new CommandError(`invalid task type '${type}'; expected one of ${[...TASK_TYPES].join(', ')}`);
         const parsed = parseTaskParams(args.slice(2));
         validateTaskParams(type, parsed.params);
         const objective = services.taskBoard.createObjective({
@@ -1912,9 +1951,22 @@ function registerAll(services, registry) {
         results.push({ action: step.join(' '), ...result });
         if (result.ok === false) break;
       }
+      // `completedSteps` must count successes: a batch that stops on a failed
+      // step used to report every attempted step as completed and gave no
+      // reason at the top level.
+      const completed = results.filter((result) => result.ok !== false).length;
+      const failedStep = results.find((result) => result.ok === false) || null;
       return {
-        ok: results.length === steps.length && results.every((result) => result.ok !== false),
-        target, steps: steps.length, completedSteps: results.length, results
+        ok: completed === steps.length,
+        target, steps: steps.length, completedSteps: completed, attemptedSteps: results.length,
+        ...(failedStep
+          ? {
+            code: failedStep.code || 'STEP_FAILED',
+            error: failedStep.error || `step "${failedStep.action}" failed`,
+            failedStep: failedStep.action
+          }
+          : {}),
+        results
       };
     }
   });
