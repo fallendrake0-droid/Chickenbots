@@ -1,6 +1,6 @@
-# Chickenbots 6.5.3 – 6.5.7 — stability pass report
+# Chickenbots 6.5.3 – 6.5.8 — stability pass report
 
-Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3`–`6.5.7`, tests 956, lint
+Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3`–`6.5.8`, tests 957, lint
 268 files, validation 11/11, secret scan 393 files.
 
 ## A. Scope and evidence boundary
@@ -194,3 +194,23 @@ path for that). Maintainer note: `tests/construction.test.js` and
 `tests/command-reasons.test.js` share the on-disk builder project store, so a
 project left by one file is visible to the other when they run in parallel; both
 are tolerant of that now.
+
+## J. Round 83 — player, combat and materials subcommands (6.5.8)
+
+84 explicit subcommand invocations across `players`, `combat`, `gear`,
+`potions`, `totem`, `trade`, `find`, `queue`, `storage` and `materials`, plus
+missing-argument forms.
+
+| # | Defect | Fix |
+|---|---|---|
+| 23 | Eleven aggregates refused without a reason: nine `players` actions plus `totem refill` and `trade run` kept the explanation inside their per-bot rows. | Shared `rowFailure()` folds the first failing row's `code`/`error` (then `reason`/`note`) into the aggregate. |
+| 24 | A missing argument was reported as an invalid value: `players info` → `invalid player name 'undefined'`, `players give Steve` → `invalid item name 'undefined'`. | Both return a usage line naming the grammar. |
+
+Verified clean: the 84-invocation sweep now reports zero crashes, zero
+unexplained failures and zero non-finite values; combat, gear, potions, storage
+scan/locate and materials readiness/calculate/missing/reserve all answer
+honestly. `find village|cave|diamonds|iron` deliberately answer `ok: true` with
+`found: false` — the scan succeeded and `found`/`count` carry the result — so
+that behaviour is left as designed and recorded here rather than "fixed".
+Live on 6.5.8: `players follow Steve` → `PLAYER_NOT_SEEN`, `players info` →
+usage error, `totem refill` and `trade run` → reasons present.
