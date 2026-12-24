@@ -963,3 +963,28 @@ and a live player's inventory were not exercised. The `RealBot` placement call
 relies on Mineflayer's `placeEntity` water-click semantics and its 5 s entity
 wait; a server that rejects boat placement reports `placement-failed` and the
 watch continues on foot.
+
+## Round 78 — live-dashboard stability pass (6.5.2 / 6.5.3)
+
+Scope: drive a simulated five-bot dashboard end to end through its own HTTP API
+and fix every defect it exposed. Evidence boundary: the deterministic simulation
+only. No live Paper/Aternos server was reachable, so nothing here is a live-server
+claim.
+
+| ID | Priority | Area | Problem | Cause | Change | Evidence |
+|---|---|---|---|---|---|---|
+| 78.1 | P0 | Dashboard Stop | A Stop click reported `ECONNRESET` in 13 ms although the runtime had stopped. | `stop` awaited `runtime.shutdown()` inside the `/api/command` handler; shutdown closes the dashboard server, so the JSON reply was destroyed before Express flushed it. | The command returns `{ ok: true, stopping: true, … }` and shuts down 100 ms later; the process still exits by itself. | `tests/stop-command.test.js`; live probe returns the acknowledgement then a clean exit. |
+| 78.2 | P1 | Schematic export | `GET /api/schematics/:id.json` answered `404 unknown schematic` for every design. | The generic `/api/schematics/:id` route was registered first and matches the same one-segment path. | Export route registered first. | `tests/controllers.test.js`; live probe: unknown id → `404 application/json`, valid id → raw schematic. |
+| 78.3 | P1 | Connection state | After a dashboard disconnect/reconnect a bot read `activity: 'offline'` while online and moving. | `disconnect()` wrote `activity = 'offline'` and nothing cleared it on rejoin. | `markOnline()` clears the marker when a session reaches READY; `summary()` cannot report offline activity on a live socket. | `tests/runtime-safety.test.js`; live probe after reconnect: `activity: idle`. |
+| 78.4 | P1 | Fleet movement | `bot all goto x y z` stacked the whole roster on one block. | The fleet form resolved a single stance for every bot; only `goto all` fanned out. | The fleet form uses the same stance fan as `goto all` (`fleetGotoStances`). | `tests/fleet-commands.test.js` — a full roster must occupy more than one stance. |
+| 78.5 | P0 | Mining / woodcutting | With a full inventory, digging and felling kept breaking blocks; the drop despawned while the run still reported `mined: N` / `chopped: N` and the ledger counted it as production. | Neither controller checked capacity before the dig; `mineBlocks` had no guard on the stair-shaft or branch paths at all. | `MiningController._digVerified()` — the single funnel for ore, block, stair and branch digs — refuses before touching the world; woodcutting checks at tick start and before a felling. Both return `code: 'INVENTORY_FULL'`, `mined/chopped: 0`, and `chop` reports that reason. A full bot fails alone in a fleet run. | `tests/inventory-pressure.test.js` (fails without the fix); live probes: `chop -> {ok:false, code:'INVENTORY_FULL', chopped:0}`, `chop all` with one full bot → `completed 4, failed 1`. |
+| 78.6 | P1 | Starter kit | A fresh simulation had 35 of 36 slots used, so the first dig filled the inventory and every later gather refused with a slot 1 short. | The kit's stacks summed to almost the whole inventory, above its own 32/36 storage-pressure trigger, and cobblestone was an exact multiple of 64. | Quantities only (no item removed): 30 slots used, 6 free, cobblestone 160 so ordinary stone mining stacks into it. | `tests/autonomy.test.js` (stone mining from a fresh runtime); live probe: `mine stone 4` → 4 mined, `chop 3` → 11 chopped. |
+
+### Remaining limitations
+
+The five-bot session, the reconnect paths and every command were exercised against
+MockWorld through the dashboard's own HTTP API, not a live Paper server. Inventory
+pressure was forced in-process, because the dashboard has no inventory-injection
+endpoint. The repository description could not be set: `gh repo edit` returns
+`403 Resource not accessible by integration` for this token, so metadata changes
+need an operator with admin scope.
