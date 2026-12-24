@@ -1,7 +1,7 @@
-# Chickenbots 6.5.3 / 6.5.4 — stability pass report
+# Chickenbots 6.5.3 – 6.5.5 — stability pass report
 
-Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3` and `6.5.4`, tests 951, lint
-267 files, validation 11/11, secret scan 392 files.
+Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3`–`6.5.5`, tests 955, lint
+268 files, validation 11/11, secret scan 393 files.
 
 ## A. Scope and evidence boundary
 
@@ -135,3 +135,22 @@ matrix now produces zero crashes and zero unexplained failures, and the
 
 Residual risk is unchanged: deterministic simulation only, no live Paper server,
 no browser engine.
+
+## G. Round 80 — argument safety (6.5.5)
+
+A third sweep fed 21 malformed argument shapes to 28 commands (504 invocations),
+raced eight conflicting command pairs, and exercised the async job API.
+
+| # | Defect | Fix |
+|---|---|---|
+| 16 | `mine __proto__`, `farm __proto__` and other prototype keys resolved through the ore, crop, wood-species and item-category tables to `Object.prototype`; `matchesCategory` could then call a non-function and crash its caller. | Own-property lookups in all four tables. |
+| 17 | `target` stored anything as a player name (`-1`, `{}`, `__proto__`) and truncated multi-word input. | `playerNameArg()` validation, prototype keys refused, extra words rejected, failures carry a reason. |
+| 18 | A refused async job carried a code but `error: null`; the reason lived only in `job.result`. | The job runner promotes the result reason onto the job record. |
+
+Verification on the running 6.5.5 dashboard: `mine __proto__` →
+`unknown mineable target '__proto__'`; `farm __proto__` → `UNKNOWN_CROP`;
+`target -1` → refused with the name rule; `target EnemyOne` → accepted;
+async `excavate start` → job ends `failed`, `code: CONFIRMATION_REQUIRED`,
+`error` populated. The 504-invocation matrix reports zero crashes, zero
+non-finite values and zero unexplained failures; the eight raced command pairs
+leave every bot ready, no negative counts and no inventory overflow.
