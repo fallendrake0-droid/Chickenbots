@@ -4,6 +4,32 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [6.5.6] — 2026-11-22
+
+**Bug-fix release.** One defect found by executing every keyword the command
+usage strings advertise (a stale usage keyword is a broken button, because the
+dashboard builds its controls from that metadata), plus one honesty gap in the
+same handler. No command grammar, roster name, default server, auth profile or
+configuration change.
+
+### Construction
+
+- **`site drain` crashed with no active project.** The unconfirmed branch
+  previewed foundation hazards for `activeProject()`, which is `null` when no
+  construction project exists, so the command answered
+  `EXECUTION_ERROR: Cannot read properties of null (reading 'sitePreparation')`
+  — and that hazard preview was the only thing standing between an operator and
+  a destructive action. `_liquidsInFoundation()` now treats a missing project as
+  "no known liquids", and an unconfirmed `drain` with no project reports
+  `NO_ACTIVE_PROJECT`. Regression: `tests/construction.test.js`.
+- **Site preparation refusals had no code.** `site clear`, `excavate`,
+  `flatten`, `drain`, `light` and `secure` refused with a message and
+  `needsConfirmation` but no `code`, so a client keying on `CONFIRMATION_REQUIRED`
+  (as it does for `storage deposit`, `excavate start` and `home build`) showed a
+  bare failure. They now return `code: 'CONFIRMATION_REQUIRED'` with
+  `requiresConfirmation: true`, and `runPhase` returns
+  `NO_ACTIVE_PROJECT` when there is nothing to build.
+
 ## [6.5.5] — 2026-11-22
 
 **Bug-fix release.** Three defects found by feeding every command 21 malformed

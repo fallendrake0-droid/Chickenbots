@@ -1037,3 +1037,26 @@ deterministic simulation.
   still ready.
 - The confirmation gate is enforced on the async job path: `excavate start`
   queued as a job still ends `CONFIRMATION_REQUIRED`.
+
+## Round 81 — usage-keyword and site-prep sweep (6.5.6)
+
+Scope: every keyword advertised by every command's usage string executed
+(≈150 invocations), every dashboard GET route, malformed uploads (traversal,
+null bytes, junk bytes, empty), a 40-connection SSE burst, and config validation
+for malformed `MC_*` values. Evidence: deterministic simulation plus the live
+dashboard HTTP API.
+
+| ID | Priority | Area | Problem | Cause | Change | Evidence |
+|---|---|---|---|---|---|---|
+| 81.1 | P0 | Construction | `site drain` with no active project answered `EXECUTION_ERROR: Cannot read properties of null (reading 'sitePreparation')`. | The unconfirmed branch called `_liquidsInFoundation(this.activeProject())`; the helper dereferenced the project without a null check. | `_liquidsInFoundation` treats a missing project as "no known liquids"; unconfirmed `drain` with no project reports `NO_ACTIVE_PROJECT`. | `tests/construction.test.js`. |
+| 81.2 | P2 | Construction | `site clear`, `excavate`, `flatten`, `drain`, `light`, `secure` refused without a `code`, so clients keying on `CONFIRMATION_REQUIRED` showed a bare failure. `runPhase` also had no code for "no project". | The handlers used `needsConfirmation` only. | Standard `code: 'CONFIRMATION_REQUIRED'` + `requiresConfirmation: true`; `runPhase` returns `NO_ACTIVE_PROJECT`. | `tests/construction.test.js`. |
+
+### Verified in the same round (no defect)
+
+- All dashboard GET routes answered 200 JSON; malformed POSTs answered 4xx.
+- Schematic upload: path traversal, control characters and empty bodies are
+  refused (`BAD_FILENAME` / `400`), junk bytes are a clean `422`, and the
+  filename is never used as a path.
+- A 40-connection SSE burst left the server healthy and the stream well-formed.
+- Malformed `MC_PORT` / `DASHBOARD_PORT` values are refused at startup by
+  `validateConfig` with a named range error, not a socket exception.

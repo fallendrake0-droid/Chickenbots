@@ -1,3 +1,22 @@
+# Chickenbots 6.5.6 — Site preparation honesty
+
+**Release 6.5.6.** Baseline `6.5.5`. Build identity **`6.5.6`**. Found by
+executing every keyword the usage strings advertise — a stale keyword is a
+broken dashboard button, because the controls come from that metadata.
+
+* **`site drain` crashed when no project existed.** It previewed foundation
+  hazards for a null project and answered `EXECUTION_ERROR: Cannot read
+  properties of null (reading 'sitePreparation')`. A missing project now reports
+  `NO_ACTIVE_PROJECT`.
+* **Site preparation refusals carried no code.** `site clear`, `excavate`,
+  `flatten`, `drain`, `light` and `secure` now return
+  `CONFIRMATION_REQUIRED` with `requiresConfirmation`, matching the rest of the
+  destructive commands.
+
+Regressions: `tests/construction.test.js`. The full list is in `CHANGELOG.md`.
+
+---
+
 # Chickenbots 6.5.5 — Argument safety
 
 **Release 6.5.5.** Baseline `6.5.4`. Build identity **`6.5.5`**. Three defects

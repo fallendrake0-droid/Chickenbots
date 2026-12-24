@@ -215,6 +215,10 @@ function applyPipeline(proto) {
   };
 
   P._liquidsInFoundation = function liquidsInFoundation(project) {
+    // Callers preview hazards for whatever project is active; with none, the
+    // honest answer is "no liquids known", not a null dereference.
+    if (!project || !project.sitePreparation || !project.sitePreparation.boundaries
+      || !project.sitePreparation.boundaries.main) return [];
     const b = project.sitePreparation.boundaries.main;
     const hazards = [];
     for (let y = project.origin.y - 1; y >= project.origin.y - 6; y--) {
@@ -543,37 +547,41 @@ function applyPipeline(proto) {
 
   // Explicit operator actions with confirmation gates.
   P.clear = async function clear({ confirm = false, maxActions = 400 } = {}) {
-    if (!confirm) return { ok: false, error: 'clear requires confirmation', needsConfirmation: true, preview: this.preview() };
+    if (!confirm) return { ok: false, error: 'clear requires confirmation', code: 'CONFIRMATION_REQUIRED', needsConfirmation: true, requiresConfirmation: true, preview: this.preview() };
     return this.runPhase('CLEARANCE', { maxActions });
   };
 
   P.excavate = async function excavate({ confirm = false, maxActions = 800 } = {}) {
-    if (!confirm) return { ok: false, error: 'excavate requires confirmation', needsConfirmation: true, preview: this.preview() };
+    if (!confirm) return { ok: false, error: 'excavate requires confirmation', code: 'CONFIRMATION_REQUIRED', needsConfirmation: true, requiresConfirmation: true, preview: this.preview() };
     return this.runPhase('EXCAVATION', { maxActions });
   };
 
   P.flatten = async function flatten({ confirm = false, maxActions = 700 } = {}) {
-    if (!confirm) return { ok: false, error: 'flatten requires confirmation', needsConfirmation: true, preview: this.preview() };
+    if (!confirm) return { ok: false, error: 'flatten requires confirmation', code: 'CONFIRMATION_REQUIRED', needsConfirmation: true, requiresConfirmation: true, preview: this.preview() };
     return this.runPhase('LEVELLING', { maxActions });
   };
 
   P.light = async function light({ confirm = false } = {}) {
-    if (!confirm) return { ok: false, error: 'lighting requires confirmation', needsConfirmation: true, preview: this.lightingPreview() };
+    if (!confirm) return { ok: false, error: 'lighting requires confirmation', code: 'CONFIRMATION_REQUIRED', needsConfirmation: true, requiresConfirmation: true, preview: this.lightingPreview() };
     return this.runPhase('LIGHTING', { force: true });
   };
 
   P.drain = async function drain({ confirm = false, maxActions = 200 } = {}) {
-    if (!confirm) return { ok: false, error: 'drainage requires confirmation', needsConfirmation: true, hazards: this._liquidsInFoundation(this.activeProject()) };
+    if (!confirm) {
+      const project = this.activeProject();
+      if (!project) return { ok: false, code: 'NO_ACTIVE_PROJECT', error: 'no active project' };
+      return { ok: false, error: 'drainage requires confirmation', code: 'CONFIRMATION_REQUIRED', needsConfirmation: true, requiresConfirmation: true, hazards: this._liquidsInFoundation(project) };
+    }
     return this.runPhase('DRAINAGE', { maxActions });
   };
 
   P.secure = async function secure({ confirm = false } = {}) {
-    if (!confirm) return { ok: false, error: 'perimeter construction requires confirmation', needsConfirmation: true };
+    if (!confirm) return { ok: false, error: 'perimeter construction requires confirmation', code: 'CONFIRMATION_REQUIRED', needsConfirmation: true, requiresConfirmation: true };
     return this.runPhase('PERIMETER');
   };
 
   P.gather = async function gather({ confirm = false } = {}) {
-    if (!confirm) return { ok: false, error: 'resource gathering requires confirmation', needsConfirmation: true, preview: this.materials() };
+    if (!confirm) return { ok: false, error: 'resource gathering requires confirmation', code: 'CONFIRMATION_REQUIRED', needsConfirmation: true, requiresConfirmation: true, preview: this.materials() };
     return this.runPhase('GATHERING');
   };
 

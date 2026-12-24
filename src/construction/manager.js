@@ -549,7 +549,7 @@ class ConstructionManager {
 
   async runPhase(id, options = {}) {
     const project = this.activeProject();
-    if (!project) return { ok: false, error: 'no active project' };
+    if (!project) return { ok: false, code: 'NO_ACTIVE_PROJECT', error: 'no active project' };
     if (project.status === STATUS.CANCELLED) return { ok: false, error: 'project is CANCELLED' };
     if (project.status === STATUS.COMPLETE) return { ok: false, error: 'project is COMPLETE' };
     const phase = this._phase(project, String(id).toUpperCase());

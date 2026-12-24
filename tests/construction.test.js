@@ -417,3 +417,32 @@ test('an organise run that cannot store everything names its blocker', async () 
   assert.equal(bot.countItem('cobblestone'), 5, 'a refused organise must not move items');
   assert.equal(bot.countItem('oak_planks'), 4);
 });
+
+test('site preparation subcommands refuse honestly with no active project', async () => {
+  const { createRuntime } = require('../src/runtime');
+  const runtime = await createRuntime({ simulate: true, dashboard: false });
+  try {
+    // `site drain` used to crash with "Cannot read properties of null (reading
+    // 'sitePreparation')" because it previewed hazards for a null project.
+    const drain = await runtime.commands.execute('site drain', { source: 'internal' });
+    assert.notEqual(drain.result.code, 'EXECUTION_ERROR', JSON.stringify(drain.result).slice(0, 200));
+    assert.equal(drain.result.ok, false);
+    assert.equal(drain.result.code, 'NO_ACTIVE_PROJECT');
+    assert.equal(drain.result.error, 'no active project');
+
+    for (const sub of ['clear', 'excavate', 'flatten', 'light', 'secure']) {
+      const entry = await runtime.commands.execute(`site ${sub}`, { source: 'internal' });
+      assert.equal(entry.result.ok, false, `${sub} must not run unconfirmed`);
+      assert.equal(entry.result.code, 'CONFIRMATION_REQUIRED', `${sub}: ${JSON.stringify(entry.result).slice(0, 160)}`);
+    }
+
+    const manager = runtime.services.builder || [...(runtime.services.builders || new Map()).values()][0];
+    if (manager) {
+      assert.deepEqual(manager._liquidsInFoundation(null), [], 'a null project has no hazards to report');
+      const confirmed = await runtime.commands.execute('site drain confirm', { source: 'internal' });
+      assert.equal(confirmed.result.code, 'NO_ACTIVE_PROJECT');
+    }
+  } finally {
+    await runtime.shutdown('test');
+  }
+});
