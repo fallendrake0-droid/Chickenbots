@@ -1,6 +1,6 @@
-# Chickenbots 6.5.3 – 6.5.5 — stability pass report
+# Chickenbots 6.5.3 – 6.5.6 — stability pass report
 
-Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3`–`6.5.5`, tests 955, lint
+Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3`–`6.5.6`, tests 956, lint
 268 files, validation 11/11, secret scan 393 files.
 
 ## A. Scope and evidence boundary
@@ -154,3 +154,20 @@ async `excavate start` → job ends `failed`, `code: CONFIRMATION_REQUIRED`,
 `error` populated. The 504-invocation matrix reports zero crashes, zero
 non-finite values and zero unexplained failures; the eight raced command pairs
 leave every bot ready, no negative counts and no inventory overflow.
+
+## H. Round 81 — usage keywords and site preparation (6.5.6)
+
+Every keyword advertised by every usage string was executed (≈150 invocations),
+alongside dashboard route, upload, SSE-burst and config-validation probes.
+
+| # | Defect | Fix |
+|---|---|---|
+| 19 | `site drain` with no active project answered `EXECUTION_ERROR: Cannot read properties of null (reading 'sitePreparation')` — the unconfirmed branch previewed hazards for a null project. | `_liquidsInFoundation` treats a missing project as "no known liquids"; unconfirmed `drain` reports `NO_ACTIVE_PROJECT`. |
+| 20 | `site clear/excavate/flatten/drain/light/secure` refused with no `code`, so clients keying on `CONFIRMATION_REQUIRED` showed a bare failure; `runPhase` also had no code for "no project". | Standard `CONFIRMATION_REQUIRED` + `requiresConfirmation`; `runPhase` returns `NO_ACTIVE_PROJECT`. |
+
+Verified clean in the same round: all dashboard GET routes answer 200 JSON and
+malformed POSTs answer 4xx; schematic upload refuses traversal, control
+characters and empty bodies and gives junk bytes a clean 422; a 40-connection
+SSE burst leaves the server healthy; malformed `MC_PORT`/`DASHBOARD_PORT` values
+are refused at startup with a named range error. Live on 6.5.6:
+`site drain` → `NO_ACTIVE_PROJECT`, `site clear` → `CONFIRMATION_REQUIRED`.
