@@ -278,7 +278,10 @@ class CommandRegistry {
     if (args.length > command.maxArgs) {
       return this._record({ ok: false, error: `too many arguments. usage: ${command.usage}`, code: 'ARGS' }, { line, source, operator, started });
     }
-    const explicitConfirm = confirmed || args.includes('confirm') || args.includes('--confirm');
+    // Confirmation is a boolean, never "truthy". A client that serialised its
+    // checkbox as the string "false" used to satisfy this gate and run a
+    // destructive command.
+    const explicitConfirm = confirmed === true || args.includes('confirm') || args.includes('--confirm');
     if (this.requiresConfirmationFor(command, args) && !explicitConfirm) {
       return this._record({
         ok: false, command: command.name,
@@ -361,7 +364,10 @@ class CommandRegistry {
     }
     let line;
     try {
-      line = `${command.name}${args.length ? ` ${args.map(serializeArg).join(' ')}` : ''}`;
+      // Use the same serialiser as `serialize()`: building the line inline here
+      // skipped its argument-type guard, so an object argument became the
+      // literal text "[object Object]" and ran.
+      line = args.length ? this.serialize(command.name, args) : command.name;
     } catch (err) {
       return this._record({ ok: false, command: command.name, error: err.message, code: err.code || 'ARGS' }, { line: command.name, source, operator, started });
     }

@@ -4,6 +4,25 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [6.5.11] — 2026-11-22
+
+**Bug-fix release.** Found by probing the structured `{name, args, confirm}`
+control path. No command grammar, roster name, default server, auth profile or
+configuration change.
+
+### Structured control path
+
+- **An object argument was laundered into `[object Object]`.** `executeStructured`
+  built its line with `args.map(serializeArg)` directly, skipping the
+  argument-type guard in `serialize()`, so `{"name":"status","args":[{"a":1}]}`
+  ran the literal line `status "[object Object]"` and returned `ok: true`. It now
+  shares the serialiser and refuses with `ARGS`.
+- **A truthy non-boolean confirmed a destructive command.** The gate was
+  `confirmed || …`, so `confirmed: "false"` (a stringified checkbox) satisfied it
+  and ran `site clear`, `stop` or `builder run`. It is now `confirmed === true`.
+  Regression: `tests/command-manifest.test.js` (mutation-checked: the test fails
+  with the fix reverted).
+
 ## [6.5.10] — 2026-11-22
 
 **Bug-fix release.** Found by probing the dashboard control API with malformed

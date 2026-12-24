@@ -444,3 +444,36 @@ test('website surfaces are generated from the manifest, not hand-written command
   assert.match(server, /'\/api\/commands\/manifest'/, 'the manifest endpoint must be served');
   assert.match(server, /OUTDATED_INTERFACE/, 'the server must refuse a stale interface');
 });
+
+/**
+ * The structured entry point is what the dashboard control plane calls. It must
+ * not launder an object argument into "[object Object]" or accept a truthy
+ * non-boolean as confirmation.
+ */
+test('a structured invocation refuses non-primitive arguments and non-boolean confirmation', async () => {
+  const runtime = await createRuntime({ simulate: true, dashboard: false });
+  try {
+    const objectArg = await runtime.commands.executeStructured({ name: 'status', args: [{ a: 1 }], source: 'dashboard' });
+    assert.equal(objectArg.ok, false, JSON.stringify(objectArg).slice(0, 200));
+    assert.equal(objectArg.result.code, 'ARGS');
+    assert.match(objectArg.result.error, /strings, numbers or booleans/);
+    assert.doesNotMatch(JSON.stringify(objectArg), /\[object Object\]/);
+
+    const arrayArg = await runtime.commands.executeStructured({ name: 'status', args: [['a']], source: 'dashboard' });
+    assert.equal(arrayArg.result.code, 'ARGS');
+
+    // Primitive arguments still work, and numbers keep their numeric form.
+    const numeric = await runtime.commands.executeStructured({ name: 'goto', args: [1, 64, 2], source: 'dashboard' });
+    assert.equal(numeric.line, 'goto 1 64 2');
+
+    // A destructive command needs a boolean true, not the string "false"/"true".
+    for (const confirmed of ['false', 'true', 1, 'yes']) {
+      const refused = await runtime.commands.executeStructured({ name: 'site', args: ['clear'], source: 'dashboard', confirmed });
+      assert.equal(refused.result.code, 'CONFIRMATION_REQUIRED', JSON.stringify({ confirmed, result: refused.result }).slice(0, 200));
+    }
+    const allowed = await runtime.commands.executeStructured({ name: 'site', args: ['clear'], source: 'dashboard', confirmed: true });
+    assert.notEqual(allowed.result.code, 'CONFIRMATION_REQUIRED');
+  } finally {
+    await runtime.shutdown('test');
+  }
+});

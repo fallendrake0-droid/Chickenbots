@@ -1,6 +1,6 @@
-# Chickenbots 6.5.3 – 6.5.10 — stability pass report
+# Chickenbots 6.5.3 – 6.5.11 — stability pass report
 
-Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3`–`6.5.10`, tests 959, lint
+Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3`–`6.5.11`, tests 960, lint
 268 files, validation 11/11, secret scan 393 files.
 
 ## A. Scope and evidence boundary
@@ -248,3 +248,21 @@ Verified clean: 404s for `GET`/`DELETE /api/command` with a path echo;
 `UNKNOWN_JOB`; traversal under `/api/schematics/` not served; negative
 `limit`/`offset` clamped; a bad `Last-Event-ID` still streams; a valid line still
 returns 200.
+
+## M. Round 86 — structured control path (6.5.11)
+
+`executeStructured({ name, args, confirm })` with non-primitive arguments,
+prototype-flavoured command names, over-long argument lists and every shape of
+confirmation value.
+
+| # | Defect | Fix |
+|---|---|---|
+| 28 | `{"name":"status","args":[{"a":1}]}` ran the literal line `status "[object Object]"` and returned `ok: true`, recording the fabricated text in the audit trail. | `executeStructured` now shares `serialize()` and refuses with `ARGS`. |
+| 29 | A truthy non-boolean confirmed a destructive command: `confirmed: "false"` ran `site clear`. | The gate is `confirmed === true`; the literal `confirm` argument still works. |
+
+Verified clean: argument-count limits and `args: null` still refuse;
+`__proto__`/`constructor` names are `UNKNOWN_COMMAND` with no prototype access;
+numbers and booleans serialise faithfully; a newline inside a raw line does not
+run two commands. The HTTP layer already used `confirm === true`, so the
+dashboard was safe — the gap was in the shared registry entry point that the CLI
+and the job runner also use, which is why this one mattered.

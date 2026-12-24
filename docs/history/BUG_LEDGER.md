@@ -1154,3 +1154,27 @@ plus the running preview.
 - Negative `limit`/`offset` are clamped rather than accepted; a bad
   `Last-Event-ID` still opens the stream and sends a fresh state event.
 - A valid `{"line":"status"}` still returns 200 `ok: true`.
+
+## Round 86 — structured control path (6.5.11)
+
+Scope: `executeStructured({name, args, confirm})` with non-primitive arguments,
+`__proto__`/`constructor` command names, over-long argument lists, and
+confirmation values of `"false"`, `"true"`, `1`, `"yes"`, `false`, `true`.
+Evidence: deterministic simulation and the running preview.
+
+| ID | Priority | Area | Problem | Cause | Change | Evidence |
+|---|---|---|---|---|---|---|
+| 86.1 | P1 | Structured invocation | `{"name":"status","args":[{"a":1}]}` ran the literal line `status "[object Object]"` and returned `ok: true`; the audit trail recorded the fabricated text. | `executeStructured` built the line with `args.map(serializeArg)`, bypassing the primitive-type guard that `serialize()` applies. | It calls `this.serialize()` and refuses with `ARGS` / `command arguments must be strings, numbers or booleans`. | `tests/command-manifest.test.js`, mutation-checked. |
+| 86.2 | P1 | Confirmation gate | A truthy non-boolean `confirmed` satisfied the destructive-command gate: `confirmed: "false"` ran `site clear`. | `const explicitConfirm = confirmed \|\| …`. | `confirmed === true`; the literal `confirm` argument still works. | Same test. |
+
+### Verified in the same round (no defect)
+
+- Argument-count limits still apply before the handler (`too many arguments`),
+  `args: null` is refused, `name: "__proto__"`/`"constructor"` → `UNKNOWN_COMMAND`
+  with no prototype access, and a Unicode name is an unknown command rather than
+  a crash.
+- Numbers and booleans still serialise faithfully (`goto 1 64 2`).
+- `{"line":"status\nhelp"}` does not execute two commands.
+- The HTTP layer already passed `confirm === true`, so the dashboard was safe;
+  the gap was in the shared registry entry point that the CLI and the job runner
+  also use.

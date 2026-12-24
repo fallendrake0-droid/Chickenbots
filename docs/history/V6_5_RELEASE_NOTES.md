@@ -1,3 +1,22 @@
+# Chickenbots 6.5.11 — Structured control path
+
+**Release 6.5.11.** Baseline `6.5.10`. Build identity **`6.5.11`**. Found by
+probing the structured `{name, args, confirm}` path rather than the raw `line`
+path.
+
+* **An object argument was laundered into `[object Object]`:**
+  `executeStructured` serialised arguments itself and skipped the type guard, so
+  `{"name":"status","args":[{"a":1}]}` ran `status "[object Object]"` and
+  returned `ok: true`. It now shares `serialize()` and refuses with `ARGS`.
+* **A truthy non-boolean confirmed a destructive command:** `confirmed: "false"`
+  satisfied the `confirmed || …` gate and ran `site clear`/`stop`/`builder run`.
+  The gate is now `confirmed === true`.
+
+Regression: `tests/command-manifest.test.js`, mutation-checked. The full list is
+in `CHANGELOG.md`.
+
+---
+
 # Chickenbots 6.5.10 — Control API input validation
 
 **Release 6.5.10.** Baseline `6.5.9`. Build identity **`6.5.10`**. Found by
