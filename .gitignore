@@ -13,3 +13,7 @@ coverage/
 *.pem
 *.key
 *.p12
+
+# Gemini CLI automation state and Google credentials
+.gemini/
+gha-creds-*.json
