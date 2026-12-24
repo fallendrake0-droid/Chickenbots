@@ -11,6 +11,7 @@ const SAFE_FAILURES = [
   'mine',
   'fish',
   'sleep all',
+  'team sleep',
   'farm all',
   'chop all',
   'defend all',

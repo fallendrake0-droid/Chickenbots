@@ -4,6 +4,30 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [6.5.7] — 2026-11-22
+
+**Bug-fix release.** Two defects found by driving the construction pipeline and
+the team/home command surface. No command grammar, roster name, default server,
+auth profile or configuration change.
+
+### Construction
+
+- **A blocked build phase reported no reason.** `_blockPhase()` — used by every
+  pipeline phase, including material acquisition — returned
+  `{ ok: false, blocked: true, detail }`, so `materials gather confirm` and
+  `builder advance` answered a failure whose explanation sat only in `detail`.
+  A client reading `error`/`code` (as every other command provides) showed a
+  blank failure. Blocked phases now carry `code: 'PHASE_BLOCKED'` and `error`
+  alongside `detail`, plus the project's blocked reason.
+  Regression: `tests/command-reasons.test.js`.
+
+### Team
+
+- **`team sleep` refused without a reason.** The team form aggregated per-bot
+  results but copied no reason, so a daytime `team sleep` reported `ok: false`
+  with nothing else. It now returns `SLEEP_REFUSED` with the first bot's reason,
+  matching `sleep all`. Regression: `tests/command-reasons.test.js`.
+
 ## [6.5.6] — 2026-11-22
 
 **Bug-fix release.** One defect found by executing every keyword the command

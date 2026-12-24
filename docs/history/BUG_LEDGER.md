@@ -1060,3 +1060,31 @@ dashboard HTTP API.
 - A 40-connection SSE burst left the server healthy and the stream well-formed.
 - Malformed `MC_PORT` / `DASHBOARD_PORT` values are refused at startup by
   `validateConfig` with a named range error, not a socket exception.
+
+## Round 82 — construction pipeline and team surface (6.5.7)
+
+Scope: the full construction lifecycle (`builder create` → `site survey` →
+`site candidates` → `site select confirm` → `site boundaries` → `site preview` →
+`site audit` → `materials status/readiness` → `builder advance confirm`), plus
+`home`, `team`, `sleep`, `auto`, `pvp`/`pve` and `pause`/`resume`. Evidence:
+deterministic simulation.
+
+| ID | Priority | Area | Problem | Cause | Change | Evidence |
+|---|---|---|---|---|---|---|
+| 82.1 | P1 | Construction | A blocked phase (`materials gather confirm`, `builder advance`) answered `ok: false` with the reason only in `detail`. | `_blockPhase()` returned `{ ok, blocked, phase, detail }`. | Adds `code: 'PHASE_BLOCKED'`, `error` and the project's blocked reason. | `tests/command-reasons.test.js`. |
+| 82.2 | P2 | Team | `team sleep` in daylight returned `ok: false` with no reason. | The aggregate copied no row reason. | `SLEEP_REFUSED` plus the first bot's reason, matching `sleep all`. | `tests/command-reasons.test.js`. |
+
+### Verified in the same round (no defect)
+
+- The construction pipeline runs from create through survey, selection,
+  boundaries, preview, audit, materials and advance without a crash.
+- `home set` rejects out-of-range and non-integer coordinates with named errors,
+  and keeps the previous home.
+- `pause`/`resume`, `auto *`, `pvp`/`pve`, `team on/off/plan/regroup/retreat/
+  defend/follow/reassign/combat heal` and `sleep spawn` all answer honestly.
+- `builder run confirm` executes a real 427-block build and blocks the command
+  for minutes by design; the async job API is the intended path for that.
+- Note for maintainers: `tests/construction.test.js` and
+  `tests/command-reasons.test.js` share the on-disk builder project store, so a
+  project left by one file is visible to the other when they run in parallel.
+  Both are tolerant of that now.

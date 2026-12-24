@@ -953,7 +953,13 @@ function registerAll(services, registry) {
         for (const actions of target) {
           results.push({ bot: actions.bot.name, ...(await withBotExclusive(services, actions.bot, () => actions.sleep.sleep())) });
         }
-        return { ok: results.every((result) => result.ok !== false), results };
+        // Same rule as `sleep all`: a refusal must name its reason.
+        const ok = results.every((result) => result.ok !== false);
+        const missed = ok ? null : (results.find((result) => result.ok === false) || null);
+        return {
+          ok, results,
+          ...(missed ? { code: missed.code || 'SLEEP_REFUSED', error: missed.error || 'no bot could sleep' } : {})
+        };
       }
       if (sub === 'formation') {
         if (!args[1]) return { ok: true, formation: coordinator.formation };

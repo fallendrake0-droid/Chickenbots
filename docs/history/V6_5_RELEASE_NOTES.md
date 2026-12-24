@@ -1,3 +1,20 @@
+# Chickenbots 6.5.7 — Build and team refusals
+
+**Release 6.5.7.** Baseline `6.5.6`. Build identity **`6.5.7`**. Found by driving
+the construction pipeline (`builder create` → `site survey` → `site select` →
+`builder advance`) and the team/home command surface.
+
+* **A blocked build phase reported no reason.** Every phase, including material
+  acquisition, returns `code: 'PHASE_BLOCKED'` and `error` with the project's
+  blocked reason instead of only `detail`.
+* **`team sleep` refused without a reason.** It now returns `SLEEP_REFUSED` with
+  the first bot's reason, matching `sleep all`.
+
+Regressions: `tests/command-reasons.test.js`. The full list is in
+`CHANGELOG.md`.
+
+---
+
 # Chickenbots 6.5.6 — Site preparation honesty
 
 **Release 6.5.6.** Baseline `6.5.5`. Build identity **`6.5.6`**. Found by

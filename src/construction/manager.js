@@ -532,7 +532,13 @@ class ConstructionManager {
     project.history.push({ at: nowIso(), event: 'phase-blocked', phase: phase.id, detail });
     this.stats.blocked++;
     this._save();
-    return { ok: false, blocked: true, phase: phase.id, detail };
+    // A blocked phase is a failure the operator must act on; carry the reason
+    // in the standard fields instead of only `detail`.
+    return {
+      ok: false, blocked: true, phase: phase.id, detail,
+      code: 'PHASE_BLOCKED', error: detail,
+      ...(project.blockedReason ? { reason: project.blockedReason } : {})
+    };
   }
 
   _recomputeProgress(project) {
