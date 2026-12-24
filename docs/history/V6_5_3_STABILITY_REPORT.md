@@ -1,7 +1,7 @@
-# Chickenbots 6.5.3 — stability pass report
+# Chickenbots 6.5.3 / 6.5.4 — stability pass report
 
-Branch `arena/59ad9c3f-chickenbots`, build `6.5.3`, tests 944, lint 266 files,
-validation 11/11, secret scan 390 files.
+Branch `arena/59ad9c3f-chickenbots`, builds `6.5.3` and `6.5.4`, tests 951, lint
+267 files, validation 11/11, secret scan 392 files.
 
 ## A. Scope and evidence boundary
 
@@ -105,3 +105,33 @@ inventory-injection endpoint):
    and topics still need an operator with admin scope.
 4. **Front-end.** Only the HTTP contract was exercised; the dashboard build
    serves, but no browser engine rendered it here.
+
+## F. Round 79 — command and route honesty (6.5.4)
+
+A second sweep ran every registry command bare and with `all` (98 invocations),
+an 85-invocation status sweep, every dashboard GET route, malformed POST bodies,
+and the task, batch, storage, woodcutting, farming, fishing, sleep and job
+lifecycles. Nine defects, all fixed with regressions:
+
+| # | Defect | Fix |
+|---|---|---|
+| 7 | `woodcutting plant`, `store` and `chop` crashed with `EXECUTION_ERROR: Cannot read properties of null (reading 'name')` when no bot was named — the handler's `pick()` returns `null` for "no bot". | The `[bot|all]` default is now the whole fleet. |
+| 8 | `batch` counted a failed step as completed and gave no top-level reason. | `completedSteps` counts successes; adds `attemptedSteps`, `failedStep`, `code`, `error`. |
+| 9 | Fleet aggregates (`farm all`, `fish all`, `sleep all`) reported `ok: false` with no reason. | The aggregate copies the first failing row's `code`/`error` (falling back to `reason`/`note`). |
+| 10 | `mine` with nothing in range reported a bare failure. | `NO_ORES` / `INVENTORY_FULL` / `SCAN_TRUNCATED` with a message. |
+| 11 | `fish` without a rod reported `{ ok: false }`. | `NO_CATCH` plus the row reason. |
+| 12 | `sleep all` in daylight reported a bare failure. | `SLEEP_REFUSED` plus the row reason. |
+| 13 | `farm animals` explained itself only through `note`. | `NO_ANIMALS` / `ANIMALS_UNFED` plus `error`, keeping `note`. |
+| 14 | `storage organise confirm` returned `{ ok: false }` with reasons only inside `actions`. | `STORAGE_UNAVAILABLE` / `PARTIAL_STORAGE` plus the first blocker. |
+| 15 | `task` usage omitted `fleet` and its types were case-sensitive. | Usage documents `add`/`fleet`; types normalise; a rejected type lists the valid ones. |
+
+Verification on the running 6.5.4 dashboard: `woodcutting chop` returns a fleet
+result instead of a crash; `batch … then nosuchcommand` →
+`{ ok: false, code: 'STEP_FAILED', completedSteps: 1, failedStep: 'nosuchcommand' }`;
+`mine` → `NO_ORES`; `fish` → `NO_CATCH`; `sleep all` → `SLEEP_REFUSED`;
+`farm all` → `NO_CROPS`; `task add mine_block stone` → ok. The bare-command
+matrix now produces zero crashes and zero unexplained failures, and the
+85-invocation sweep reports zero problems.
+
+Residual risk is unchanged: deterministic simulation only, no live Paper server,
+no browser engine.
