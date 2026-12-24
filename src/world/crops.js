@@ -38,7 +38,9 @@ function cropDefinition(name) { return CROPS[bareName(name)] || null; }
 function normalizeCrop(value) {
   if (!value || value === 'all' || value === 'harvest') return null;
   const key = String(value).toLowerCase();
-  return CROP_ALIASES[key] || (CROPS[key] ? key : null);
+  // Own-property lookups: `__proto__` must not resolve to Object.prototype.
+  if (Object.prototype.hasOwnProperty.call(CROP_ALIASES, key)) return CROP_ALIASES[key];
+  return Object.prototype.hasOwnProperty.call(CROPS, key) ? key : null;
 }
 
 function cropAge(block) {

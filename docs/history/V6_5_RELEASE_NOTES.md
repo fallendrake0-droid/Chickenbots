@@ -1,3 +1,25 @@
+# Chickenbots 6.5.5 — Argument safety
+
+**Release 6.5.5.** Baseline `6.5.4`. Build identity **`6.5.5`**. Three defects
+found by feeding every command 21 malformed argument shapes (504 invocations),
+racing conflicting commands and probing the async job API.
+
+* **Prototype keys resolved through the game tables.** `mine __proto__` and
+  `farm __proto__` returned `Object.prototype` as a target, crop or item
+  category, and one item helper then called a non-function and crashed. The ore,
+  crop, wood-species and item-category tables now use own-property lookups.
+* **`target` accepted anything as a player name,** so `target -1` or
+  `target __proto__` joined the authorised PvP list and multi-word input was
+  truncated. Names are validated and extra words are refused.
+* **A refused async job carried a code but no message.** The runner now promotes
+  the result's reason onto the job record. The confirmation gate was already
+  enforced on that path.
+
+Regressions: `tests/arg-validation.test.js`, `tests/command-reasons.test.js`.
+The full list is in `CHANGELOG.md`.
+
+---
+
 # Chickenbots 6.5.4 — Command honesty
 
 **Release 6.5.4.** Baseline `6.5.3`. Build identity **`6.5.4`**. Nine defects

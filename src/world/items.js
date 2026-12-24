@@ -266,8 +266,10 @@ const CATEGORY_ALIASES = {
 
 function matchesCategory(itemName, category) {
   if (itemName === category) return true;
-  const fn = CATEGORY_ALIASES[category];
-  if (!fn) return false;
+  // Own-property lookup: a category of `__proto__` must not hand back a
+  // non-function and crash the caller.
+  const fn = Object.prototype.hasOwnProperty.call(CATEGORY_ALIASES, category) ? CATEGORY_ALIASES[category] : null;
+  if (typeof fn !== 'function') return false;
   return fn(itemName);
 }
 

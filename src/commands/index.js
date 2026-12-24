@@ -84,6 +84,16 @@ function taskTypeArg(value) {
   return String(value || '').trim().replace(/[\s-]+/g, '_').toUpperCase();
 }
 
+/** A Minecraft player name: 3-16 [A-Za-z0-9_] in the game, 1+ accepted here. */
+function playerNameArg(value) {
+  const name = String(value === undefined || value === null ? '' : value).trim();
+  if (!name) throw new CommandError('a player name is required');
+  if (!/^[A-Za-z0-9_]{1,16}$/.test(name) || /^(__proto__|constructor|prototype)$/i.test(name)) {
+    throw new CommandError(`'${name}' is not a valid player name (letters, digits and _ only, 1-16 characters)`);
+  }
+  return name;
+}
+
 function parseTaskParams(args) {
   // Null prototype: a JSON `__proto__` key must never mutate the parameter
   // object's prototype and make validation read an inherited value.
@@ -2523,15 +2533,29 @@ function registerCombat(registry, services) {
         return { ok: true, targets: [] };
       }
       const action = ['add', 'remove', 'protect', 'unprotect'].includes(sub) ? sub : 'add';
-      const name = action === 'add' && sub !== 'add' ? args[0] : args[1];
-      if (!name) throw new CommandError('usage: target <player> | target add|remove|protect|unprotect <player>');
+      const raw = action === 'add' && sub !== 'add' ? args[0] : args[1];
+      if (!raw) throw new CommandError('usage: target <player> | target add|remove|protect|unprotect <player>');
+      // An unvalidated name used to be stored verbatim, so `target -1` or
+      // `target __proto__` became a "player" the fleet would look for. Extra
+      // words are a typo, not a second player: refuse instead of truncating.
+      const consumed = action === 'add' && sub !== 'add' ? 1 : 2;
+      if (args.length > consumed) {
+        throw new CommandError(`target takes one player name; got "${args.slice(consumed).join(' ')}"`);
+      }
+      const name = playerNameArg(raw);
       const results = list.map((controller) => {
         if (action === 'add') return { bot: controller.bot.name, ...controller.addTarget(name) };
         if (action === 'remove') return { bot: controller.bot.name, ...controller.removeTarget(name) };
         if (action === 'protect') return { bot: controller.bot.name, ...controller.protect(name) };
         return { bot: controller.bot.name, ...controller.unprotect(name) };
       });
-      return { ok: results.every((result) => result.ok !== false), action, name, targets: list[0] ? list[0].pvp.list() : [], protectedPlayers: list[0] ? list[0].pvp.listProtected() : [], results };
+      const ok = results.every((result) => result.ok !== false);
+      const missed = ok ? null : (results.find((result) => result.ok === false) || null);
+      return {
+        ok, action, name,
+        ...(missed ? { error: missed.error || `could not ${action} ${name}`, ...(missed.code ? { code: missed.code } : {}) } : {}),
+        targets: list[0] ? list[0].pvp.list() : [], protectedPlayers: list[0] ? list[0].pvp.listProtected() : [], results
+      };
     }
   });
 

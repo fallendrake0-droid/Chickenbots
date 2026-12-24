@@ -60,3 +60,17 @@ test('an idle fleet action explains itself at the top level', async () => {
     await runtime.shutdown('test');
   }
 });
+
+test('a refused async job records the reason on the job itself', async () => {
+  const { createJobStore } = require('../src/commands/jobs');
+  const store = createJobStore({ limit: 5 });
+  const job = store.start({ name: 'excavate', args: ['start'], scope: 'fleet', run: async () => ({ result: { ok: false, code: 'CONFIRMATION_REQUIRED', error: 'excavation is destructive' } }) });
+  let snapshot = store.get(job.id);
+  for (let attempt = 0; attempt < 50 && !snapshot.terminal; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    snapshot = store.get(job.id);
+  }
+  assert.equal(snapshot.state, 'failed');
+  assert.equal(snapshot.code, 'CONFIRMATION_REQUIRED');
+  assert.equal(snapshot.error, 'excavation is destructive', 'the job record must answer "why"');
+});

@@ -1014,3 +1014,26 @@ The sweep is deterministic-simulation evidence. Every route answered, malformed
 bodies were rejected with 4xx rather than 5xx, and no command crashed under the
 bare/`all` matrix, but live-server behaviour, browser rendering and a genuinely
 full live inventory remain unverified (see the 6.5.3 report).
+
+## Round 80 — argument safety (6.5.5)
+
+Scope: 21 malformed argument shapes against 28 commands (504 invocations), eight
+conflicting command pairs raced concurrently, and the async job API. Evidence:
+deterministic simulation.
+
+| ID | Priority | Area | Problem | Cause | Change | Evidence |
+|---|---|---|---|---|---|---|
+| 80.1 | P1 | Command arguments | `mine __proto__`, `farm __proto__` and other prototype keys resolved to `Object.prototype`, so the bot was told to mine/farm `[object Object]`; `matchesCategory` then called a non-function and crashed its caller. | Ore, crop, wood-species and item-category tables were used as bare object maps. | Own-property lookups in `miningCatalog`, `crops`, `woodcutting` (`normalizeLogTypes`) and `items` (`matchesCategory`). | `tests/arg-validation.test.js`. |
+| 80.2 | P1 | PvP targets | `target -1`, `target {}`, `target __proto__` were stored as authorised player names; `target two words` silently used only `two`. | No name validation in the `target` handler. | `playerNameArg()` validates letters/digits/`_`, 1–16 characters and refuses prototype keys; extra words are an error. Failures carry `error`/`code`. | `tests/arg-validation.test.js`. |
+| 80.3 | P3 | Job API | A refused async job had a code but `error: null`; the reason lived only in `job.result`. | The runner copied `code` but not the message. | Promotes `error`/`reason`/`note` from the result onto the job. | `tests/command-reasons.test.js`. |
+
+### Verified in the same round
+
+- 504 malformed invocations: no crashes, no non-finite numbers, no unexplained
+  failures (one benign echo of a user-chosen name `NaN`, which is a legal
+  username).
+- Eight conflicting command pairs raced concurrently: every result explained
+  itself, no negative or non-finite inventory counts, no overflow, every bot
+  still ready.
+- The confirmation gate is enforced on the async job path: `excavate start`
+  queued as a job still ends `CONFIRMATION_REQUIRED`.

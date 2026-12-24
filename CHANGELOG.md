@@ -4,6 +4,40 @@ All notable changes to Chickenbots are recorded here. The version in this file,
 `package.json`, the README and the release notes is authoritative for the build
 identity exposed by the dashboard and terminal.
 
+## [6.5.5] — 2026-11-22
+
+**Bug-fix release.** Three defects found by feeding every command 21 malformed
+argument shapes (504 invocations), racing conflicting commands and probing the
+async job API. No command grammar, roster name, default server, auth profile or
+configuration change.
+
+### Command arguments
+
+- **Inputs were used as bare object keys.** `mine __proto__`, `farm __proto__`
+  and
+  any other prototype key resolved through the ore, crop, wood-species and item
+  category tables to `Object.prototype`, so the bot was told to mine, farm or
+  categorise `[object Object]`. `matchesCategory` would then call a
+  non-function and crash its caller. All four lookups now use own-property
+  checks; `isMineableTarget`, `isOreName`, `requiredPickaxeTier`,
+  `normalizeCrop`, `normalizeLogTypes` and `sumCategory` all return the honest
+  "unknown" answer. Regression: `tests/arg-validation.test.js`.
+- **`target` stored anything as a player name.** `target -1`, `target {}` and
+  `target __proto__` were added to the authorised PvP list, where the fleet
+  would try to find them; multi-word input was silently truncated to the first
+  word. Names are now validated (letters, digits and `_`, 1–16 characters,
+  prototype keys refused) and extra words are an error rather than a truncated
+  name. Regression: `tests/arg-validation.test.js`.
+
+### Job API
+
+- **A refused async job did not say why.** The job record carried the failure
+  code but a `null` `error`, so the reason was only visible by digging into
+  `job.result`. The runner now promotes the result's `error`/`reason`/`note`
+  onto the job. Regression: `tests/command-reasons.test.js`.
+  The confirmation gate itself was already enforced on this path: an async
+  `excavate start` still ends `CONFIRMATION_REQUIRED`.
+
 ## [6.5.4] — 2026-11-22
 
 **Bug-fix release.** Nine defects found by sweeping all 50 commands and every

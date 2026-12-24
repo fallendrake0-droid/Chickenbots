@@ -63,6 +63,12 @@ function createJobStore({ limit = MAX_JOBS, now = () => Date.now() } = {}) {
         const entry = await run();
         job.result = entry && entry.result ? entry.result : entry || null;
         job.code = (job.result && job.result.code) || null;
+        // A refused job (a confirmation gate, a bad argument) carries its reason
+        // inside the result. Promoting it means the job record answers "why"
+        // without the caller having to dig into `result`.
+        job.error = (job.result && job.result.ok === false
+          ? (job.result.error || job.result.reason || job.result.note || null)
+          : null);
         job.state = job.result && job.result.ok === false ? 'failed' : 'completed';
         job.terminal = true;
       } catch (err) {

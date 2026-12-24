@@ -24,7 +24,8 @@ const ROLES = Object.freeze(['CHOPPER', 'SCOUT', 'HAULER', 'PLANTER', 'GUARD']);
 function normalizeLogTypes(value) {
   if (value === undefined || value === null || value === '' || value === 'wood' || value === 'any') return LOG_TYPES.slice();
   const list = Array.isArray(value) ? value : String(value).split(/[\s,]+/).filter(Boolean);
-  const resolved = list.map((entry) => TYPE_ALIASES[String(entry).toLowerCase()] || (LOG_TYPES.includes(entry) ? entry : null)).filter(Boolean);
+  const own = (map, key) => (Object.prototype.hasOwnProperty.call(map, key) ? map[key] : null);
+  const resolved = list.map((entry) => own(TYPE_ALIASES, String(entry).toLowerCase()) || (LOG_TYPES.includes(entry) ? entry : null)).filter(Boolean);
   return resolved.length ? [...new Set(resolved)] : LOG_TYPES.slice();
 }
 

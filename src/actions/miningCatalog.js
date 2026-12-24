@@ -70,6 +70,11 @@ const BLOCK_ALIASES = {
 const ORE_NAMES = Object.keys(ORE_TIERS);
 const MINABLE_BLOCKS = new Set([...Object.keys(BLOCK_TIERS), ...ORE_NAMES]);
 
+/** Own-property lookup: `__proto__`/`constructor` must not resolve to Object.prototype. */
+function own(map, key) {
+  return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+}
+
 function normalizeName(value) {
   return String(value || '').toLowerCase().replace(/^minecraft:/, '').trim();
 }
@@ -78,34 +83,34 @@ function normalizeName(value) {
 function normalizeMineTarget(value) {
   const name = normalizeName(value);
   if (!name) return null;
-  if (ORE_ALIASES[name]) return ORE_ALIASES[name];
-  if (ORE_TIERS[name]) return name;
-  if (BLOCK_ALIASES[name]) return BLOCK_ALIASES[name];
-  if (BLOCK_TIERS[name] !== undefined) return name;
+  if (own(ORE_ALIASES, name)) return own(ORE_ALIASES, name);
+  if (own(ORE_TIERS, name) !== undefined) return name;
+  if (own(BLOCK_ALIASES, name)) return own(BLOCK_ALIASES, name);
+  if (own(BLOCK_TIERS, name) !== undefined) return name;
   if (name.endsWith('_ore')) return name;
   return name;
 }
 
 function isOreName(name) {
-  return Boolean(ORE_TIERS[normalizeName(name)]);
+  return own(ORE_TIERS, normalizeName(name)) !== undefined;
 }
 
 function isMineableTarget(name) {
   const target = normalizeMineTarget(name);
-  return Boolean(target && (ORE_TIERS[target] !== undefined || BLOCK_TIERS[target] !== undefined || target.endsWith('_ore')));
+  return Boolean(target && (own(ORE_TIERS, target) !== undefined || own(BLOCK_TIERS, target) !== undefined || target.endsWith('_ore')));
 }
 
 function requiredPickaxeTier(name) {
   const raw = normalizeName(name);
   const target = normalizeMineTarget(raw) || raw;
   if (target !== raw) return requiredPickaxeTier(target);
-  if (ORE_TIERS[target] !== undefined) return ORE_TIERS[target];
-  if (BLOCK_TIERS[target] !== undefined) return BLOCK_TIERS[target];
+  if (own(ORE_TIERS, target) !== undefined) return own(ORE_TIERS, target);
+  if (own(BLOCK_TIERS, target) !== undefined) return own(BLOCK_TIERS, target);
   // An unknown deepslate variant inherits the base requirement.
   if (target.startsWith('deepslate_')) {
     const base = target.slice('deepslate_'.length);
-    if (ORE_TIERS[base] !== undefined) return ORE_TIERS[base];
-    if (BLOCK_TIERS[base] !== undefined) return BLOCK_TIERS[base];
+    if (own(ORE_TIERS, base) !== undefined) return own(ORE_TIERS, base);
+    if (own(BLOCK_TIERS, base) !== undefined) return own(BLOCK_TIERS, base);
   }
   // Unknown "foo_ore" is still an ore, so never treat it as hand-diggable.
   return target.endsWith('_ore') ? 1 : 0;
@@ -115,9 +120,9 @@ function oreVariants(name) {
   const target = normalizeName(name);
   if (target.startsWith('deepslate_')) {
     const base = target.slice('deepslate_'.length);
-    return [target, base].filter((entry) => ORE_TIERS[entry]);
+    return [target, base].filter((entry) => own(ORE_TIERS, entry) !== undefined);
   }
-  return [target, `deepslate_${target}`].filter((entry) => ORE_TIERS[entry]);
+  return [target, `deepslate_${target}`].filter((entry) => own(ORE_TIERS, entry) !== undefined);
 }
 
 function label(target) {
