@@ -1,6 +1,6 @@
 # Chickenbots 6.5.2 — Stop feedback and reconnect activity
 
-**Release 6.5.2.** Baseline `6.5.1`. Build identity **`6.5.2`**. Two defects found
+**Release 6.5.2.** Baseline `6.5.1`. Build identity **`6.5.2`**. Three defects found
 by driving a live simulation dashboard end to end. No command grammar, roster
 name, default server, auth profile or configuration change.
 
@@ -11,6 +11,10 @@ name, default server, auth profile or configuration change.
   operator unable to tell a successful Stop from a broken connection. The
   command now returns `{ ok: true, stopping: true, … }` and stops the runtime
   100 ms later; the browser sees an acknowledgement and the process still exits.
+* **The raw schematic JSON export answered "unknown schematic" for every
+  design.** `/api/schematics/:id.json` sat behind the generic
+  `/api/schematics/:id` route, which matches the same single path segment and
+  therefore always replied first. The export route is now registered before it.
 * **A reconnected bot advertised "offline" activity.** `disconnect()` writes
   `activity = 'offline'` and nothing cleared it, so after a dashboard reconnect
   (or any supervised rejoin) the bot was online, ready and moving while its card

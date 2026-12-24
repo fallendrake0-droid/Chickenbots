@@ -224,6 +224,19 @@ test('dashboard serves the operations console, state, commands and schematic dow
     const download = await httpGet(port, '/api/schematics/0001_beginner_shelter/download.schem');
     assert.equal(download.status, 200);
     assert.ok(Number(download.headers['content-length']) > 100);
+    // The raw JSON export lives on the same single path segment as the design
+    // endpoint. Registered after it, the generic ':id' route answered first and
+    // reported "unknown schematic" for a design that exists.
+    const rawJson = await httpGet(port, '/api/schematics/0001_beginner_shelter.json');
+    assert.equal(rawJson.status, 200, rawJson.body.slice(0, 120));
+    const rawJsonBody = JSON.parse(rawJson.body);
+    assert.equal(rawJsonBody.ok, true);
+    assert.ok(rawJsonBody.schematic && Array.isArray(rawJsonBody.schematic.blocks), 'the raw export must carry the block list');
+    const design = await httpGet(port, '/api/schematics/0001_beginner_shelter');
+    assert.equal(JSON.parse(design.body).design.id, '0001_beginner_shelter');
+    const unknownJson = await httpGet(port, '/api/schematics/not-a-design.json');
+    assert.equal(unknownJson.status, 404);
+    assert.match(JSON.parse(unknownJson.body).error, /unknown schematic/);
     const health = await httpGet(port, '/healthz');
     assert.equal(JSON.parse(health.body).ok, true);
     const missing = await httpGet(port, '/nope');

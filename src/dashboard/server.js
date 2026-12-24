@@ -873,6 +873,16 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     res.json({ ok: true, count: services.library.knownCount, total: filtered.length, offset: start, limit: size, designs });
   });
 
+  // Registered before the generic design route below. Both patterns match one
+  // path segment, so ':id' answered first and every raw export request came
+  // back as "unknown schematic" even for a design that exists.
+  app.get('/api/schematics/:id.json', (req, res) => {
+    if (!services.library || !services.library.loaded) return res.status(503).json({ ok: false, error: 'library not generated' });
+    const design = services.library.get(req.params.id);
+    if (!design) return res.status(404).json({ ok: false, error: 'unknown schematic' });
+    res.json({ ok: true, schematic: toJSON(services.library.build(design.id)) });
+  });
+
   app.get('/api/schematics/:id', (req, res) => {
     if (!services.library || !services.library.loaded) return res.status(503).json({ ok: false, error: 'library not generated' });
     const design = services.library.get(req.params.id);
@@ -895,13 +905,6 @@ function createDashboard(services, { port = config.dashboard.port, host = config
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="${attachmentFilename(design.id, '.schem')}"`);
     res.send(buffer);
-  });
-
-  app.get('/api/schematics/:id.json', (req, res) => {
-    if (!services.library || !services.library.loaded) return res.status(503).json({ ok: false, error: 'library not generated' });
-    const design = services.library.get(req.params.id);
-    if (!design) return res.status(404).json({ ok: false, error: 'unknown schematic' });
-    res.json({ ok: true, schematic: toJSON(services.library.build(design.id)) });
   });
 
   // ---------------------------------------------------------------------

@@ -6,7 +6,7 @@ identity exposed by the dashboard and terminal.
 
 ## [6.5.2] — 2026-11-22
 
-**Bug-fix release.** Two defects found while exercising a live simulation
+**Bug-fix release.** Three defects found while exercising a live simulation
 dashboard end to end. No command grammar, roster name, default server, auth
 profile or configuration change.
 
@@ -20,6 +20,12 @@ profile or configuration change.
   `{ ok: true, stopping: true, … }` first and shuts the runtime down 100 ms
   later, so the button gets an honest acknowledgement and the process still
   exits on its own. Regression: `tests/stop-command.test.js`.
+- **The raw schematic JSON export responds instead of claiming the design is
+  unknown.** `/api/schematics/:id.json` was registered after `/api/schematics/:id`;
+  both patterns match one path segment, so the generic route answered first and
+  every export request — valid design or not — came back `404 unknown schematic`.
+  The export route now registers first. Regression: the dashboard endpoint test
+  in `tests/controllers.test.js`.
 - **A reconnected bot no longer advertises "offline" activity.** `disconnect()`
   writes `activity = 'offline'` and nothing cleared it, so after a dashboard
   disconnect/reconnect — or any supervised rejoin — the bot was online, ready
